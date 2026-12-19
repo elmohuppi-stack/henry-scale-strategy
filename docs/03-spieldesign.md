@@ -2,49 +2,69 @@
 
 Erste Ausarbeitung. Zahlen sind Startwerte zum Ausprobieren, nicht final.
 
+**Umfang dieser Phase: nur das Schiff.** Alles außerhalb der Hülle (Sternsystem, Reisen, Gegner, Spielziel) ist in Abschnitt 9 als „später“ gesammelt.
+
 ## 1. Raster und Maßstab
-- **Spitze Hexagone** (Spitze oben), **axiale Koordinaten** (q, r) im Code. Gute Referenz: *Red Blob Games – Hexagonal Grids*.
-- 1 Hex ≈ 1,5 m. Ein Crewmitglied belegt ein Hex.
-- **Wände liegen auf Hex-Kanten**, nicht auf eigenen Hexen. Türen ebenso.
-- **Hülle** = alle Kanten zwischen Schiff und Weltraum.
-- Startschiff ca. **52 × 26 Hexe** (~900 Bodenfelder), später ausbaubar.
+- **Dreiecksraster:** gleichseitige Dreiecke, abwechselnd mit Spitze oben und unten.
+- **Ein Dreieck = ein Bodenfeld.** Kantenlänge ≈ 1,4 m.
+- **Gitterlinien** laufen in drei Richtungen: waagerecht und zweimal schräg (±60°). Jede Wand ist eine **gerade Linie** in einer dieser Richtungen. Senkrechte Wände gibt es nicht.
+- **Wände und Türen liegen auf Dreieckskanten.** Die Hülle besteht aus allen Kanten zwischen Schiff und Weltraum.
+- **Raumformen:** Trapeze, Rauten, Sechsecke, Dreiecke. Typisch sind Trapeze, die abwechselnd breit und schmal am Mittelgang liegen und sich eine schräge Wand teilen (siehe Mockup).
+- **Größe:** Das Startschiff ist ca. 130 Felder lang und ca. 23 Felder hoch, mit rund 2 500 Bodenfeldern. Ein mittlerer Raum hat 100–250 Felder.
+
+### Koordinaten im Code
+- Ein Feld ist `(c, r)`: `r` ist die Zeile, `c` die Spalte (Halbschritte).
+- `(c + r)` gerade → Spitze oben, ungerade → Spitze unten.
+- Jedes Feld hat **3 Nachbarn**: links `(c-1, r)`, rechts `(c+1, r)` und senkrecht `(c, r+1)` (Spitze oben) bzw. `(c, r-1)` (Spitze unten).
+- Gitterpunkte sind `(m, j)` mit `m + j` ungerade. Räume lassen sich als Polygone auf Gitterpunkten beschreiben.
+
+### Konsequenzen
+- **Laufwege:** Nur 3 Nachbarn pro Feld → rohe Wege sind zickzackig. Wegfindung auf dem Dreiecksgraph, danach die Wege glätten (Sichtlinien-Abkürzung, „string pulling“).
+- **Möbel und Maschinen** belegen Gruppen von Dreiecken. Typische Formen: Raute (2), Trapez (3), Sechseck (6), großes Dreieck (4 oder 9). Gezeichnet werden sie frei, nicht feldgenau.
 
 ## 2. Räume und Systeme
 **Raum** = von Wänden umschlossene Fläche (automatische Erkennung per Flood-Fill).
-**System** = Maschine im Raum. Der Raum bekommt seinen Typ durch die Maschine + Mindestgröße + Pflichtausstattung.
+**System** = Maschine im Raum. Der Raum bekommt seinen Typ durch die Maschine, die Mindestgröße und die Pflichtausstattung.
 
-| Raum | System | Pflicht-Maschine | Extra-Bedingung | Grundlast | Aktivlast |
+| System | Funktion | Pflicht-Maschine | Extra-Bedingung | Grundlast | Aktivlast |
 |---|---|---|---|---|---|
 | Brücke | Steuerung | Kommandokonsole | – | 4 MW | +6 MW |
-| Sensorraum | Navigation | Sensorrechner | Antenne an Außenhülle | 3 | +8 |
-| Reaktor | Energie | Reaktorkern (7 Hex) | Kühlung, Abschirmung | – | erzeugt 120 |
+| Sensoren | Navigation | Sensorrechner | Antenne an Außenhülle | 3 | +8 |
+| Reaktor | Energie | Reaktorkern (Sechseck) | Kühlung | – | erzeugt 120 |
 | Maschinenraum | Antrieb | Triebwerk | Düse an Heck-Hülle | 5 | +30 |
 | Mannschaftsquartier | Besatzung | Kojen (1 pro Person) | – | 2 | – |
 | Krankenstation | Heilung | Med-Liege | – | 2 | +6 |
 | Labor | Forschung | Forschungsstation | – | 3 | +10 |
 | Waffensystem | Verteidigung | Geschützturm | an Außenhülle | 2 | +25 |
-| Algenzentrum | Sauerstoff | Algentank | Licht | 6 | (immer an) |
+| Algenzentrum | Sauerstoff | Algentank | – | 6 | (immer an) |
 | Nahrungsproduktion | Nahrung | Hydroponik-Beet | – | 6 | (immer an) |
-| Eisverarbeitung + Hangar | Wasser | Schmelzer | Luftschleuse an Hülle | 4 | +8 |
+| Wassergewinnung + Hangar | Wasser | Schmelzer | Luftschleuse an Hülle | 4 | +8 |
 | Recycling | Kreislauf | Aufbereiter | – | 5 | (immer an) |
 
-**Systemzustände:** *Aus* (0 MW, Hochfahren dauert) · *Bereitschaft* (Grundlast) · *Aktiv* (Grund + Aktiv). Lebenserhaltung kennt nur *Aktiv* oder *Aus*.
+Krankenstation, Labor und Waffen werden in dieser Phase nur **gebaut, versorgt und bedient**. Wofür man sie braucht (Verletzungen, Forschungsbaum, Gegner), kommt später.
 
-**Funktioniert, wenn:** innerhalb der Hülle · am Energienetz · (falls nötig) am O₂-/Wassernetz · von der Crew über Türen erreichbar · ggf. Kontakt zur Außenhülle.
+**Systemzustände:** *Aus* (0 MW, Hochfahren dauert) · *Bereitschaft* (Grundlast) · *Aktiv* (Grundlast + Aktivlast). Die Lebenserhaltung kennt nur *Aktiv* oder *Aus*.
 
-**Umziehen:** Auftrag „abbauen“ → Crew baut ab (System offline) → trägt Bauteile → baut am Zielort auf. Kostet Zeit, nicht Material.
+**Ein System funktioniert, wenn es:**
+- innerhalb der Hülle steht,
+- am Energienetz hängt,
+- falls nötig am O₂- oder Wassernetz hängt,
+- für die Crew über Türen erreichbar ist,
+- falls verlangt Kontakt zur Außenhülle hat.
+
+**Umziehen:** Auftrag „abbauen“ → die Crew baut ab, das System ist offline → sie trägt die Bauteile → sie baut am Zielort auf. Das kostet Zeit, aber kein Material.
 
 ## 3. Energie
-- Reaktor erzeugt Leistung, **Leitungen** (auf Hex-Kanten oder unter dem Boden) verbinden Systeme.
-- **Batterie** puffert Spitzen (z. B. 200 MWs).
-- **Prioritäten** 1–5 pro System. Bei Mangel schalten zuerst die niedrigsten Prioritäten ab (Brownout), Lebenserhaltung hat standardmäßig Priorität 1.
-- Beschädigte Leitung → alles dahinter ohne Strom, bis repariert oder umgeleitet. → Ringleitungen lohnen sich.
+- Der Reaktor erzeugt Leistung. **Leitungen** auf den Gitterlinien oder unter dem Boden verbinden die Systeme.
+- Eine **Batterie** puffert Spitzen (z. B. 200 MWs).
+- **Prioritäten** 1–5 pro System. Bei Mangel schalten zuerst die niedrigsten Prioritäten ab (Brownout). Die Lebenserhaltung hat standardmäßig Priorität 1.
+- Eine beschädigte Leitung lässt alles dahinter ohne Strom, bis sie repariert oder umgeleitet ist. Deshalb lohnen sich Ringleitungen.
 
-## 4. Lebenserhaltung – der Kreislauf
+## 4. Lebenserhaltung – der Kreislauf (4 Teile)
 
 ```mermaid
 flowchart LR
-    Ast[Asteroid] -->|Eisbrocken, Crew trägt| Eis[Eisverarbeitung]
+    Eisvorrat[(Eisvorrat im Hangar)] -->|Crew trägt| Eis[Wassergewinnung]
     Eis -->|Wasser| Tank[(Wassertank)]
     Tank --> Alg[Algenzentrum]
     Tank --> Nah[Nahrungsproduktion]
@@ -59,47 +79,57 @@ flowchart LR
     Rec -->|CO₂| Alg
 ```
 
-- **Das Leck:** Recycling gewinnt nur ~85 % zurück. Darum muss regelmäßig Eis nachkommen – genau wie in der Idee beschrieben, aber jetzt mit Grund.
-- Fällt Recycling aus: Algen bekommen kein CO₂ / Wasser, Nahrung keine Nährstoffe → beides läuft nur noch aus den Tanks weiter → Countdown.
-- Pro Person und Tag (Startwerte): 1 Einheit O₂, 1 Nahrung, 3 Wasser.
+- **Das Leck:** Recycling gewinnt nur ~85 % zurück. Darum muss regelmäßig Eis nachkommen.
+- **Fällt Recycling aus:** Die Algen bekommen kein CO₂ und kein Wasser, die Nahrung keine Nährstoffe. Beides läuft nur noch aus den Tanks weiter, es beginnt ein Countdown.
+- **Verbrauch** pro Person und Tag (Startwerte): 1 Einheit O₂, 1 Nahrung, 3 Wasser.
+
+### Eis-Nachschub in dieser Phase (Platzhalter)
+Ein Sternsystem gibt es noch nicht. Bis dahin:
+- Das Schiff startet mit einem **Eisvorrat im Hangar** (z. B. für 20 Tage).
+- Ab und zu treibt ein **Eisbrocken in Reichweite**, ein einfaches Zeitereignis. Der Greifarm holt ihn durch die Luftschleuse, die Crew trägt ihn zur Wassergewinnung.
+
+Damit lassen sich Hangar, Luftschleuse, Tragen und der Wasserkreislauf schon testen. Später ersetzt das Sternsystem den Platzhalter.
 
 ## 5. Atmosphäre
 - Jeder Raum hat einen **Luftwert** (0–100 %).
 - **O₂-Rohre** bringen Sauerstoff zu **Lüftungsauslässen** in den Räumen.
-- Offene Türen gleichen Luft zwischen Räumen aus. **Schotts** schließen automatisch bei Druckabfall.
-- **Hüllenbruch** → Raum verliert Luft, Crew muss raus oder reparieren.
-- Unter 60 % → Crew wird langsam, unter 30 % → Bewusstlosigkeit.
+- Offene Türen gleichen die Luft zwischen Räumen aus. **Schotts** schließen automatisch bei Druckabfall.
+- Ein **Hüllenbruch** lässt den Raum Luft verlieren. Die Crew muss raus oder reparieren.
+- Unter 60 % wird die Crew langsam, unter 30 % wird sie bewusstlos.
 
 ## 6. Crew
-- 6–10 Personen zu Beginn, jede mit 2–3 **Fähigkeiten** (Technik, Medizin, Forschung, Pilot, Waffen) und **Bedürfnissen** (Luft, Essen, Schlaf, Stimmung).
-- **Indirekte Steuerung:** Aufträge (bauen, tragen, reparieren, bedienen) + Prioritäten pro Person, wie in RimWorld.
-- Wegfindung: A* auf dem Hex-Raster, Türen sind Durchgänge.
-- Manche Systeme brauchen **Bedienung** (Brücke, Waffen, Labor) – ohne Person laufen sie schlechter.
+- 6–10 Personen zu Beginn. Jede hat 2–3 **Fähigkeiten** (Technik, Medizin, Forschung, Pilot, Waffen) und **Bedürfnisse** (Luft, Essen, Schlaf, Stimmung).
+- **Indirekte Steuerung:** Aufträge (bauen, tragen, reparieren, bedienen, umziehen) und Prioritäten pro Person, wie in RimWorld.
+- Kapitänsbefehle wirken direkt: Alarmstufe, Energieprioritäten, Systemzustände.
+- Wegfindung: A* auf dem Dreiecksgraph, Türen sind Durchgänge, danach Wege glätten.
+- Manche Systeme brauchen **Bedienung** (Brücke, Sensoren). Ohne Person laufen sie schlechter.
 
-## 7. Außenwelt
-- **Sektorkarte** mit Knoten: Asteroidenfeld, Wrack, Station, Anomalie, Nebel.
-- Reisen kostet Zeit + Antriebsenergie. Sensoren zeigen, was an den Knoten wartet.
-- **Asteroidenbergbau:** Greifarm/Drohne holt Brocken in den Hangar → Eis (Wasser) und Erz (Baumaterial).
+## 7. Ereignisse im Schiff (erste Phase)
+Diese Ereignisse testen das Schiff und brauchen keine Außenwelt:
 
-## 8. Ereignisse (Beispiele)
 | Ereignis | Testet |
 |---|---|
-| Mikrometeoritenschauer | Waffen (Punktabwehr), Hülle, Reparatur |
-| Reaktorschwankung | Energieprioritäten, Batterie |
-| Algensterben | O₂-Reserve, Labor (Gegenmittel) |
-| Krankheit | Krankenstation, Quarantäne (Türen) |
-| Feuer | Raum entlüften, Crew-Mut |
-| Notsignal eines Wracks | Risiko vs. Belohnung |
+| Hüllenbruch (Mikrometeorit) | Luft, Schotts, Reparatur |
+| Leitungsschaden | Energienetz, Umleiten |
+| Reaktorschwankung | Prioritäten, Batterie |
+| Algensterben | O₂-Reserve |
+| Filter verstopft (Recycling) | Wasserkreislauf, Wartung |
+| Feuer | Raum entlüften, Crew |
 
-## 9. Sieg und Niederlage
-- **Niederlage:** Ganze Crew tot oder Schiff zerstört.
-- **Szenario-Ziele:** z. B. „Überlebe 30 Tage im Gürtel“, „Erreiche die Station am Ende des Sektors“.
-- **Endlos-Modus** für Bauspieler.
-
-## 10. Bedienung (damit es „halbwegs bedienbar“ wird)
-- **Pausierbare Echtzeit**, Geschwindigkeit 1×/2×/3×.
-- **Overlays:** Energie, Sauerstoff, Wasser, (Wärme).
-- **Raum anklicken** → Infobox: System, Zustand, Verbrauch, zugeteilte Crew, Knöpfe Aus/Bereitschaft/Aktiv.
+## 8. Bedienung (damit es „halbwegs bedienbar“ wird)
+- **Pausierbare Echtzeit**, Geschwindigkeit 1× / 2× / 3×.
+- **Overlays:** Energie, Sauerstoff, Wasser.
+- **Raum anklicken** öffnet eine Infobox: System, Zustand, Verbrauch, zugeteilte Crew, Knöpfe Aus / Bereitschaft / Aktiv.
 - **Bauleiste** links: Boden, Wand, Tür, Maschinen, Leitungen.
 - **Ressourcenleiste** oben: Energie, O₂, Wasser, Nahrung, Crew.
-- **Warnungen** als Symbole am Raum + im Logbuch.
+- **Warnungen** erscheinen als Symbole am Raum und im Logbuch.
+- **Sandkasten-Ziel** für diese Phase: Hält das Schiff 30 Tage durch, ohne dass jemand stirbt?
+
+## 9. Später (bewusst zurückgestellt)
+Diese Punkte brauchen Mechaniken außerhalb des Schiffs. Ideen gibt es, umgesetzt werden sie erst, wenn das Schiff gut funktioniert:
+- **Interaktives Sternsystem:** zum Asteroidenfeld fliegen (Navigation + Antrieb + Zeit), Kometen und Asteroiden abbauen
+- **Spielziel** und Szenarien, Sieg und Niederlage
+- **Gegner** für das Waffensystem
+- **Forschungsbaum** für das Labor
+- **Verletzungen und Krankheiten** für die Krankenstation
+- **Wärme** als drittes Netz, Schiff vergrößern

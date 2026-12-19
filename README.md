@@ -1,41 +1,43 @@
-# Raumschiff-Spiel aus Hexagonen (Arbeitstitel offen)
+# Raumschiff-Spiel auf Dreiecksraster (Arbeitstitel offen)
 
-Ein Aufbau- und Überlebensspiel in der Draufsicht: Du baust ein Raumschiff aus **Hexagon-Bodenfeldern**, verteilst Energie, hältst den Lebenserhaltungs-Kreislauf am Laufen und führst deine Crew durch einen gefährlichen Sektor. Stil wie *RimWorld* / *Prison Architect*, aber mit Hexagonen und halbrealistischem Weltraum-Hintergrund.
+Ein Aufbau- und Überlebensspiel in der Draufsicht. Du baust ein Raumschiff aus **dreieckigen Bodenfeldern**, verteilst Energie, hältst den Lebenserhaltungs-Kreislauf am Laufen und lässt deine Crew das Schiff betreiben. Der Stil orientiert sich an *RimWorld* und *Prison Architect*: gerade Wände in drei Richtungen und ein halbrealistischer Weltraum-Hintergrund.
 
 ![Mockup](mockups/schiff-draufsicht.png)
 
 ## Kernideen
-- **Systeme sind Räume mit Maschinen** – Brücke, Sensoren, Reaktor, Maschinenraum, Quartiere, Krankenstation, Labor, Waffen und vier Lebenserhaltungs-Räume.
-- **Systeme können umziehen**, solange sie mit dem Schiff verbunden sind (Energie, Luft, Wege).
+- **Dreiecksraster:** Ein Dreieck ist ein Bodenfeld. Alle Wände sind gerade Linien, die Räume sind Trapeze, Rauten und Sechsecke.
+- **System = Maschine im Raum.** Brücke, Sensoren, Reaktor, Maschinenraum, Quartiere, Krankenstation, Labor und Waffen kommen dazu, außerdem vier Teile der Lebenserhaltung.
+- **Systeme können umziehen:** Die Crew baut ab, trägt und baut wieder auf, solange alles mit dem Schiff verbunden ist (Energie, Luft, Wege).
 - **Energie:** Grundlast für alles, Extralast bei Benutzung, Prioritäten bei Mangel.
-- **Lebenserhaltung als Kreislauf:** Eis → Wasser → Algen (O₂) + Nahrung → Crew → Recycling → zurück. Weil Recycling nicht alles zurückgewinnt, muss regelmäßig Eis aus Asteroiden nachkommen.
-- **Netze:** Energieleitungen und Sauerstoffrohre, sichtbar über Overlays.
+- **Lebenserhaltung als Kreislauf:** Eis → Wasser → Algen (O₂) und Nahrung → Crew → Recycling → zurück. Recycling gewinnt nicht alles zurück, deshalb muss regelmäßig Eis nachkommen.
+- **Luft:** Rohre bringen O₂ zu Lüftungen, jeder Raum hat einen Luftwert, Schotts schließen bei einem Hüllenbruch.
+- **Crew indirekt steuern:** über Aufträge und Prioritäten.
+
+## Erst das Schiff
+Die erste Phase dreht sich **nur um das Schiff**. Sternsystem, Asteroidenabbau, Gegner, Forschung und Spielziel kommen erst, wenn das Schiff als System gut funktioniert. Bis dahin kommt das Eis aus einem einfachen Platzhalter: einem Startvorrat und gelegentlichen Eisbrocken in Reichweite.
 
 ## Status
-Konzeptphase. Es gibt noch keinen Spielcode – nur Dokumente und ein klickbares Mockup.
+Konzeptphase. Es gibt noch keinen Spielcode, nur Dokumente und ein klickbares Mockup.
 
 ## Dokumente
 | Datei | Inhalt |
 |---|---|
-| [docs/01-review.md](docs/01-review.md) | Was an den Ideen gut ist, was unklar ist, Risiken und Verbesserungen |
+| [docs/01-review.md](docs/01-review.md) | Review der Ideen und **getroffene Entscheidungen** |
 | [docs/02-vision.md](docs/02-vision.md) | Vision, Säulen, Look, Vorbilder |
-| [docs/03-spieldesign.md](docs/03-spieldesign.md) | Raster, Räume, Energie, Kreislauf, Crew, Ereignisse, Bedienung |
-| [docs/04-umsetzungsplan.md](docs/04-umsetzungsplan.md) | Technik, Meilensteine M0–M6, Risiken, erste Aufgaben |
+| [docs/03-spieldesign.md](docs/03-spieldesign.md) | Dreiecksraster, Räume, Energie, Kreislauf, Luft, Crew, Bedienung |
+| [docs/04-umsetzungsplan.md](docs/04-umsetzungsplan.md) | Technik (Browser, später Godot), Meilensteine M0–M6, erste Aufgaben |
 
 ## Mockup ansehen
-`mockups/schiff-draufsicht.html` im Browser öffnen (keine Installation nötig).
+`mockups/schiff-draufsicht.html` im Browser öffnen, eine Installation ist nicht nötig.
 
-- **Mausrad:** zoomen · **Ziehen:** verschieben · **Klick auf Raum:** Infos
+- **Mausrad:** zoomen · **Ziehen:** verschieben · **Klick auf einen Raum:** Infos
 - Unten: Overlays **Energie** und **Sauerstoff**, Geschwindigkeit
 
-Das Mockup zeigt den angestrebten Maßstab (~52 × 26 Hexe), Wände auf Hex-Kanten, Türen, Maschinen pro Raum, laufende Crew und die beiden Netz-Overlays. Es ist keine Simulation – die Werte sind Beispiele.
+Das Mockup ist keine Simulation, die Werte sind Beispiele.
 
-## Offene Entscheidungen
-1. Hex = Bodenfeld (empfohlen) oder ganzes Modul?
-2. System = Maschine im Raum (empfohlen) oder der Raum selbst?
-3. Ziel des Spiels: Überleben, Reise, Erkundung, Kampf?
-4. Crew indirekt (empfohlen) oder direkt steuern?
-5. Engine: Godot 4 (empfohlen) oder Browser (TypeScript + PixiJS)?
+## Technik
+- **Jetzt:** Browser mit TypeScript, Vite und Canvas 2D (bei Bedarf PixiJS), Tests mit Vitest.
+- **Später:** Ein Wechsel auf Godot 4 ist möglich. Darum bleibt die Simulation frei von Browser-Code, und Daten und Spielstände liegen als JSON vor.
 
 ## Nächste Schritte
-Siehe [Sprint 1](docs/04-umsetzungsplan.md#erste-aufgaben-sprint-1): Engine wählen, Hex-Mathe, Raster mit Kamera, Boden und Wände setzen.
+Siehe [Sprint 1](docs/04-umsetzungsplan.md#erste-aufgaben-sprint-1): Projekt aufsetzen, Dreiecks-Mathe mit Tests, Raster mit Kamera, Bodenfelder setzen.

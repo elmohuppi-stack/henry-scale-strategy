@@ -2,6 +2,24 @@
 
 Ehrliche Prüfung der ersten Ideensammlung: was stark ist, was unklar ist, wo es kritisch wird und was man verbessern kann.
 
+## Entscheidungen (Stand 19.12.2026)
+
+Die Fragen unten sind inzwischen so beantwortet. Wo der Review-Text davon abweicht, gilt diese Tabelle.
+
+| Frage | Entscheidung |
+|---|---|
+| Raster | **Dreiecksraster** statt Hexagone, damit alle Wände gerade Linien sind. **Ein Dreieck = ein Bodenfeld.** |
+| System oder Raum? | **System = Maschine im Raum.** Umziehen heißt abbauen, tragen, aufbauen. |
+| Systemliste | Kein Problem: Die Liste war *Systemname → Funktion in einem Wort* (z. B. Sensoren → Navigation). |
+| Lebenserhaltung | **Vier Teile:** Algenzentrum, Nahrungsproduktion, Wassergewinnung, Recycling. |
+| Woher kommt das Eis? | Langfristig wie vorgeschlagen (Schiff fliegt zum Asteroidenfeld, Greifarm, Hangar, Crew trägt). Braucht aber ein interaktives Sternsystem → **kommt erst, wenn das Schiff gut funktioniert.** Bis dahin ein einfacher Platzhalter (siehe Spieldesign). |
+| Luft | **Wie vorgeschlagen:** Rohre zu Lüftungen, Luftwert pro Raum, Türen trennen, Hüllenbruch, Schotts. |
+| Crew | **Indirekt steuern** (Aufträge + Prioritäten). |
+| Ziel, Waffen, Labor, Krankenstation | **Bewusst zurückgestellt.** Hängt an Mechaniken außerhalb des Schiffs. Ideen gibt es, zuerst kommt ein funktionierendes Schiff. |
+| Engine | **Erst Browser** (TypeScript), **später Wechsel auf Godot** möglich. |
+
+**Leitlinie: Zuerst ein Schiff, das als System funktioniert.** Alles außerhalb der Hülle kommt später.
+
 ---
 
 ## Was richtig gut ist
@@ -89,10 +107,6 @@ RimWorld/Prison Architect sind *indirekt* (Aufträge + Prioritäten, die Leute h
 
 ---
 
-## Entscheidungen, die ihr als Nächstes treffen solltet
+## Noch offen
 
-1. Hex = Bodenfeld (Empfehlung) oder Hex = Modul?
-2. System = Maschine im Raum (Empfehlung) oder System = Raum?
-3. Ziel des Spiels: Überleben, Reise ans Ziel, Erkundung, Kampf?
-4. Crew indirekt (Empfehlung) oder direkt steuern?
-5. Wer programmiert, mit welcher Erfahrung? → entscheidet die Engine (siehe Umsetzungsplan).
+Die ursprünglichen Fragen sind entschieden (siehe Tabelle oben). Offen bleibt bewusst alles außerhalb des Schiffs: Spielziel, Sternsystem, Gegner, Forschungsbaum, Krankheiten. Diese Punkte werden angegangen, sobald das Schiff funktioniert.

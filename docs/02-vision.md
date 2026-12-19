@@ -1,9 +1,11 @@
 # 02 · Vision
 
 ## In einem Satz
-**Du bist Kapitän eines Raumschiffs aus Hexagonen, baust es Raum für Raum um und hältst deine Crew am Leben, während ihr durch einen gefährlichen Sektor reist.**
+**Du bist Kapitän eines Raumschiffs, baust es Raum für Raum um und hältst deine Crew am Leben.**
 
-Arbeitstitel: offen. Ideen: *Wabenkreuzer*, *Hexhull*, *Letzte Luft*, *Kreislauf*.
+Zuerst geht es nur um das Schiff selbst. Reisen durch ein Sternsystem, Gegner und ein Spielziel kommen später dazu.
+
+Arbeitstitel: offen. Ideen: *Letzte Luft*, *Kreislauf*, *Trigon*, *Prisma*.
 
 ## Die Spielerfantasie
 Du schaust von oben auf dein Schiff. Du siehst jeden Gang, jede Koje, den pulsierenden Reaktorkern, die blubbernden Algentanks. Deine Crew läuft durch die Korridore, trägt Eisbrocken aus dem Hangar zur Wasseraufbereitung, repariert eine Leitung. Ein Meteoritenschauer kommt. Du schaltest das Labor ab, gibst den Geschützen Energie, versiegelst die Schotts – und hoffst, dass der Sauerstoff reicht.
@@ -23,9 +25,9 @@ Du schaust von oben auf dein Schiff. Du siehst jeden Gang, jede Koje, den pulsie
    Keine vorgeschriebene Handlung, sondern Ereignisse + Systeme + Crew = eigene Geschichten. Das Logbuch erzählt sie nach.
 
 ## Wie es aussieht
-- **Draufsicht**, im Stil von RimWorld / Prison Architect, aber mit **Hexagon-Boden**.
-- **Feiner Maßstab:** Ein Hex ≈ 1,5 m. Ein Raum hat 20–60 Hexe, das Startschiff rund 50 Hexe breit.
-- **Echte Räume:** Böden mit Plattenmuster, Wände auf den Hex-Kanten, Türen, Möbel und Maschinen. Räume unterscheiden sich durch **Inhalt**, nicht nur durch Farbe.
+- **Draufsicht**, im Stil von RimWorld / Prison Architect, aber mit **Dreiecksraster**: Alle Wände sind gerade Linien in drei Richtungen, die Räume sind Trapeze, Rauten und Sechsecke.
+- **Feiner Maßstab:** Ein Dreieck ist ein Bodenfeld mit ca. 1,4 m Kantenlänge. Ein Raum hat 100–250 Felder, das Startschiff ist rund 130 Felder lang.
+- **Echte Räume:** Böden mit Plattenmuster, Wände auf den Dreieckskanten, Türen, Möbel und Maschinen. Räume unterscheiden sich durch **Inhalt**, nicht nur durch Farbe.
 - **Akzentlicht pro System:** Reaktor cyan, Antrieb orange, Algen grün, Labor violett – dezent, damit das Schiff lesbar bleibt.
 - **Halbrealistischer Hintergrund:** Sternfeld, Nebel, ein Gasriese, Asteroiden. Ruhig, damit das Schiff im Vordergrund steht.
 - **Overlays** für Energie, Sauerstoff und (später) Wasser/Wärme – auf Knopfdruck.

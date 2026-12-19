@@ -1,27 +1,30 @@
 # 04 · Umsetzungsplan
 
-## Technik-Empfehlung
+**Leitlinie: Zuerst ein Schiff, das als System funktioniert.** Alles außerhalb der Hülle kommt danach.
 
-| Option | Pro | Contra | Wann wählen |
-|---|---|---|---|
-| **Godot 4** (GDScript) | kostenlos, 2D sehr gut, Hex-Tilemaps eingebaut, leicht zu lernen, Export für Windows/Mac/Linux | eigener Editor muss gelernt werden | **Empfehlung**, wenn ein „richtiges“ Spiel entstehen soll |
-| TypeScript + PixiJS (Browser) | läuft sofort im Browser, leicht zu teilen, Mockup ist schon Web | Speichern, Performance und Tooling selbst bauen | wenn vor allem schnelle Prototypen im Browser wichtig sind |
-| Unity (C#) | großes Ökosystem | schwerer, Lizenzthemen, für 2D-Top-Down überdimensioniert | eher nicht |
+## Technik
 
-**Grundregeln für den Code (egal welche Engine):**
-1. **Simulation getrennt von Darstellung.** Die Simulation läuft in festen Ticks (z. B. 10 pro Sekunde) und kennt keine Grafik. Darstellung liest nur den Zustand.
-2. **Eigenes Hex-Datenmodell** in axialen Koordinaten (q, r). Die Engine-Tilemap ist nur Anzeige.
-3. **Daten statt Code** für Systeme: Werte wie Grundlast, Größe, Kosten stehen in Datendateien (JSON/Resources), damit man ohne Programmieren balancieren kann.
-4. **Speichern/Laden** von Anfang an mitdenken (Zustand ist reine Daten).
+**Jetzt: Browser** mit **TypeScript + Vite**. Gezeichnet wird zuerst mit **Canvas 2D** wie im Mockup. Wenn die Leistung nicht reicht, wechseln wir auf **PixiJS** (WebGL).
+- Läuft sofort im Browser, ohne Installation. Leicht zu teilen.
+- Das Mockup ist schon Canvas-Code und kann als Startpunkt dienen.
+- Tests mit **Vitest**.
 
-## Vorgeschlagene Ordnerstruktur (Godot)
+**Später: Wechsel auf Godot 4** ist möglich. Damit er nicht zum Neuanfang wird:
+1. **Simulation getrennt von Darstellung.** Die Simulation (`sim/`) ist reines TypeScript, ohne DOM, Canvas oder Browser-APIs. Sie läuft in festen Ticks (z. B. 10 pro Sekunde). Die Darstellung liest nur den Zustand.
+2. **Daten statt Code.** Systeme, Maschinen, Verbrauchswerte und Ereignisse stehen in **JSON-Dateien**. Godot kann sie direkt übernehmen.
+3. **Spielstände als JSON.** Ein Schiff aus dem Browser lässt sich in Godot laden.
+4. **Tests für die Simulation.** Beim Übertragen nach GDScript laufen dieselben Testfälle als Vergleich.
+
+Beim Wechsel müssen Darstellung und UI neu geschrieben werden. Die Simulation wird übersetzt, nicht neu erfunden. Ein guter Zeitpunkt zum Entscheiden ist nach M6.
+
+## Ordnerstruktur
 ```
-game/
-  sim/        Simulation: Raster, Räume, Netze, Crew, Ressourcen
-  view/       Darstellung: Hex-Zeichnung, Overlays, Kamera
-  ui/         Menüs, Infoboxen, Bauleiste
-  data/       Systeme, Maschinen, Ereignisse (JSON/Resources)
-  art/        Sprites, Hintergründe
+src/
+  sim/        Simulation: Raster, Räume, Netze, Crew, Ressourcen (kein DOM!)
+  view/       Darstellung: Dreiecke zeichnen, Overlays, Kamera
+  ui/         Infoboxen, Bauleiste, Ressourcenleiste
+data/         Systeme, Maschinen, Ereignisse (JSON)
+tests/        Vitest-Tests für sim/
 docs/         Review, Vision, Design, Plan
 mockups/      Visuelle Entwürfe
 ```
@@ -30,68 +33,74 @@ mockups/      Visuelle Entwürfe
 
 Jeder Meilenstein endet mit etwas, das man **spielen oder zeigen** kann.
 
-### M0 · Hex-Raster & Kamera (ca. 1–2 Wochen)
-- Hex-Raster zeichnen, Kamera zoomen/verschieben, Hex unter der Maus markieren.
-- Boden, Wände (auf Kanten), Türen platzieren und löschen. Speichern/Laden.
-- ✅ *Fertig, wenn:* Man kann ein Schiff mit Räumen „malen“ und es sieht aus wie im Mockup (ohne Möbel).
+### M0 · Projekt & Dreiecksraster (ca. 1–2 Wochen)
+- Vite + TypeScript + Vitest aufsetzen.
+- Dreiecks-Mathe: Feld ↔ Pixel, Nachbarn, Kanten, Gitterpunkte, Punkt-im-Dreieck. Mit Tests.
+- Raster zeichnen, Kamera zoomen und verschieben, Feld unter der Maus markieren.
+- ✅ *Fertig, wenn* man über ein leeres Raster zoomen kann und das Feld unter der Maus stimmt.
 
-### M1 · Räume & Maschinen (ca. 2 Wochen)
+### M1 · Bauen: Boden, Wände, Türen (ca. 2 Wochen)
+- Bodenfelder setzen und löschen, auch als Fläche aufziehen, z. B. als Trapez zwischen Gitterlinien.
+- Wände und Türen auf Kanten setzen. Die Hülle ergibt sich automatisch.
+- Speichern und Laden als JSON.
+- ✅ *Fertig, wenn* man das Schiff aus dem Mockup (ohne Möbel) nachbauen und speichern kann.
+
+### M2 · Räume & Maschinen (ca. 2 Wochen)
 - Räume automatisch erkennen (Flood-Fill bis zu Wänden).
-- Maschinen (Mehr-Hex-Objekte) platzieren, drehen; Raumtyp ergibt sich aus Inhalt.
+- Maschinen als Gruppen von Dreiecken platzieren und drehen (6 Richtungen). Der Raumtyp ergibt sich aus dem Inhalt.
 - Infobox beim Anklicken eines Raums.
-- ✅ *Fertig, wenn:* Alle 12 Raumtypen lassen sich bauen und werden korrekt erkannt.
+- ✅ *Fertig, wenn* alle 12 Raumtypen sich bauen lassen und korrekt erkannt werden.
 
-### M2 · Energie (ca. 2 Wochen)
-- Leitungsnetz, Reaktor, Batterie, Grund-/Aktivlast, Zustände Aus/Bereitschaft/Aktiv.
-- Prioritäten + Brownout bei Mangel. Energie-Overlay.
-- ✅ *Fertig, wenn:* Leitung durchtrennen → Räume dahinter gehen aus und das Overlay zeigt warum.
+### M3 · Energie (ca. 2 Wochen)
+- Leitungsnetz, Reaktor, Batterie, Grund- und Aktivlast, Zustände Aus / Bereitschaft / Aktiv.
+- Prioritäten und Brownout bei Mangel. Energie-Overlay.
+- ✅ *Fertig, wenn* eine durchtrennte Leitung die Räume dahinter ausschaltet und das Overlay zeigt, warum.
 
-### M3 · Lebenserhaltung & Atmosphäre (ca. 3 Wochen)
-- Ressourcen Wasser, O₂, Nahrung, Biomasse, Abwasser; der Kreislauf aus dem Spieldesign.
-- Luftwert pro Raum, O₂-Rohre, Lüftungen, Türen/Schotts, Hüllenbruch.
-- O₂-Overlay.
-- ✅ *Fertig, wenn:* Ohne Eis-Nachschub sieht man den Countdown bis zum Wassermangel, und ein Hüllenbruch entlüftet einen Raum.
+### M4 · Lebenserhaltung & Atmosphäre (ca. 3 Wochen)
+- Ressourcen Wasser, O₂, Nahrung, Biomasse, Abwasser. Der Kreislauf aus 4 Teilen.
+- Eis-Platzhalter: Startvorrat im Hangar und gelegentlich ein Eisbrocken in Reichweite.
+- Luftwert pro Raum, O₂-Rohre, Lüftungen, Türen und Schotts, Hüllenbruch.
+- O₂- und Wasser-Overlay.
+- ✅ *Fertig, wenn* man ohne Eis-Nachschub den Countdown bis zum Wassermangel sieht und ein Hüllenbruch einen Raum entlüftet.
 
-### M4 · Crew (ca. 3–4 Wochen)
-- Crewmitglieder mit Wegfindung (A*), Bedürfnissen, Fähigkeiten.
-- Aufträge: bauen, tragen, reparieren, bedienen, Maschinen umziehen.
-- ✅ *Fertig, wenn:* Crew baut selbstständig einen umgezogenen Algentank wieder auf und isst/schläft dazwischen.
+### M5 · Crew (ca. 3–4 Wochen)
+- Crewmitglieder mit Wegfindung (A* auf Dreiecken, geglättet), Bedürfnissen und Fähigkeiten.
+- Aufträge: bauen, tragen, reparieren, bedienen, Maschinen umziehen. Prioritäten pro Person.
+- ✅ *Fertig, wenn* die Crew einen umgezogenen Algentank selbstständig wieder aufbaut und dazwischen isst und schläft.
 
-### M5 · Außenwelt & Ereignisse (ca. 3 Wochen)
-- Asteroiden einholen (Hangar, Luftschleuse), Eis + Erz.
-- Ereignisse: Meteoriten (Waffen), Krankheit (Krankenstation), Algensterben, Feuer.
-- Kleiner Forschungsbaum im Labor. Logbuch.
-- ✅ *Fertig, wenn:* Szenario „Überlebe 30 Tage im Asteroidengürtel“ ist durchspielbar.
-
-### M6 · Vertical Slice (ca. 3 Wochen)
-- Grafik auf Mockup-Niveau oder besser, Sound, Hauptmenü, Tutorial-Hinweise.
-- Balancing, Testspieler.
-- ✅ *Fertig, wenn:* Jemand Fremdes spielt 30 Minuten ohne Erklärung und versteht, warum er verloren hat.
+### M6 · Spielbares Schiff (ca. 2–3 Wochen)
+- Ereignisse im Schiff: Hüllenbruch, Leitungsschaden, Reaktorschwankung, Algensterben, verstopfter Filter, Feuer.
+- Logbuch, Warnungen, Grafik auf Mockup-Niveau.
+- Sandkasten: 30 Tage überleben.
+- ✅ *Fertig, wenn* jemand Fremdes 30 Minuten spielt und versteht, warum etwas ausgefallen ist.
 
 ### Danach
-Sektorkarte & Reisen · Wärme-Netz · Kampf gegen Piraten · Schiff vergrößern · mehr Szenarien.
+- Entscheidung: im Browser bleiben oder auf Godot wechseln.
+- Interaktives Sternsystem, Asteroiden und Kometen abbauen, Spielziel.
+- Gegner (Waffen), Forschungsbaum (Labor), Verletzungen und Krankheiten (Krankenstation).
+- Wärme-Netz, Schiff vergrößern.
 
 > Die Zeitangaben gelten grob für eine Person in der Freizeit. Lieber Meilensteine fertig machen als alle gleichzeitig anfangen.
 
 ## Rollen im Team (Vorschlag)
-- **Design:** Zahlen, Kreislauf, Ereignisse, Balancing (pflegt `docs/03-spieldesign.md`).
-- **Programmierung:** Simulation + Darstellung.
-- **Grafik:** Bodenplatten, Wände, Maschinen-Sprites, Hintergründe. Startgröße z. B. 64 px pro Hex.
-- Alle: regelmäßig spielen und aufschreiben, was sich schlecht anfühlt.
+- **Design:** Zahlen, Kreislauf, Ereignisse, Balancing. Pflegt `docs/03-spieldesign.md` und `data/`.
+- **Programmierung:** Simulation und Darstellung.
+- **Grafik:** Bodenplatten, Wände, Maschinen, Hintergründe.
+- **Alle:** regelmäßig spielen und aufschreiben, was sich schlecht anfühlt.
 
 ## Risiken und Gegenmittel
 | Risiko | Gegenmittel |
 |---|---|
-| Zu viel auf einmal | Meilensteine strikt nacheinander; erst M0–M3 ohne Crew |
-| Hex-Wände sehen komisch aus | Wände auf Kanten, früh im Mockup/M0 prüfen |
-| Simulation wird unverständlich | Overlays ab M2, jede Warnung erklärt ihre Ursache |
-| Crew-KI wird kompliziert | Einfache Auftragsliste + Prioritäten, keine „schlaue“ KI |
-| Motivation sinkt | Jeder Meilenstein ist zeigbar; Screenshots/Videos teilen |
+| Zu viel auf einmal | Schiff zuerst, alles außerhalb der Hülle erst nach M6 |
+| Dreieckswege wirken zickzackig | Wege glätten (M5), früh mit dem Mockup testen |
+| Simulation wird unverständlich | Overlays ab M3, jede Warnung erklärt ihre Ursache |
+| Crew-KI wird kompliziert | Einfache Auftragsliste und Prioritäten, keine „schlaue“ KI |
+| Späterer Godot-Wechsel wird teuer | `sim/` ohne Browser-Abhängigkeiten, Daten und Spielstände als JSON |
+| Browser-Leistung bei großen Schiffen | Statische Ebenen vorrendern (wie im Mockup), bei Bedarf PixiJS |
 
 ## Erste Aufgaben (Sprint 1)
-1. Engine entscheiden (Empfehlung: Godot 4) und installieren.
-2. Leeres Projekt + Ordnerstruktur anlegen.
-3. Hex-Mathe (axial ↔ Pixel, Nachbarn, Runden) als eigene kleine Datei + Tests.
-4. Hex-Raster zeichnen, Kamera mit Zoom/Pan.
-5. Boden-Hexe per Maus setzen/löschen.
-6. Wände auf Kanten setzen.
+1. Projekt mit Vite + TypeScript + Vitest anlegen, Ordnerstruktur wie oben.
+2. Dreiecks-Mathe in `src/sim/grid.ts` mit Tests (Nachbarn, Kanten, Gitterpunkte, Punkt → Feld).
+3. Raster auf Canvas zeichnen, Kamera mit Zoom und Verschieben.
+4. Feld unter der Maus hervorheben.
+5. Bodenfelder per Maus setzen und löschen.
