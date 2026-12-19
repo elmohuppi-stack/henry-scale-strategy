@@ -1,6 +1,7 @@
-// Zeichnet Schiff, Raster und Bau-Vorschau auf ein Canvas (Canvas 2D).
+// Zeichnet Schiff, Maschinen, Raster und Vorschauen auf ein Canvas (Canvas 2D).
 
 import { cellCorners, cellKey, centroid, EDGE_INDICES, edgeKey, edgeWorld, latticeToWorld, neighbor, parseCell, type Lattice, type Pt, TH } from '../sim/grid';
+import { MACHINES } from '../sim/machines';
 import type { Room, Ship } from '../sim/ship';
 import { makeBackground } from './background';
 
@@ -20,6 +21,9 @@ export interface Overlay {
   latticeMarker: Lattice | null;
   hoverRoom: Room | null;
   selectedRoom: Room | null;
+  machinePreview: { cells: string[]; ok: boolean } | null;
+  area: [Pt, Pt] | null;
+  areaRemove: boolean;
 }
 
 const ROOM_TINTS = ['#2f3439', '#2b3338', '#33372f', '#2c3a33', '#36333d', '#2d3544', '#3a3232', '#2c3842', '#34392c', '#3a3f44', '#363b45', '#2a3140', '#38332e'];
@@ -99,10 +103,39 @@ export class Renderer {
     // Türen
     for (const d of ship.doors) this.door(d, '#e0b13a');
 
+    // Maschinen
+    const machines = ship.machineList();
+    for (const m of machines) {
+      ctx.fillStyle = MACHINES[m.type].color + 'b8';
+      ctx.beginPath();
+      for (const k of m.cells) this.tri(k, 0.92);
+      ctx.fill();
+    }
+    if (s >= 24) {
+      ctx.font = '600 0.3px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.lineWidth = px * 3;
+      ctx.strokeStyle = 'rgba(0,0,0,.75)';
+      for (const m of machines) {
+        const [x, y] = centroid(...parseCell(m.anchor));
+        ctx.strokeText(MACHINES[m.type].short, x, y);
+        ctx.fillStyle = '#ffffff';
+        ctx.fillText(MACHINES[m.type].short, x, y);
+      }
+    }
+
     // Auswahl / Hover
     if (ov.hoverRoom && ov.hoverRoom !== ov.selectedRoom) this.outlineRoom(ov.hoverRoom, 'rgba(255,255,255,.35)', px * 1.5);
     if (ov.selectedRoom) this.outlineRoom(ov.selectedRoom, 'rgba(120,220,255,.95)', px * 2.5);
 
+    // Maschinen-Vorschau
+    if (ov.machinePreview) {
+      ctx.fillStyle = ov.machinePreview.ok ? 'rgba(95,224,138,.45)' : 'rgba(255,93,93,.45)';
+      ctx.beginPath();
+      for (const k of ov.machinePreview.cells) this.tri(k, 0.92);
+      ctx.fill();
+    }
     // Pinsel-Vorschau
     if (ov.brushCells.length) {
       ctx.fillStyle = ov.brushMode === 'add' ? 'rgba(95,224,138,.35)' : 'rgba(255,93,93,.35)';
@@ -117,8 +150,19 @@ export class Renderer {
     }
     if (ov.latticeMarker) {
       const [mx, my] = latticeToWorld(ov.latticeMarker);
-      ctx.beginPath(); ctx.arc(mx, my, Math.max(0.09, px * 3), 0, 7);
-      ctx.fillStyle = 'rgba(160,220,255,.95)'; ctx.fill();
+      ctx.beginPath();
+      ctx.arc(mx, my, Math.max(0.09, px * 3), 0, 7);
+      ctx.fillStyle = 'rgba(160,220,255,.95)';
+      ctx.fill();
+    }
+    // Rechteck beim Füllen
+    if (ov.area) {
+      const [a, b] = ov.area;
+      ctx.setLineDash([px * 6, px * 4]);
+      ctx.strokeStyle = ov.areaRemove ? 'rgba(255,93,93,.9)' : 'rgba(95,224,138,.9)';
+      ctx.lineWidth = px * 1.5;
+      ctx.strokeRect(Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.abs(b[0] - a[0]), Math.abs(b[1] - a[1]));
+      ctx.setLineDash([]);
     }
   }
 
@@ -140,7 +184,8 @@ export class Renderer {
     ctx.beginPath();
     for (const e of edges) {
       const [a, b] = edgeWorld(e);
-      ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]);
+      ctx.moveTo(a[0], a[1]);
+      ctx.lineTo(b[0], b[1]);
     }
     ctx.stroke();
   }
@@ -150,8 +195,12 @@ export class Renderer {
     const [a, b] = edgeWorld(edge);
     const mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2, dx = b[0] - a[0], dy = b[1] - a[1];
     const seg = (f: number, col: string, w: number) => {
-      ctx.beginPath(); ctx.moveTo(mx - dx * f, my - dy * f); ctx.lineTo(mx + dx * f, my + dy * f);
-      ctx.strokeStyle = col; ctx.lineWidth = w; ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(mx - dx * f, my - dy * f);
+      ctx.lineTo(mx + dx * f, my + dy * f);
+      ctx.strokeStyle = col;
+      ctx.lineWidth = w;
+      ctx.stroke();
     };
     seg(0.5, '#1d2126', 0.26);
     seg(0.38, color, 0.15);
@@ -173,15 +222,20 @@ export class Renderer {
     ctx.strokeStyle = 'rgba(130,160,190,.09)';
     ctx.lineWidth = px;
     ctx.beginPath();
-    for (let j = Math.floor(y0 / TH); j <= Math.ceil(y1 / TH); j++) { ctx.moveTo(x0, j * TH); ctx.lineTo(x1, j * TH); }
+    for (let j = Math.floor(y0 / TH); j <= Math.ceil(y1 / TH); j++) {
+      ctx.moveTo(x0, j * TH);
+      ctx.lineTo(x1, j * TH);
+    }
     const k = 1 / Math.sqrt(3);
-    // Linien x = n/2 ± y/√3 (n ungerade)
+    // Schräge Linien x = n/2 ± y/√3 (n ungerade)
     const ym = Math.max(Math.abs(y0), Math.abs(y1));
     const nMin = Math.floor(2 * (x0 - ym * k)) - 2, nMax = Math.ceil(2 * (x1 + ym * k)) + 2;
     for (let n = nMin; n <= nMax; n++) {
       if ((n & 1) === 0) continue;
-      ctx.moveTo(n / 2 + y0 * k, y0); ctx.lineTo(n / 2 + y1 * k, y1);
-      ctx.moveTo(n / 2 - y0 * k, y0); ctx.lineTo(n / 2 - y1 * k, y1);
+      ctx.moveTo(n / 2 + y0 * k, y0);
+      ctx.lineTo(n / 2 + y1 * k, y1);
+      ctx.moveTo(n / 2 - y0 * k, y0);
+      ctx.lineTo(n / 2 - y1 * k, y1);
     }
     ctx.stroke();
   }

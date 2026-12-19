@@ -25,6 +25,22 @@ export const DEFAULT_LAYOUT: Record<string, Lattice[]> = {
   B: [[121, 8], [131, 8], [138, 15], [131, 22], [121, 22], [127, 16], [128, 15], [127, 14]],
 };
 
+/** Raum → Maschinentyp und Anzahl, die im Beispielschiff platziert werden. */
+const ROOM_MACHINES: Record<string, [string, number]> = {
+  B: ['konsole', 2],
+  S: ['sensor', 2],
+  R: ['reaktor', 1],
+  E: ['triebwerk', 2],
+  Q: ['koje', 5],
+  M: ['med', 2],
+  L: ['labor', 3],
+  W: ['geschuetz', 2],
+  A: ['algentank', 4],
+  F: ['hydro', 4],
+  H: ['schmelzer', 2],
+  Y: ['aufbereiter', 2],
+};
+
 export function createDefaultShip(): Ship {
   const label = new Map<string, string>();
   for (const [name, poly] of Object.entries(DEFAULT_LAYOUT)) {
@@ -55,6 +71,22 @@ export function createDefaultShip(): Ship {
     const big = [...label.values()].filter((n) => n === name).length > 150;
     const picks = big ? [Math.floor(list.length * 0.3), Math.floor(list.length * 0.7)] : [list.length >> 1];
     for (const i of picks) ship.setDoor(list[i].edge, true);
+  }
+
+  // Maschinen: pro Raum die Felder nach Abstand zur Raummitte, bis die Anzahl erreicht ist
+  for (const [name, [type, count]] of Object.entries(ROOM_MACHINES)) {
+    const cells = [...label].filter(([, n]) => n === name).map(([k]) => k);
+    let sx = 0, sy = 0;
+    for (const k of cells) { const [x, y] = centroid(...parseCell(k)); sx += x; sy += y; }
+    const mx = sx / cells.length, my = sy / cells.length;
+    const sorted = cells
+      .map((k) => { const [x, y] = centroid(...parseCell(k)); return { k, d: Math.hypot(x - mx, y - my) }; })
+      .sort((a, b) => a.d - b.d);
+    let placed = 0;
+    for (const { k } of sorted) {
+      if (placed >= count) break;
+      if (ship.placeMachine(k, type)) placed++;
+    }
   }
   return ship;
 }

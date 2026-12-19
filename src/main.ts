@@ -1,22 +1,26 @@
-// Indev 0.1: Schiff aus Dreiecken bauen – Boden, Wände, Türen, Räume, Speichern.
+// Indev 0.2: Schiff bauen – Boden, Flächen, Wände, Türen, Maschinen, Raumtypen, Speichern.
 
 import { createDefaultShip, defaultShipCenter } from './sim/defaultShip';
-import { cellKey, centroid, FIELD_AREA_M2, type Lattice, nearestEdge, nearestLattice, parseCell, pointToCell, type Pt, straightLine } from './sim/grid';
+import { cellKey, centroid, FIELD_AREA_M2, type Lattice, nearestEdge, nearestLattice, parseCell, pointToCell, type Pt, straightLine, TH } from './sim/grid';
+import { MACHINES, machineCells } from './sim/machines';
 import { type Room, Ship, type ShipData } from './sim/ship';
 import { type Camera, type Overlay, Renderer } from './view/renderer';
 import './style.css';
 
-type ToolId = 'auswahl' | 'boden' | 'boden-weg' | 'wand' | 'wand-weg' | 'tür' | 'tür-weg';
+type ToolId = 'auswahl' | 'boden' | 'boden-weg' | 'flaeche' | 'wand' | 'wand-weg' | 'tür' | 'tür-weg' | 'maschine' | 'maschine-weg';
 interface Tool { id: ToolId; name: string; key: string; color: string; hint: string }
 
 const TOOLS: Tool[] = [
   { id: 'auswahl', name: 'Auswählen', key: '1', color: '#4fd1ff', hint: 'Klick auf einen Raum zeigt seine Daten.' },
   { id: 'boden', name: 'Boden legen', key: '2', color: '#5fe08a', hint: 'Ziehen malt Bodenfelder. Die Hülle entsteht automatisch.' },
-  { id: 'boden-weg', name: 'Boden entfernen', key: '3', color: '#ff5d5d', hint: 'Ziehen entfernt Bodenfelder samt Wänden und Türen daran.' },
+  { id: 'boden-weg', name: 'Boden entfernen', key: '3', color: '#ff5d5d', hint: 'Ziehen entfernt Bodenfelder samt Wänden, Türen und Maschinen daran.' },
   { id: 'wand', name: 'Wand ziehen', key: '4', color: '#a0dcff', hint: 'Am Gitterpunkt anfangen und ziehen: gerade Wand in 3 Richtungen. Klick = eine Kante.' },
   { id: 'wand-weg', name: 'Wand entfernen', key: '5', color: '#ff8a6d', hint: 'Wie Wand ziehen, entfernt aber Wände und Türen entlang der Linie.' },
   { id: 'tür', name: 'Tür setzen', key: '6', color: '#e0b13a', hint: 'Klick auf eine Innenkante setzt eine Tür (ersetzt die Wand).' },
   { id: 'tür-weg', name: 'Tür entfernen', key: '7', color: '#ff8a6d', hint: 'Klick auf eine Tür entfernt sie. Es bleibt eine offene Kante.' },
+  { id: 'flaeche', name: 'Fläche füllen', key: 'b', color: '#5fe08a', hint: 'Ziehen füllt ein Rechteck mit Boden. Umschalt+Ziehen entfernt es.' },
+  { id: 'maschine', name: 'Maschine setzen', key: '8', color: '#ffb86b', hint: 'Klick setzt die Maschine aus dem Auswahlfeld. Grün = passt, rot = geht nicht.' },
+  { id: 'maschine-weg', name: 'Maschine entfernen', key: '9', color: '#ff8a6d', hint: 'Klick entfernt die Maschine unter dem Zeiger.' },
 ];
 const BRUSHES = [{ label: '1', r: 0 }, { label: 'S', r: 1 }, { label: 'M', r: 2.2 }, { label: 'L', r: 4 }];
 const STORAGE_KEY = 'raumschiff-dreieck:schiff';
@@ -25,17 +29,18 @@ const STORAGE_KEY = 'raumschiff-dreieck:schiff';
 let ship: Ship = loadStored() ?? createDefaultShip();
 let tool: ToolId = 'auswahl';
 let brush = 1;
+let machineId = 'koje';
 const [cx0, cy0] = defaultShipCenter();
 const cam: Camera = { x: cx0, y: cy0, scale: 12 };
 const undoStack: ShipData[] = [];
 const redoStack: ShipData[] = [];
 let selectedCell: string | null = null;
 let mouse: Pt | null = null; // Weltkoordinaten
-let mouseScreen: Pt | null = null;
 let spaceDown = false;
 let pan: { sx: number; sy: number; cx: number; cy: number } | null = null;
-let stroke: { before: ShipData; rev: number; last: Pt } | null = null;
+let stroke: { before: ShipData; rev: number; last: Pt; area?: { start: Pt; end: Pt; remove: boolean } } | null = null;
 let line: { start: Lattice; edges: string[] } | null = null;
+let flash: { text: string; until: number } | null = null;
 let dirty = true;
 
 const canvas = document.getElementById('view') as HTMLCanvasElement;
@@ -59,8 +64,8 @@ function commit(before: ShipData): void {
   store();
   refreshUi();
 }
-function replaceShip(next: Ship, recordUndo = true): void {
-  if (recordUndo) commit(ship.toJSON());
+function replaceShip(next: Ship): void {
+  commit(ship.toJSON());
   ship = next;
   selectedCell = null;
   store();
@@ -71,14 +76,16 @@ function undo(): void {
   if (!prev) return;
   redoStack.push(ship.toJSON());
   ship = Ship.fromJSON(prev);
-  store(); refreshUi();
+  store();
+  refreshUi();
 }
 function redo(): void {
   const next = redoStack.pop();
   if (!next) return;
   undoStack.push(ship.toJSON());
   ship = Ship.fromJSON(next);
-  store(); refreshUi();
+  store();
+  refreshUi();
 }
 
 // ---------- Werkzeuge ----------
@@ -88,9 +95,11 @@ function brushCells(p: Pt): string[] {
   if (radius === 0) return [cellKey(c0, r0)];
   const out: string[] = [];
   const dr = Math.ceil(radius / 0.86) + 1, dc = Math.ceil(radius * 2) + 2;
-  for (let r = r0 - dr; r <= r0 + dr; r++) for (let c = c0 - dc; c <= c0 + dc; c++) {
-    const [x, y] = centroid(c, r);
-    if (Math.hypot(x - p[0], y - p[1]) <= radius) out.push(cellKey(c, r));
+  for (let r = r0 - dr; r <= r0 + dr; r++) {
+    for (let c = c0 - dc; c <= c0 + dc; c++) {
+      const [x, y] = centroid(c, r);
+      if (Math.hypot(x - p[0], y - p[1]) <= radius) out.push(cellKey(c, r));
+    }
   }
   return out;
 }
@@ -107,6 +116,33 @@ function applyEdges(edges: string[]): void {
     if (tool === 'wand') ship.setWall(e, true);
     else { ship.setWall(e, false); ship.setDoor(e, false); }
   }
+}
+function fillArea(a: { start: Pt; end: Pt; remove: boolean }): void {
+  const x0 = Math.min(a.start[0], a.end[0]), x1 = Math.max(a.start[0], a.end[0]);
+  const y0 = Math.min(a.start[1], a.end[1]), y1 = Math.max(a.start[1], a.end[1]);
+  for (let r = Math.floor(y0 / TH) - 1; r <= Math.ceil(y1 / TH) + 1; r++) {
+    for (let c = Math.floor(x0 / 0.5) - 2; c <= Math.ceil(x1 / 0.5) + 2; c++) {
+      const [x, y] = centroid(c, r);
+      if (x >= x0 && x <= x1 && y >= y0 && y <= y1) ship.setFloor(c, r, !a.remove);
+    }
+  }
+}
+function machineAction(p: Pt): void {
+  const cell = cellKey(...pointToCell(p[0], p[1]));
+  const before = ship.toJSON();
+  if (tool === 'maschine') {
+    const problem = ship.machineProblem(cell, machineId);
+    if (problem) { flashMsg(problem); return; }
+    ship.placeMachine(cell, machineId);
+  } else if (!ship.removeMachineAt(cell)) {
+    flashMsg('Dort steht keine Maschine.');
+    return;
+  }
+  commit(before);
+}
+function flashMsg(text: string): void {
+  flash = { text, until: Date.now() + 2500 };
+  updateStatus();
 }
 const isLineTool = () => tool === 'wand' || tool === 'wand-weg';
 const isBrushTool = () => tool === 'boden' || tool === 'boden-weg';
@@ -139,7 +175,17 @@ canvas.addEventListener('pointerdown', (e) => {
     refreshUi();
     return;
   }
-  stroke = { before: ship.toJSON(), rev: ship.revision, last: p };
+  if (tool === 'maschine' || tool === 'maschine-weg') {
+    machineAction(p);
+    dirty = true;
+    return;
+  }
+  stroke = {
+    before: ship.toJSON(),
+    rev: ship.revision,
+    last: p,
+    area: tool === 'flaeche' ? { start: p, end: p, remove: e.shiftKey } : undefined,
+  };
   if (isBrushTool()) paintAt(p);
   else if (isLineTool()) line = { start: nearestLattice(p[0], p[1]), edges: [] };
   else if (tool === 'tür') ship.setDoor(nearestEdge(p[0], p[1]), true);
@@ -147,8 +193,6 @@ canvas.addEventListener('pointerdown', (e) => {
   dirty = true;
 });
 canvas.addEventListener('pointermove', (e) => {
-  const rect = canvas.getBoundingClientRect();
-  mouseScreen = [e.clientX - rect.left, e.clientY - rect.top];
   if (pan) {
     cam.x = pan.cx - (e.clientX - pan.sx) / cam.scale;
     cam.y = pan.cy - (e.clientY - pan.sy) / cam.scale;
@@ -158,6 +202,7 @@ canvas.addEventListener('pointermove', (e) => {
   }
   const p = worldFromEvent(e);
   mouse = p;
+  if (stroke?.area) stroke.area.end = p;
   if (stroke && isBrushTool()) { paintAlong(stroke.last, p); stroke.last = p; }
   if (line) line.edges = straightLine(line.start, p[0], p[1]).edges;
   dirty = true;
@@ -166,6 +211,7 @@ canvas.addEventListener('pointermove', (e) => {
 function endPointer(e: PointerEvent): void {
   if (pan) { pan = null; canvas.classList.remove('pan'); return; }
   if (!stroke) return;
+  if (stroke.area) fillArea(stroke.area);
   if (line) {
     const p = worldFromEvent(e);
     applyEdges(line.edges.length ? line.edges : [nearestEdge(p[0], p[1])]);
@@ -191,7 +237,7 @@ canvas.addEventListener('wheel', (e) => {
 }, { passive: false });
 
 window.addEventListener('keydown', (e) => {
-  if ((e.target as HTMLElement).tagName === 'INPUT') return;
+  if ((e.target as HTMLElement).tagName === 'INPUT' || (e.target as HTMLElement).tagName === 'SELECT') return;
   const mod = e.metaKey || e.ctrlKey;
   if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return; }
   if (mod && e.key.toLowerCase() === 'y') { e.preventDefault(); redo(); return; }
@@ -212,9 +258,11 @@ function centerShip(): void {
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
   for (const k of ship.floor) {
     const [x, y] = centroid(...parseCell(k));
-    minX = Math.min(minX, x); maxX = Math.max(maxX, x); minY = Math.min(minY, y); maxY = Math.max(maxY, y);
+    minX = Math.min(minX, x); maxX = Math.max(maxX, x);
+    minY = Math.min(minY, y); maxY = Math.max(maxY, y);
   }
-  cam.x = (minX + maxX) / 2; cam.y = (minY + maxY) / 2;
+  cam.x = (minX + maxX) / 2;
+  cam.y = (minY + maxY) / 2;
   cam.scale = Math.max(3, Math.min(60, Math.min((renderer.w - 40) / (maxX - minX + 4), (renderer.h - 160) / (maxY - minY + 4))));
   dirty = true;
 }
@@ -228,6 +276,12 @@ $('tool-list').innerHTML = TOOLS.map((t) => `<button data-tool="${t.id}"><span c
 $('brush-list').innerHTML = BRUSHES.map((b, i) => `<button data-brush="${i}">${b.label}</button>`).join('');
 document.querySelectorAll<HTMLButtonElement>('[data-tool]').forEach((b) => (b.onclick = () => setTool(b.dataset.tool as ToolId)));
 document.querySelectorAll<HTMLButtonElement>('[data-brush]').forEach((b) => (b.onclick = () => setBrush(Number(b.dataset.brush))));
+
+const machineSelect = $('machine-select') as HTMLSelectElement;
+machineSelect.innerHTML = Object.values(MACHINES).map((m) => `<option value="${m.id}">${m.name} → ${m.roomType}</option>`).join('');
+machineSelect.value = machineId;
+machineSelect.onchange = () => { machineId = machineSelect.value; refreshUi(); };
+
 $('undo').onclick = undo;
 $('redo').onclick = redo;
 $('new').onclick = () => { if (ship.floor.size === 0 || confirm('Leeres Schiff anfangen? (Rückgängig ist möglich.)')) replaceShip(new Ship()); };
@@ -240,14 +294,18 @@ $('export').onclick = () => {
   a.click();
   URL.revokeObjectURL(a.href);
 };
-$('import').onclick = () => ($('file') as HTMLInputElement).click();
+$('import').onclick = () => $('file').click();
 ($('file') as HTMLInputElement).onchange = async (e) => {
   const input = e.target as HTMLInputElement;
   const file = input.files?.[0];
   input.value = '';
   if (!file) return;
-  try { replaceShip(Ship.fromJSON(JSON.parse(await file.text()))); centerShip(); }
-  catch (err) { alert(`Import fehlgeschlagen: ${(err as Error).message}`); }
+  try {
+    replaceShip(Ship.fromJSON(JSON.parse(await file.text())));
+    centerShip();
+  } catch (err) {
+    alert(`Import fehlgeschlagen: ${(err as Error).message}`);
+  }
 };
 $('help-btn').onclick = toggleHelp;
 $('help-close').onclick = toggleHelp;
@@ -260,6 +318,7 @@ function refreshUi(): void {
   });
   ($('undo') as HTMLButtonElement).disabled = undoStack.length === 0;
   ($('redo') as HTMLButtonElement).disabled = redoStack.length === 0;
+  machineSelect.disabled = tool !== 'maschine';
   renderInfo();
   updateStatus();
   dirty = true;
@@ -269,24 +328,35 @@ function renderInfo(): void {
   const rooms = ship.rooms();
   const sel = selectedCell ? ship.roomAt(...parseCell(selectedCell)) : undefined;
   const noDoor = rooms.filter((r) => r.doors.length === 0);
-  const hull = ship.hullEdges().length;
   let html = '';
   if (sel) {
     const idx = rooms.indexOf(sel) + 1;
-    html += `<h3>Raum ${idx}</h3><div class="name">Typ: noch keiner</div><table>
-      <tr><td>Bodenfelder</td><td>${sel.cells.length}</td></tr>
-      <tr><td>Fläche</td><td>${(sel.cells.length * FIELD_AREA_M2).toFixed(0)} m²</td></tr>
-      <tr><td>Türen</td><td>${sel.doors.length}</td></tr></table>
-      ${sel.doors.length === 0 ? '<div class="warn">⚠ Kein Zugang: Raum hat keine Tür.</div>' : ''}
-      <p>Raumtypen ergeben sich später aus den Maschinen darin (Meilenstein M2).</p><hr style="border:0;border-top:1px solid var(--line);margin:12px 0">`;
+    const counts = new Map<string, number>();
+    for (const a of sel.machines) {
+      const t = ship.machineAt(a)!.type;
+      counts.set(t, (counts.get(t) ?? 0) + 1);
+    }
+    const machineRows = [...counts].map(([t, n]) => `<tr><td>${n}× ${MACHINES[t].name}</td><td></td></tr>`).join('');
+    html += `<h3>Raum ${idx}</h3>
+      <div class="name">${sel.type}</div>
+      <table>
+        <tr><td>Bodenfelder</td><td>${sel.cells.length}</td></tr>
+        <tr><td>Fläche</td><td>${(sel.cells.length * FIELD_AREA_M2).toFixed(0)} m²</td></tr>
+        <tr><td>Türen</td><td>${sel.doors.length}</td></tr>
+        ${machineRows || '<tr><td>Maschinen</td><td>keine</td></tr>'}
+      </table>`;
+    if (sel.type === 'Leer') html += '<div class="warn">⚠ Keine Maschine: Der Raum hat noch keinen Typ (Werkzeug „Maschine setzen“, Taste 8).</div>';
+    if (sel.doors.length === 0) html += '<div class="warn">⚠ Kein Zugang: Der Raum hat keine Tür.</div>';
+    html += '<hr style="border:0;border-top:1px solid var(--line);margin:12px 0">';
   }
   html += `<h3>Schiff</h3><table>
     <tr><td>Bodenfelder</td><td>${ship.floor.size}</td></tr>
     <tr><td>Fläche</td><td>${(ship.floor.size * FIELD_AREA_M2).toFixed(0)} m²</td></tr>
     <tr><td>Räume</td><td>${rooms.length}</td></tr>
+    <tr><td>Maschinen</td><td>${ship.machines.size}</td></tr>
     <tr><td>Wandkanten</td><td>${ship.walls.size}</td></tr>
     <tr><td>Türen</td><td>${ship.doors.size}</td></tr>
-    <tr><td>Hüllenkanten</td><td>${hull}</td></tr></table>`;
+    <tr><td>Hüllenkanten</td><td>${ship.hullEdges().length}</td></tr></table>`;
   if (rooms.length > 1 && noDoor.length) html += `<div class="warn">⚠ ${noDoor.length} Raum/Räume ohne Tür</div>`;
   else if (rooms.length) html += '<div class="ok">✓ Alle Räume erreichbar über Türen</div>';
   if (!ship.floor.size) html += '<p>Wähle „Boden legen“ (2) und male los.</p>';
@@ -296,26 +366,50 @@ function renderInfo(): void {
 function updateStatus(): void {
   const t = TOOLS.find((x) => x.id === tool)!;
   let pos = '';
+  let extra = '';
   if (mouse) {
     const [c, r] = pointToCell(mouse[0], mouse[1]);
     pos = ` · Feld <b>(${c}, ${r})</b>`;
+    if (tool === 'maschine') {
+      const problem = ship.machineProblem(cellKey(c, r), machineId);
+      extra = problem ? ` · <span style="color:#ff8a6d">${problem}</span>` : ' · <span style="color:#7fe0a0">passt</span>';
+    }
   }
+  if (flash && Date.now() < flash.until) extra = ` · <span style="color:#ffb86b">${flash.text}</span>`;
   const lineInfo = line && line.edges.length ? ` · Linie <b>${line.edges.length}</b> Kanten (${(line.edges.length * 1.4).toFixed(1)} m)` : '';
-  $('status').innerHTML = `<b>${t.name}</b> – ${t.hint}${pos}${lineInfo} · Zoom ${cam.scale.toFixed(0)}`;
+  $('status').innerHTML = `<b>${t.name}</b> – ${t.hint}${pos}${extra}${lineInfo} · Zoom ${cam.scale.toFixed(0)}`;
 }
 
 // ---------- Zeichnen ----------
 function overlay(): Overlay {
-  const ov: Overlay = { brushCells: [], brushMode: 'add', edgePreview: [], edgeMode: 'wall', latticeMarker: null, hoverRoom: null, selectedRoom: null };
+  const ov: Overlay = {
+    brushCells: [], brushMode: 'add', edgePreview: [], edgeMode: 'wall', latticeMarker: null,
+    hoverRoom: null, selectedRoom: null, machinePreview: null, area: null, areaRemove: false,
+  };
   if (selectedCell) ov.selectedRoom = ship.roomAt(...parseCell(selectedCell)) ?? null;
+  if (stroke?.area) {
+    ov.area = [stroke.area.start, stroke.area.end];
+    ov.areaRemove = stroke.area.remove;
+  }
   if (!mouse || pan) return ov;
-  if (tool === 'auswahl') ov.hoverRoom = roomAtPoint(mouse);
-  else if (isBrushTool()) { ov.brushCells = brushCells(mouse); ov.brushMode = tool === 'boden' ? 'add' : 'remove'; }
-  else if (isLineTool()) {
+  if (tool === 'auswahl') {
+    ov.hoverRoom = roomAtPoint(mouse);
+  } else if (tool === 'maschine') {
+    const anchor = cellKey(...pointToCell(mouse[0], mouse[1]));
+    ov.machinePreview = { cells: machineCells(machineId, anchor), ok: ship.machineProblem(anchor, machineId) === null };
+  } else if (isBrushTool()) {
+    ov.brushCells = brushCells(mouse);
+    ov.brushMode = tool === 'boden' ? 'add' : 'remove';
+  } else if (isLineTool()) {
     ov.edgeMode = tool === 'wand' ? 'wall' : 'remove';
-    if (line) { ov.edgePreview = line.edges; ov.latticeMarker = line.start; }
-    else { ov.latticeMarker = nearestLattice(mouse[0], mouse[1]); ov.edgePreview = [nearestEdge(mouse[0], mouse[1])]; }
-  } else {
+    if (line) {
+      ov.edgePreview = line.edges;
+      ov.latticeMarker = line.start;
+    } else {
+      ov.latticeMarker = nearestLattice(mouse[0], mouse[1]);
+      ov.edgePreview = [nearestEdge(mouse[0], mouse[1])];
+    }
+  } else if (tool === 'tür' || tool === 'tür-weg') {
     ov.edgeMode = tool === 'tür' ? 'door' : 'remove';
     ov.edgePreview = [nearestEdge(mouse[0], mouse[1])];
   }
@@ -324,15 +418,24 @@ function overlay(): Overlay {
 
 let lastRev = -1;
 function frame(): void {
-  if (ship.revision !== lastRev) { lastRev = ship.revision; renderInfo(); dirty = true; }
-  if (dirty) { renderer.draw(ship, cam, overlay()); dirty = false; }
+  if (ship.revision !== lastRev) {
+    lastRev = ship.revision;
+    renderInfo();
+    dirty = true;
+  }
+  if (dirty) {
+    renderer.draw(ship, cam, overlay());
+    dirty = false;
+  }
   requestAnimationFrame(frame);
 }
 
-function onResize(): void { renderer.resize(); dirty = true; }
+function onResize(): void {
+  renderer.resize();
+  dirty = true;
+}
 window.addEventListener('resize', onResize);
 onResize();
 centerShip();
 refreshUi();
-void mouseScreen;
 requestAnimationFrame(frame);

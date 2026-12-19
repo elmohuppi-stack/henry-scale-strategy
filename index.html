@@ -29,6 +29,8 @@
     <div id="tool-list"></div>
     <h3>Pinselgröße</h3>
     <div id="brush-list" class="row"></div>
+    <h3>Maschine</h3>
+    <select id="machine-select"></select>
   </aside>
 
   <aside class="panel" id="info"></aside>
@@ -41,7 +43,8 @@
       <tr><td>Linke Maustaste</td><td>Werkzeug benutzen (ziehen zum Malen)</td></tr>
       <tr><td>Rechte/mittlere Maustaste, Leertaste + Ziehen</td><td>Ansicht verschieben</td></tr>
       <tr><td>Mausrad</td><td>Zoomen</td></tr>
-      <tr><td>1 – 7</td><td>Werkzeug wählen</td></tr>
+      <tr><td>1 – 9</td><td>Werkzeug wählen (8 = Maschine setzen, 9 = Maschine entfernen)</td></tr>
+      <tr><td>B</td><td>Fläche füllen: ziehen. Mit Umschalt entfernen</td></tr>
       <tr><td>[ und ]</td><td>Pinsel kleiner / größer</td></tr>
       <tr><td>F</td><td>Schiff zentrieren</td></tr>
       <tr><td>Strg/⌘ + Z, Strg/⌘ + Umschalt + Z</td><td>Rückgängig / Wiederholen</td></tr>
@@ -49,6 +52,7 @@
     </table>
     <p><b>Wände</b> sind gerade Linien: am Gitterpunkt anfangen und ziehen. Sie rasten auf die drei Richtungen ein (waagerecht und ±60°). Ein einfacher Klick setzt eine einzelne Kante.</p>
     <p><b>Wände und Türen</b> gibt es nur zwischen zwei Bodenfeldern. Die Außenhülle entsteht automatisch.</p>
+    <p><b>Maschinen</b> belegen Felder um einen Klickpunkt. Sie müssen ganz auf Boden stehen, im selben Raum, und dürfen sich nicht überlappen. Der Raumtyp ergibt sich aus der häufigsten Maschine im Raum.</p>
     <p>Das Schiff wird automatisch im Browser gespeichert.</p>
     <button id="help-close">Schließen</button>
   </div>
