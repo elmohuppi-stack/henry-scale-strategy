@@ -17,7 +17,15 @@ Ein Aufbau- und Überlebensspiel in der Draufsicht. Du baust ein Raumschiff aus 
 Die erste Phase dreht sich **nur um das Schiff**. Sternsystem, Asteroidenabbau, Gegner, Forschung und Spielziel kommen erst, wenn das Schiff als System gut funktioniert. Bis dahin kommt das Eis aus einem einfachen Platzhalter: einem Startvorrat und gelegentlichen Eisbrocken in Reichweite.
 
 ## Status
-Konzeptphase. Es gibt noch keinen Spielcode, nur Dokumente und ein klickbares Mockup.
+**Indev 0.1:** Schiff bauen (Boden, Wände, Türen, Räume, Speichern als JSON). Noch keine Maschinen und keine Simulation.
+
+## Starten
+```bash
+npm install
+npm run dev      # Entwicklungsserver, dann http://localhost:5173 öffnen
+npm test         # Tests für Raster und Schiffsmodell
+npm run build    # Typprüfung und Produktions-Build
+```
 
 ## Dokumente
 | Datei | Inhalt |
@@ -27,7 +35,7 @@ Konzeptphase. Es gibt noch keinen Spielcode, nur Dokumente und ein klickbares Mo
 | [docs/03-spieldesign.md](docs/03-spieldesign.md) | Dreiecksraster, Räume, Energie, Kreislauf, Luft, Crew, Bedienung |
 | [docs/04-umsetzungsplan.md](docs/04-umsetzungsplan.md) | Technik (Browser, später Godot), Meilensteine M0–M6, erste Aufgaben |
 
-## Mockup ansehen
+## Mockup ansehen (Konzeptstand)
 `mockups/schiff-draufsicht.html` im Browser öffnen, eine Installation ist nicht nötig.
 
 - **Mausrad:** zoomen · **Ziehen:** verschieben · **Klick auf einen Raum:** Infos
