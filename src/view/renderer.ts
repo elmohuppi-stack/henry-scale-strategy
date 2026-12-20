@@ -14,7 +14,10 @@ export interface Camera {
   scale: number;
 }
 
-export type ViewMode = 'normal' | 'energie' | 'luft' | 'probleme';
+export type ViewMode = 'normal' | 'energie' | 'luft' | 'wasser' | 'probleme';
+
+/** Machines of the water and food cycle: ice → water → algae and food → crew → recycling */
+const WATER_CYCLE = new Set(['schmelzer', 'aufbereiter', 'hydro', 'algentank']);
 
 export interface Overlay {
   brushCells: string[];
@@ -152,6 +155,12 @@ export class Renderer {
         // Suppliers (reactor, battery) are never in the powered set: green while they work, red with an issue
         else if ((m.type === 'reaktor' || m.type === 'batterie') && !ov.issues.has(m.anchor)) col = '#5fe08a';
         else col = '#ff5d5d';
+      } else if (ov.mode === 'wasser') {
+        const iss = ov.issues.get(m.anchor);
+        if (!WATER_CYCLE.has(m.type)) { col = '#4a525b'; alpha = '40'; }
+        else if (m.state === 'aus') { col = '#4a525b'; alpha = '80'; }
+        else if (!iss) { col = '#5fe08a'; }
+        else col = iss.level === 'fail' ? '#ff5d5d' : '#ffb86b';
       } else if (ov.mode === 'probleme') {
         const iss = ov.issues.get(m.anchor);
         if (m.state === 'aus') { col = '#4a525b'; alpha = '80'; }

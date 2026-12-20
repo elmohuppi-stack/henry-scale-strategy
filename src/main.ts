@@ -39,6 +39,7 @@ const VIEWS: { id: ViewMode; name: string }[] = [
   { id: 'normal', name: 'Normal' },
   { id: 'energie', name: 'Power' },
   { id: 'luft', name: 'Air' },
+  { id: 'wasser', name: 'Water' },
   { id: 'probleme', name: 'Problems' },
 ];
 const SPEEDS = [1, 4, 10];

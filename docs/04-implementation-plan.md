@@ -43,6 +43,8 @@ mockups/      Visual drafts
 
 **Done in Indev 0.4:** cable cuts and repair, biomass and wastewater, oxygen outlets fed by pipes from the algae tanks, connectors routed only where machines need them, repairable breaches, ice chunks within reach, a Problems view with reasons in the status bar, the side panels placed below the top bar.
 
+**M4 complete:** the Water view (`V`) highlights the water-cycle machines (ice melter, recycler, hydroponic bed, algae tank) by state, and the Air view shows oxygen in the pipes and per-room air.
+
 **Not done:** ring circuits for power (one cut cable still switches off the machines behind it). It was on the original 0.4 list and is open.
 
 **Still open after 0.4:**
