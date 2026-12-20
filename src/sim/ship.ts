@@ -13,7 +13,9 @@ import { cellEdges, cellKey, edgeCells, edgeKey, neighbor, parseCell, squareAnch
 import { MACHINES, machineCells, type MachineState } from './machines';
 
 export const SHIP_FORMAT = 'raumschiff-dreieck';
-export const SHIP_VERSION = 4;
+export const SHIP_VERSION = 6;
+/** Older saves that still load. Version 5 had vents: each one becomes an oxygen outlet on load. */
+const LOADABLE_VERSIONS = [4, 5, 6];
 
 /** Machine in the save format: [anchor, type, facing 0–7, state] */
 export type MachineRecord = [string, string, number, MachineState];
@@ -27,6 +29,9 @@ export interface ShipData {
   machines?: MachineRecord[];
   cables?: string[];
   pipes?: string[];
+  brokenCables?: string[];
+  /** Version 5 only: vents, loaded as oxygen outlets */
+  vents?: string[];
 }
 
 export interface Room {
@@ -71,6 +76,8 @@ export class Ship {
   readonly facing = new Map<string, number>();
   readonly cables = new Set<string>();
   readonly pipes = new Set<string>();
+  /** Cut cables: they carry no power until repaired (subset of cables) */
+  readonly brokenCables = new Set<string>();
   revision = 0;
   private cache: Derived | null = null;
 
@@ -79,7 +86,7 @@ export class Ship {
     this.revision++;
   }
 
-  private derive(): Derived {
+  derive(): Derived {
     return (this.cache ??= this.computeAll());
   }
 
@@ -99,6 +106,7 @@ export class Ship {
   }
 
   private sharesMachine(edge: string): boolean {
+    if (!this.machines.size) return false; // no derived data needed while the ship has no machines
     const [a, b] = edgeCells(edge);
     const occ = this.derive().occ;
     const x = occ.get(cellKey(...a));
@@ -115,6 +123,7 @@ export class Ship {
       this.floor.delete(cell);
       this.cables.delete(cell);
       this.pipes.delete(cell);
+      this.brokenCables.delete(cell);
       const [i, j, d] = parseCell(cell);
       for (const e of cellEdges(i, j, d)) { this.walls.delete(e); this.doors.delete(e); }
     }
@@ -144,7 +153,17 @@ export class Ship {
 
   /** Place or remove a cable (power) on a triangle. */
   setCable(cell: string, on: boolean): boolean {
-    return this.setLayer(this.cables, cell, on);
+    const changed = this.setLayer(this.cables, cell, on);
+    if (!on) this.brokenCables.delete(cell);
+    return changed;
+  }
+
+  /** Cut (on) or repair (off) a cable. Only existing cables can be cut. */
+  setCableBroken(cell: string, on: boolean): boolean {
+    if (!this.cables.has(cell) || on === this.brokenCables.has(cell)) return false;
+    if (on) this.brokenCables.add(cell); else this.brokenCables.delete(cell);
+    this.touch();
+    return true;
   }
 
   /** Place or remove a pipe (oxygen) on a triangle. */
@@ -311,12 +330,14 @@ export class Ship {
         .map(([a, t]): MachineRecord => [a, t, this.facing.get(a) ?? 0, this.states.get(a) ?? MACHINES[t].defState]),
       cables: [...this.cables].sort(),
       pipes: [...this.pipes].sort(),
+      brokenCables: [...this.brokenCables].sort(),
     };
   }
 
   static fromJSON(data: unknown): Ship {
     const d = data as Partial<ShipData> | null;
-    if (!d || d.format !== SHIP_FORMAT || d.version !== SHIP_VERSION) {
+    const version = (d as { version?: unknown } | null)?.version;
+    if (!d || d.format !== SHIP_FORMAT || !LOADABLE_VERSIONS.includes(version as number)) {
       throw new Error('Not a valid ship file (format or version does not match).');
     }
     const ship = new Ship();
@@ -337,6 +358,9 @@ export class Ship {
     }
     for (const k of d.cables ?? []) if (ship.floor.has(String(k))) ship.cables.add(String(k));
     for (const k of d.pipes ?? []) if (ship.floor.has(String(k))) ship.pipes.add(String(k));
+    // Version 5 vents become oxygen outlets (where the outlet fits)
+    for (const k of d.vents ?? []) if (ship.floor.has(String(k))) ship.placeMachine(String(k), 'o2auslass');
+    for (const k of d.brokenCables ?? []) if (ship.cables.has(String(k))) ship.brokenCables.add(String(k));
     ship.touch();
     return ship;
   }
@@ -350,6 +374,7 @@ export class Ship {
     this.facing.clear();
     this.cables.clear();
     this.pipes.clear();
+    this.brokenCables.clear();
     this.touch();
   }
 }

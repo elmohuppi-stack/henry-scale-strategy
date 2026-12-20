@@ -15,7 +15,16 @@ h3 { margin: 0 0 6px; font-size: 11px; letter-spacing: .08em; text-transform: up
 #topbar .ver { color: var(--dim); font-size: 12px; }
 .sep { width: 1px; align-self: stretch; background: var(--line); margin: 0 4px; }
 
-#tools { top: 62px; left: 10px; width: 190px; padding: 10px; }
+#tools { top: var(--top, 62px); left: 10px; width: 200px; padding: 10px; max-height: calc(100vh - var(--top, 62px) - 60px); overflow-y: auto; }
+.opts { margin-top: 6px; }
+.opts[hidden] { display: none; }
+.opt { display: flex; justify-content: space-between; align-items: center; gap: 6px; margin: 4px 0; color: var(--dim); font-size: 12px; }
+.opt input, .opt select { width: 74px; padding: 2px 4px; background: #0d1116; color: var(--txt); border: 1px solid var(--line); border-radius: 4px; font: inherit; }
+.opt select { width: 110px; }
+.sep-line { border: 0; border-top: 1px solid var(--line); margin: 12px 0; }
+#tools .row { flex-wrap: wrap; }
+#tools #brush-list button { min-width: 0; }
+#tools #brush-list button:disabled { opacity: .35; }
 #tool-list button { display: flex; width: 100%; align-items: center; gap: 8px; margin: 2px 0; text-align: left; border-color: transparent; }
 #tool-list button.on { border-color: #e8eef4; }
 #tool-list kbd { margin-left: auto; font: 11px ui-monospace, monospace; color: var(--dim); }
@@ -25,7 +34,8 @@ h3 { margin: 0 0 6px; font-size: 11px; letter-spacing: .08em; text-transform: up
 #brush-list button { flex: 1; }
 #tools h3:not(:first-child) { margin-top: 12px; }
 
-#info { top: 62px; right: 10px; width: 250px; padding: 12px; max-height: calc(100vh - 80px); overflow-y: auto; }
+#info { top: var(--top, 62px); right: 10px; width: 250px; padding: 12px; max-height: calc(100vh - var(--top, 62px) - 60px); overflow-y: auto; }
+#info .warn { font-size: 12px; }
 #info .name { font-size: 15px; font-weight: 600; margin-bottom: 6px; }
 #info table { width: 100%; border-collapse: collapse; margin-bottom: 10px; }
 #info td { padding: 3px 0; border-top: 1px solid rgba(140,160,180,.12); }
@@ -48,7 +58,13 @@ select { background: #0d1116; color: var(--txt); border: 1px solid var(--line); 
 select:disabled { opacity: .45; }
 #info .warn { color: #ffb86b; margin: 6px 0; }
 
-/* On narrow windows the top bar wraps; side panels move below it. */
-@media (max-width: 1100px) {
-  #tools, #info { top: 150px; }
+/* The top bar wraps on narrow windows; the side panels start below it (--top, set from the top bar height).
+   On narrow windows the side panels get narrower so they do not cover the whole ship. */
+@media (max-width: 900px) {
+  #tools { width: 170px; }
+  #info { width: 210px; }
+  #topbar button { padding: 3px 6px; }
+}
+@media (max-width: 640px) {
+  #info { display: none; }
 }

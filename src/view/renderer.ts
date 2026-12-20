@@ -14,7 +14,7 @@ export interface Camera {
   scale: number;
 }
 
-export type ViewMode = 'normal' | 'energie' | 'luft';
+export type ViewMode = 'normal' | 'energie' | 'luft' | 'probleme';
 
 export interface Overlay {
   brushCells: string[];
@@ -25,15 +25,20 @@ export interface Overlay {
   hoverRoom: Room | null;
   selectedRoom: Room | null;
   machinePreview: { cells: string[]; ok: boolean } | null;
-  area: [Pt, Pt] | null;
-  areaRemove: boolean;
-  /** View: normal, power or air */
-  mode: ViewMode;
   /** Machines with / without power (power view only) */
+  mode: ViewMode;
   powered: Set<string>;
   unpowered: Set<string>;
   /** Air pressure per cell in percent (air view only) */
   air: (cell: string) => number;
+  /** Problems per machine anchor (problems view) */
+  issues: Map<string, { level: 'warn' | 'fail' }>;
+  /** Hull edges with a breach */
+  breaches: string[];
+  /** Ice chunks in reach */
+  chunks: { id: number; x: number; y: number; liters: number }[];
+  /** Chunk under the pointer while grabbing */
+  highlightChunk: number | null;
 }
 
 const ROOM_TINTS = ['#2f3439', '#2b3338', '#33372f', '#2c3a33', '#36333d', '#2d3544', '#3a3232', '#2c3842', '#34392c', '#3a3f44', '#363b45', '#2a3140', '#38332e'];
@@ -123,9 +128,17 @@ export class Renderer {
     // Doors
     for (const d of ship.doors) this.door(d, '#e0b13a');
 
-    // Cables and pipes in their views
-    if (ov.mode === 'energie') this.drawNet(ship.cables, '#ffd24d', px, 0.07);
+    // Cables and pipes in their views; cut cables are drawn as red crosses
+    const liveCables = new Set([...ship.cables].filter((k) => !ship.brokenCables.has(k)));
+    if (ov.mode === 'energie') this.drawNet(liveCables, '#ffd24d', px, 0.07);
     if (ov.mode === 'luft') this.drawNet(ship.pipes, '#7fe6ff', px, 0.06);
+    this.drawBroken(ship, px);
+
+    // Breaches in the hull
+    if (ov.breaches.length) {
+      this.strokeEdges(ov.breaches, '#ff3b3b', 0.2);
+      this.dots(ov.breaches.map((e) => { const [a, b] = edgeWorld(e); return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]; }), '#ff3b3b', 0.12);
+    }
 
     // Machines
     const machines = ship.machineList();
@@ -136,7 +149,14 @@ export class Renderer {
         if (m.state === 'aus') { col = '#4a525b'; alpha = '80'; }
         else if (ov.unpowered.has(m.anchor)) col = '#ff5d5d';
         else if (ov.powered.has(m.anchor)) col = '#5fe08a';
+        // Suppliers (reactor, battery) are never in the powered set: green while they work, red with an issue
+        else if ((m.type === 'reaktor' || m.type === 'batterie') && !ov.issues.has(m.anchor)) col = '#5fe08a';
         else col = '#ff5d5d';
+      } else if (ov.mode === 'probleme') {
+        const iss = ov.issues.get(m.anchor);
+        if (m.state === 'aus') { col = '#4a525b'; alpha = '80'; }
+        else if (!iss) { col = '#5fe08a'; }
+        else col = iss.level === 'fail' ? '#ff5d5d' : '#ffb86b';
       } else if (m.state === 'aus') {
         alpha = '55';
       }
@@ -179,6 +199,25 @@ export class Renderer {
       }
     }
 
+    // Ice chunks drifting outside the hull
+    for (const c of ov.chunks) {
+      const hi = c.id === ov.highlightChunk;
+      ctx.beginPath();
+      ctx.arc(c.x, c.y, hi ? 0.42 : 0.3, 0, 7);
+      ctx.fillStyle = hi ? 'rgba(200,240,255,.95)' : 'rgba(170,220,255,.8)';
+      ctx.fill();
+      ctx.lineWidth = px * 2;
+      ctx.strokeStyle = 'rgba(255,255,255,.9)';
+      ctx.stroke();
+      if (s >= 14) {
+        ctx.font = '600 0.22px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'top';
+        ctx.fillStyle = '#e6f6ff';
+        ctx.fillText(`${c.liters} L ice`, c.x, c.y + 0.36);
+      }
+    }
+
     // Selection / hover
     if (ov.hoverRoom && ov.hoverRoom !== ov.selectedRoom) this.outlineRoom(ov.hoverRoom, 'rgba(255,255,255,.35)', px * 1.5);
     if (ov.selectedRoom) this.outlineRoom(ov.selectedRoom, 'rgba(120,220,255,.95)', px * 2.5);
@@ -209,15 +248,33 @@ export class Renderer {
       ctx.fillStyle = 'rgba(160,220,255,.95)';
       ctx.fill();
     }
-    // Rectangle while filling
-    if (ov.area) {
-      const [a, b] = ov.area;
-      ctx.setLineDash([px * 6, px * 4]);
-      ctx.strokeStyle = ov.areaRemove ? 'rgba(255,93,93,.9)' : 'rgba(95,224,138,.9)';
-      ctx.lineWidth = px * 1.5;
-      ctx.strokeRect(Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.abs(b[0] - a[0]), Math.abs(b[1] - a[1]));
-      ctx.setLineDash([]);
+  }
+
+  /** Red cross per cut cable. */
+  private drawBroken(ship: Ship, px: number): void {
+    if (!ship.brokenCables.size) return;
+    const { ctx } = this;
+    ctx.strokeStyle = '#ff3b3b';
+    ctx.lineWidth = Math.max(px * 2.5, 0.07);
+    ctx.beginPath();
+    for (const k of ship.brokenCables) {
+      const [x, y] = centroid(...parseCell(k));
+      const r = 0.16;
+      ctx.moveTo(x - r, y - r); ctx.lineTo(x + r, y + r);
+      ctx.moveTo(x + r, y - r); ctx.lineTo(x - r, y + r);
     }
+    ctx.stroke();
+  }
+
+  private dots(points: Pt[], color: string, r: number): void {
+    const { ctx } = this;
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    for (const [x, y] of points) {
+      ctx.moveTo(x + r, y);
+      ctx.arc(x, y, r, 0, 7);
+    }
+    ctx.fill();
   }
 
   /** Path of one triangle, shrunk toward its centroid by factor f. */

@@ -60,7 +60,7 @@ describe('M2: rotation and states', () => {
     s.setState(K(30, 2, 0), 'aus');
     s.setFacing(K(30, 2, 0), 2);
     const data = JSON.parse(JSON.stringify(s.toJSON())) as ShipData;
-    expect(data.version).toBe(4);
+    expect(data.version).toBe(6);
     const back = Ship.fromJSON(data);
     expect(back.machineAt(K(30, 2, 0))!.state).toBe('aus');
     expect(back.machineAt(K(30, 2, 0))!.facing).toBe(2);
@@ -141,7 +141,7 @@ describe('M3: power', () => {
 });
 
 describe('M4: air, water, food', () => {
-  it('algae with power produce oxygen; without algae the air drops', () => {
+  it('algae with power and an outlet produce oxygen; without algae the air drops', () => {
     const none = patch();
     const simNone = createSim(none);
     for (const k of Object.keys(simNone.air)) simNone.air[k] = 50;
@@ -151,15 +151,15 @@ describe('M4: air, water, food', () => {
     const some = patch();
     expect(some.placeMachine(K(10, 2, 0), 'reaktor')).toBe(true);
     expect(some.placeMachine(K(27, 2, 0), 'kuehler')).toBe(true);
-    expect(some.placeMachine(K(40, 2, 0), 'algentank')).toBe(true);
-    expect(some.placeMachine(K(52, 2, 0), 'algentank')).toBe(true);
+    for (const c of [40, 46, 52, 58]) expect(some.placeMachine(K(c, 2, 0), 'algentank')).toBe(true);
+    expect(some.placeMachine(K(30, 2, 0), 'o2auslass')).toBe(true);
     const simSome = createSim(some);
     for (const k of Object.keys(simSome.air)) simSome.air[k] = 50;
     run(some, simSome, 600);
     const avgSome = Object.values(simSome.air).reduce((a, b) => a + b, 0) / Object.keys(simSome.air).length;
 
     expect(avgNone).toBeLessThan(50);
-    expect(avgSome).toBeGreaterThan(50);
+    expect(avgSome).toBeGreaterThan(avgNone + 4);
   });
 
   it('water recycling saves water', () => {

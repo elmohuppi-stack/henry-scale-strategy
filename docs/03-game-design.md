@@ -94,7 +94,7 @@ This lets you already test the hangar, airlock, carrying and the water cycle. La
 
 ## 5. Atmosphere
 - Every room has an **air value** (0–100 %).
-- **O₂ pipes** bring oxygen to **vent outlets** in the rooms.
+- **O₂ pipes** bring oxygen from the algae tanks to **oxygen outlets** (a machine, one square) in the rooms. Only pipes that reach an outlet do anything.
 - Open doors equalize the air between rooms. **Bulkheads** close automatically when pressure drops.
 - A **hull breach** lets the room lose air. The crew must get out or repair it.
 - Below 60 % the crew becomes slow; below 30 % they lose consciousness.

@@ -49,6 +49,8 @@ export const MACHINES: Record<string, MachineType> = {
   hydro: { id: 'hydro', name: 'Hydroponic bed', roomType: 'Food production', radius: 1.0, color: '#c8f06a', short: 'Bed', base: 6, act: 0, prio: 1, life: true, defState: 'aktiv' },
   schmelzer: { id: 'schmelzer', name: 'Ice melter', roomType: 'Water extraction', radius: 1.0, color: '#8fd3ff', short: 'Melter', base: 4, act: 8, prio: 2, life: true, defState: 'aktiv' },
   aufbereiter: { id: 'aufbereiter', name: 'Recycler', roomType: 'Recycling', radius: 1.0, color: '#e3c46a', short: 'Recycler', base: 5, act: 0, prio: 1, life: true, defState: 'aktiv' },
+  // Releases oxygen from the pipes into the room it stands in. Needs power and a pipe to an algae tank.
+  o2auslass: { id: 'o2auslass', name: 'Oxygen outlet', roomType: 'Air outlet', radius: 0, color: '#7fe6ff', short: 'O2 out', base: 0.5, act: 0, prio: 1, life: true, defState: 'aktiv' },
 };
 
 /** All triangles that a machine of type `typeId` covers on its anchor square. */
