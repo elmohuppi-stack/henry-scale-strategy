@@ -32,6 +32,8 @@ export interface MachineType {
   life?: boolean;
   /** Default state when placed */
   defState: MachineState;
+  /** Footprint as squares relative to the anchor, [di, dj]. Any size or shape. Without it: a circle of `radius`. */
+  footprint?: [number, number][];
 }
 
 export const MACHINES: Record<string, MachineType> = {
@@ -62,15 +64,20 @@ export function machineCells(typeId: string, anchor: string): string[] {
   const t = MACHINES[typeId];
   if (!t) return [];
   const [ai, aj] = parseCell(anchor);
+  if (t.footprint) return squareCells(ai, aj, t.footprint);
   const R = Math.ceil(t.radius);
-  const out: string[] = [];
+  const squares: [number, number][] = [];
   for (let j = aj - R; j <= aj + R; j++) {
     for (let i = ai - R; i <= ai + R; i++) {
-      if (Math.hypot(i - ai, j - aj) > t.radius + 1e-9) continue;
-      for (let d = 0; d < 4; d++) out.push(cellKey(i, j, d));
+      if (Math.hypot(i - ai, j - aj) <= t.radius + 1e-9) squares.push([i, j]);
     }
   }
-  return out;
+  return squares.flatMap(([i, j]) => [0, 1, 2, 3].map((d) => cellKey(i, j, d)));
+}
+
+/** All four triangles of each square in a footprint, given as offsets from the anchor square. */
+export function squareCells(ai: number, aj: number, offsets: readonly [number, number][]): string[] {
+  return offsets.flatMap(([di, dj]) => [0, 1, 2, 3].map((d) => cellKey(ai + di, aj + dj, d)));
 }
 
 /** Load in MW that a machine draws in state `state`. */

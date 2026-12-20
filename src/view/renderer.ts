@@ -1,4 +1,6 @@
-// Draws the ship, machines, grid, views (power, air) and previews on a canvas (Canvas 2D).
+// Draws the ship on a canvas (Canvas 2D), in the order of milestone 5.6 (docs/milestone 5.6 visual overhaul.md):
+// background, hull shadow, floor image, view colours, cables and pipes, grid (only when on), machine shadows,
+// machines, walls and hull, crew and corpses, glows, then holograms, selection and previews.
 // World units: one square = 1 × 1. Each square is drawn as four triangles (see grid.ts).
 
 import type { Order } from '../sim/orders';
@@ -6,6 +8,8 @@ import { cellCorners, cellKey, centroid, EDGE_INDICES, edgeKey, edgeWorld, LATTI
 import { MACHINES } from '../sim/machines';
 import type { Room, Ship } from '../sim/ship';
 import { makeBackground } from './background';
+import { buildFloorImage, type FloorImage } from './floorImage';
+import { chainEdges } from './outlines';
 import { SpriteCache } from './spriteCache';
 
 export interface Camera {
@@ -18,8 +22,14 @@ export interface Camera {
 
 export type ViewMode = 'normal' | 'energie' | 'luft' | 'wasser' | 'probleme';
 
+/** Machines of the water and food cycle: ice → water → algae and food → crew → recycling */
+const WATER_CYCLE = new Set(['schmelzer', 'aufbereiter', 'hydro', 'algentank']);
+
 /** A machine to be built or moved to: a hologram (M5.5, section 5). progress 0..1 is the crew's work. */
 export interface Ghost { type: string; cells: string[]; facing: number; progress: number }
+
+/** A crew member as drawn: a position between two steps (see glide.ts), the way they face, and what they carry. */
+export interface CrewView { id: number; x: number; y: number; dx: number; dy: number; moving: boolean; state: string; carry: string | null }
 
 /** Sprites are drawn only when zoomed in this far (scale in pixels per square); further out, plain triangles. */
 const SPRITE_MIN_SCALE = 12;
@@ -35,8 +45,18 @@ function machineBox(cells: string[]): Box {
   return { cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, size: Math.max(1, x1 - x0 + 1, y1 - y0 + 1) };
 }
 
-/** Machines of the water and food cycle: ice → water → algae and food → crew → recycling */
-const WATER_CYCLE = new Set(['schmelzer', 'aufbereiter', 'hydro', 'algentank']);
+/** Edges of a set of triangles that have no neighbour in the set: the outline of a footprint. */
+function boundaryEdges(cells: string[]): string[] {
+  const count = new Map<string, number>();
+  for (const k of cells) {
+    const [i, j, d] = parseCell(k);
+    for (const e of EDGE_INDICES) {
+      const key = edgeKey(i, j, d, e);
+      count.set(key, (count.get(key) ?? 0) + 1);
+    }
+  }
+  return [...count].filter(([, n]) => n === 1).map(([key]) => key);
+}
 
 export interface Overlay {
   brushCells: string[];
@@ -61,32 +81,28 @@ export interface Overlay {
   orders: Order[];
   /** Planned relocations (M5.5): from the machine's anchor to the target anchor */
   relocations: { from: string; to: string }[];
+  /** Holograms of machines to be built or moved to */
+  ghosts: Ghost[];
+  /** Sim clock in seconds: the animations run on it, so they stop when the game is paused */
+  simTime: number;
   /** Ice chunks in reach */
   chunks: { id: number; x: number; y: number; liters: number }[];
-  /** Living crew: the triangle each one stands on and their state */
-  crew: { id: number; cell: string; state: string }[];
+  /** Living crew, drawn between steps */
+  crew: CrewView[];
   /** Corpses: the triangle where each one died */
   corpses: { cell: string }[];
   /** Crew member shown in the crew panel (ringed on the map) */
   highlightCrew: number | null;
   /** Chunk under the pointer while grabbing */
   highlightChunk: number | null;
-  /** Holograms of machines to be built or moved to */
-  ghosts: Ghost[];
-  /** Sim clock in seconds: the animations run on it, so they stop when the game is paused */
-  simTime: number;
+  /** Grid lines on the floor (the grid toggle, G) */
+  grid: boolean;
+  /** Squares of rooms without power: darkened in the normal view */
+  dim: Set<string>;
 }
 
 /** Crew dot colours by state */
 const CREW_COLORS: Record<string, string> = { awake: '#7fe3a1', asleep: '#7ab8ff', unconscious: '#ffb347' };
-
-const ROOM_TINTS = ['#2f3439', '#2b3338', '#33372f', '#2c3a33', '#36333d', '#2d3544', '#3a3232', '#2c3842', '#34392c', '#3a3f44', '#363b45', '#2a3140', '#38332e'];
-
-function hash(s: string): number {
-  let h = 2166136261;
-  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
-  return h >>> 0;
-}
 
 export class Renderer {
   readonly ctx: CanvasRenderingContext2D;
@@ -97,6 +113,8 @@ export class Renderer {
   readonly sprites = new SpriteCache();
   /** Called when a sprite has loaded: the map should be redrawn */
   onAsset: (() => void) | null = null;
+  private floor: FloorImage | null = null;
+  private floorKey = '';
 
   constructor(readonly canvas: HTMLCanvasElement) {
     this.ctx = canvas.getContext('2d')!;
@@ -116,6 +134,17 @@ export class Renderer {
     return [(sx - this.w / 2) / cam.scale + cam.x, (sy - this.h / 2) / cam.scale + cam.y];
   }
 
+  /** The floor image for this ship, rebuilt when the ship changes or the zoom needs another detail level. */
+  private ensureFloor(ship: Ship, scale: number): FloorImage | null {
+    const ppu = scale * this.dpr <= 36 ? 32 : 64;
+    const key = `${ship.revision}|${ppu}`;
+    if (key !== this.floorKey) {
+      this.floor = buildFloorImage(ship, ppu);
+      this.floorKey = key;
+    }
+    return this.floor;
+  }
+
   draw(ship: Ship, cam: Camera, ov: Overlay): void {
     const { ctx, dpr } = this;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -127,107 +156,96 @@ export class Renderer {
     ctx.lineCap = 'round';
     const px = 1 / s; // one screen pixel width in world units
 
-    const [x0, y0] = this.screenToWorld(cam, 0, 0);
-    const [x1, y1] = this.screenToWorld(cam, this.w, this.h);
-    if (s >= 9) this.drawGrid(x0, y0, x1, y1, px);
+    // 2. Hull shadow outside the hull
+    const hullEdges = ship.hullEdges();
+    const hullChains = chainEdges(hullEdges);
+    this.strokeChains(hullChains, '#05070a', 0.9, 0.5);
 
-    // Floor, colored by room (normal) or by air pressure (air view)
+    // 3. Floor image
+    const floor = this.ensureFloor(ship, s);
+    if (floor) ctx.drawImage(floor.canvas, floor.x0, floor.y0, floor.canvas.width / floor.ppu, floor.canvas.height / floor.ppu);
+    // Unpowered rooms are darker
+    if (ov.mode === 'normal' && ov.dim.size) {
+      ctx.fillStyle = 'rgba(0,0,0,.32)';
+      ctx.beginPath();
+      for (const k of ov.dim) this.tri(k, 1);
+      ctx.fill();
+    }
+
+    // 4. View colour: air pressure over the floor
     if (ov.mode === 'luft') {
+      ctx.globalAlpha = 0.55;
       for (const k of ship.floor) {
-        const a = ov.air(k);
-        ctx.fillStyle = airColor(a);
+        ctx.fillStyle = airColor(ov.air(k));
         ctx.beginPath();
         this.tri(k, 1);
         ctx.fill();
       }
-    } else {
-      for (const room of ship.rooms()) {
-        const tint = ROOM_TINTS[hash(room.anchor) % ROOM_TINTS.length];
-        ctx.fillStyle = tint;
-        ctx.strokeStyle = tint;
-        ctx.lineWidth = px * 1.2;
-        ctx.beginPath();
-        for (const k of room.cells) this.tri(k, 1);
-        ctx.fill();
-        ctx.stroke();
-      }
-    }
-    if (s >= 14) {
-      ctx.strokeStyle = 'rgba(255,255,255,.055)';
-      ctx.lineWidth = px * 0.8;
-      ctx.beginPath();
-      for (const k of ship.floor) this.tri(k, 0.8);
-      ctx.stroke();
+      ctx.globalAlpha = 1;
     }
 
-    // Interior walls
-    this.strokeEdges(ship.walls, '#1d2126', 0.2 + px);
-    this.strokeEdges(ship.walls, '#737c85', 0.13);
-    // Hull
-    const hull = ship.hullEdges();
-    this.strokeEdges(hull, '#14181d', 0.36 + px * 2);
-    this.strokeEdges(hull, '#7d8690', 0.24);
-    this.strokeEdges(hull, '#a8b1ba', 0.07);
-    // Doors
-    for (const d of ship.doors) this.door(d, '#e0b13a');
-
-    // Cables and pipes in their views; cut cables are drawn as red crosses
+    // 5. Cables and pipes in their views; cut cables are drawn as red crosses
     const liveCables = new Set([...ship.cables].filter((k) => !ship.brokenCables.has(k)));
     if (ov.mode === 'energie') this.drawNet(liveCables, '#ffd24d', px, 0.07);
     if (ov.mode === 'luft') this.drawNet(ship.pipes, '#7fe6ff', px, 0.06);
     this.drawBroken(ship, px);
 
-    // Breaches in the hull
-    if (ov.breaches.length) {
-      this.strokeEdges(ov.breaches, '#ff3b3b', 0.2);
-      this.dots(ov.breaches.map((e) => { const [a, b] = edgeWorld(e); return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]; }), '#ff3b3b', 0.12);
+    // 6. Grid, only when it is on: triangle outlines on the floor
+    if (ov.grid) {
+      ctx.strokeStyle = 'rgba(150,190,220,.2)';
+      ctx.lineWidth = px * 1.2;
+      ctx.beginPath();
+      for (const k of ship.floor) {
+        const [i, j, d] = parseCell(k);
+        const corners = cellCorners(i, j, d);
+        corners.forEach(([x, y], n) => {
+          const [x2, y2] = corners[(n + 1) % 3];
+          ctx.moveTo(x, y);
+          ctx.lineTo(x2, y2);
+        });
+      }
+      ctx.stroke();
     }
 
-    // Planned construction: dashed outlines, cyan to build, red to take down
+    // Planned construction and relocations sit on the floor, under the machines
     this.drawOrders(ov.orders, px);
     this.drawRelocations(ov.relocations, px);
-    this.drawGhosts(ov.ghosts, s, ov.simTime);
 
-    // Machines
+    // 7. Machine shadows
     const machines = ship.machineList();
+    ctx.save();
+    ctx.translate(0.06, 0.1);
+    ctx.fillStyle = 'rgba(0,0,0,.4)';
+    ctx.beginPath();
+    for (const m of machines) for (const k of m.cells) this.tri(k, 0.96);
+    ctx.fill();
+    ctx.restore();
+
+    // 8. Machines: solid sprites in the normal view; in the other views the sprite is faded and a status ring shows
     for (const m of machines) {
-      let col = MACHINES[m.type].color;
-      let alpha = 'b8';
-      if (ov.mode === 'energie') {
-        if (m.state === 'aus') { col = '#4a525b'; alpha = '80'; }
-        else if (ov.unpowered.has(m.anchor)) col = '#ff5d5d';
-        else if (ov.powered.has(m.anchor)) col = '#5fe08a';
-        // Suppliers (reactor, battery) are never in the powered set: green while they work, red with an issue
-        else if ((m.type === 'reaktor' || m.type === 'batterie') && !ov.issues.has(m.anchor)) col = '#5fe08a';
-        else col = '#ff5d5d';
-      } else if (ov.mode === 'wasser') {
-        const iss = ov.issues.get(m.anchor);
-        if (!WATER_CYCLE.has(m.type)) { col = '#4a525b'; alpha = '40'; }
-        else if (m.state === 'aus') { col = '#4a525b'; alpha = '80'; }
-        else if (!iss) { col = '#5fe08a'; }
-        else col = iss.level === 'fail' ? '#ff5d5d' : '#ffb86b';
-      } else if (ov.mode === 'probleme') {
-        const iss = ov.issues.get(m.anchor);
-        if (m.state === 'aus') { col = '#4a525b'; alpha = '80'; }
-        else if (!iss) { col = '#5fe08a'; }
-        else col = iss.level === 'fail' ? '#ff5d5d' : '#ffb86b';
-      } else if (m.state === 'aus') {
-        alpha = '55';
-      }
-      // The sprite is drawn first; the colour of the view washes over it (triangles, faint in the normal view)
       const box = machineBox(m.cells);
       const sprite = s >= SPRITE_MIN_SCALE ? this.sprites.get(m.type, false, box.size * s * this.dpr) : null;
+      const status = this.statusOf(m.type, m.anchor, m.state, ov);
       if (sprite) {
         ctx.save();
-        ctx.globalAlpha = m.state === 'aus' ? 0.45 : 1;
+        ctx.beginPath();
+        for (const k of m.cells) this.tri(k, 1);
+        ctx.clip();
+        ctx.globalAlpha = (m.state === 'aus' ? 0.45 : 1) * (ov.mode === 'normal' ? 1 : 0.55);
         this.blit(sprite, box, m.facing);
         ctx.restore();
-        if (ov.mode === 'normal') alpha = '14';
+      } else {
+        ctx.fillStyle = status?.fill ?? '#4b535c';
+        ctx.beginPath();
+        for (const k of m.cells) this.tri(k, 0.92);
+        ctx.fill();
       }
-      ctx.fillStyle = col + alpha;
-      ctx.beginPath();
-      for (const k of m.cells) this.tri(k, 0.92);
-      ctx.fill();
+      if (status) {
+        // Status ring around the footprint: colour says the state in this view
+        ctx.strokeStyle = status.ring;
+        ctx.lineWidth = px * 3.5;
+        this.strokeEdges(boundaryEdges(m.cells), status.ring, px * 3.5);
+      }
       if (sprite && m.state === 'aktiv' && ov.powered.has(m.anchor)) this.animate(m.type, box, ov.simTime);
     }
     if (s >= 14) {
@@ -264,7 +282,20 @@ export class Renderer {
       }
     }
 
-    // Corpses (grey cross) and living crew (dot in the state colour)
+    // 9. Walls, doors and hull, over the machines
+    this.strokeChains(chainEdges(ship.walls), '#1d2126', 0.22, 0.2);
+    this.strokeChains(chainEdges(ship.walls), '#737c85', 0.13, 0);
+    for (const d of ship.doors) this.door(d, '#e0b13a');
+    this.strokeChains(hullChains, '#14181d', 0.36 + px * 2, 0);
+    this.strokeChains(hullChains, '#7d8690', 0.24, 0);
+    this.strokeChains(hullChains, '#a8b1ba', 0.07, 0);
+    // Breaches in the hull
+    if (ov.breaches.length) {
+      this.strokeEdges(ov.breaches, '#ff3b3b', 0.2);
+      this.dots(ov.breaches.map((e) => { const [a, b] = edgeWorld(e); return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]; }), '#ff3b3b', 0.12);
+    }
+
+    // 10. Corpses (grey cross), crew (figures) and ice chunks
     for (const k of ov.corpses) {
       const [x, y] = centroid(...parseCell(k.cell));
       ctx.beginPath();
@@ -274,36 +305,7 @@ export class Renderer {
       ctx.strokeStyle = '#9aa3ad';
       ctx.stroke();
     }
-    for (const c of ov.crew) {
-      const [x, y] = centroid(...parseCell(c.cell));
-      ctx.beginPath();
-      // A small figure: standing and bobbing while awake, lying down otherwise
-      const lying = c.state !== 'awake';
-      const bob = lying ? 0 : 0.025 * Math.sin(ov.simTime * 10 + c.id);
-      ctx.lineWidth = px * 2;
-      ctx.strokeStyle = 'rgba(0,0,0,.7)';
-      ctx.fillStyle = CREW_COLORS[c.state] ?? '#ffffff';
-      if (lying) ctx.ellipse(x, y, 0.2, 0.11, 0, 0, 7);
-      else ctx.ellipse(x, y + bob, 0.12, 0.16, 0, 0, 7);
-      ctx.fill();
-      ctx.stroke();
-      if (!lying) {
-        ctx.beginPath();
-        ctx.arc(x, y + bob - 0.12, 0.07, 0, 7);
-        ctx.fillStyle = '#f2ead8';
-        ctx.fill();
-        ctx.stroke();
-      }
-      if (c.id === ov.highlightCrew) {
-        ctx.beginPath();
-        ctx.arc(x, y, 0.27, 0, 7);
-        ctx.lineWidth = px * 3;
-        ctx.strokeStyle = '#ffffff';
-        ctx.stroke();
-      }
-    }
-
-    // Ice chunks drifting outside the hull
+    for (const c of ov.crew) this.drawCrew(c, ov, px);
     for (const c of ov.chunks) {
       const hi = c.id === ov.highlightChunk;
       ctx.beginPath();
@@ -322,25 +324,41 @@ export class Renderer {
       }
     }
 
-    // Selection / hover
+    // 11. Glows: active, powered machines light up (additive, pulsing on the sim clock)
+    if (s >= SPRITE_MIN_SCALE) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      for (const m of machines) {
+        if (m.state !== 'aktiv' || !ov.powered.has(m.anchor)) continue;
+        const box = machineBox(m.cells);
+        const r = box.size * (0.7 + 0.06 * Math.sin(ov.simTime * 3 + box.cx));
+        const g = ctx.createRadialGradient(box.cx, box.cy, 0, box.cx, box.cy, r);
+        g.addColorStop(0, 'rgba(120,200,255,.16)');
+        g.addColorStop(1, 'rgba(120,200,255,0)');
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(box.cx, box.cy, r, 0, 7);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    // 12. Holograms, selection and previews
+    this.drawGhosts(ov.ghosts, s, ov.simTime);
     if (ov.hoverRoom && ov.hoverRoom !== ov.selectedRoom) this.outlineRoom(ov.hoverRoom, 'rgba(255,255,255,.35)', px * 1.5);
     if (ov.selectedRoom) this.outlineRoom(ov.selectedRoom, 'rgba(120,220,255,.95)', px * 2.5);
-
-    // Machine preview
     if (ov.machinePreview) {
       ctx.fillStyle = ov.machinePreview.ok ? 'rgba(95,224,138,.45)' : 'rgba(255,93,93,.45)';
       ctx.beginPath();
       for (const k of ov.machinePreview.cells) this.tri(k, 0.92);
       ctx.fill();
     }
-    // Brush preview
     if (ov.brushCells.length) {
       ctx.fillStyle = ov.brushMode === 'add' ? 'rgba(95,224,138,.35)' : 'rgba(255,93,93,.35)';
       ctx.beginPath();
       for (const k of ov.brushCells) this.tri(k, 0.94);
       ctx.fill();
     }
-    // Edge preview
     if (ov.edgePreview.length) {
       const col = ov.edgeMode === 'wall' ? 'rgba(160,220,255,.9)' : ov.edgeMode === 'door' ? 'rgba(255,211,77,.95)' : 'rgba(255,93,93,.9)';
       this.strokeEdges(ov.edgePreview, col, 0.18);
@@ -354,58 +372,75 @@ export class Renderer {
     }
   }
 
-  /** Red cross per cut cable. */
-  private drawOrders(orders: Order[], px: number): void {
-    if (!orders.length) return;
-    const { ctx } = this;
-    ctx.setLineDash([px * 4, px * 3]);
-    ctx.lineWidth = Math.max(px * 1.5, 0.04);
-    for (const mode of ['build', 'decon'] as const) {
-      ctx.strokeStyle = mode === 'build' ? '#7fe0ff' : '#ff5d5d';
-      ctx.beginPath();
-      for (const o of orders) {
-        if (o.mode !== mode) continue;
-        if (o.what === 'wall' || o.what === 'door') {
-          const [a, b] = edgeWorld(o.key);
-          ctx.moveTo(a[0], a[1]);
-          ctx.lineTo(b[0], b[1]);
-        } else if (o.what === 'cable' || o.what === 'pipe') {
-          const [x, y] = centroid(...parseCell(o.key));
-          ctx.moveTo(x + 0.12, y);
-          ctx.arc(x, y, 0.12, 0, 7);
-        } else {
-          this.tri(o.key, 0.9);
-        }
-      }
-      ctx.stroke();
+  /** The colour and ring of a machine in the current view: null in the normal view. */
+  private statusOf(type: string, anchor: string, state: string, ov: Overlay): { fill: string; ring: string } | null {
+    if (ov.mode === 'normal') return null;
+    const off = { fill: '#4a525b', ring: '#4a525b' };
+    if (state === 'aus') return off;
+    if (ov.mode === 'energie') {
+      if (ov.unpowered.has(anchor)) return { fill: '#ff5d5d', ring: '#ff5d5d' };
+      if (ov.powered.has(anchor)) return { fill: '#5fe08a', ring: '#5fe08a' };
+      return { fill: '#ff5d5d', ring: '#5fe08a' }; // suppliers (reactor, battery): green while they work
     }
-    ctx.setLineDash([]);
+    if (ov.mode === 'wasser' && !WATER_CYCLE.has(type)) return off;
+    const iss = ov.issues.get(anchor);
+    if (!iss) return { fill: '#5fe08a', ring: '#5fe08a' };
+    const col = iss.level === 'fail' ? '#ff5d5d' : '#ffb86b';
+    return { fill: col, ring: col };
   }
 
-  /** A marker on each machine that is to be moved, and a dashed line to where it goes */
-  private drawRelocations(list: { from: string; to: string }[], px: number): void {
-    if (!list.length) return;
+  /** Draws a crew member: a figure facing the way they walk, bobbing while they move, lying down when not awake. */
+  private drawCrew(c: CrewView, ov: Overlay, px: number): void {
     const { ctx } = this;
-    ctx.strokeStyle = '#c08bff';
-    ctx.lineWidth = Math.max(px * 1.5, 0.05);
-    ctx.setLineDash([px * 3, px * 3]);
+    const lying = c.state !== 'awake';
+    ctx.save();
+    ctx.translate(c.x, c.y + (c.moving && !lying ? 0.025 * Math.sin(ov.simTime * 12 + c.id) : 0));
+    ctx.rotate(Math.atan2(c.dy, c.dx));
+    ctx.lineWidth = px * 2;
+    ctx.strokeStyle = 'rgba(0,0,0,.7)';
+    ctx.fillStyle = CREW_COLORS[c.state] ?? '#ffffff';
     ctx.beginPath();
-    for (const r of list) {
-      const [x1, y1] = centroid(...parseCell(r.from));
-      const [x2, y2] = centroid(...parseCell(r.to));
-      ctx.moveTo(x1, y1);
-      ctx.lineTo(x2, y2);
+    if (lying) ctx.ellipse(0, 0, 0.2, 0.11, 0, 0, 7);
+    else ctx.ellipse(0, 0, 0.16, 0.12, 0, 0, 7);
+    ctx.fill();
+    ctx.stroke();
+    if (!lying) {
+      ctx.beginPath();
+      ctx.arc(0.1, 0, 0.07, 0, 7);
+      ctx.fillStyle = '#f2ead8';
+      ctx.fill();
+      ctx.stroke();
+    }
+    if (c.carry === 'machine') {
+      ctx.fillStyle = '#c8d0d8';
+      ctx.fillRect(0.14, -0.2, 0.14, 0.14);
+      ctx.strokeRect(0.14, -0.2, 0.14, 0.14);
+    } else if (c.carry === 'corpse') {
+      ctx.fillStyle = '#9aa3ad';
+      ctx.beginPath();
+      ctx.arc(0.2, 0.14, 0.07, 0, 7);
+      ctx.fill();
+    }
+    ctx.restore();
+    if (c.id === ov.highlightCrew) {
+      ctx.beginPath();
+      ctx.arc(c.x, c.y, 0.27, 0, 7);
+      ctx.lineWidth = px * 3;
+      ctx.strokeStyle = '#ffffff';
+      ctx.stroke();
+    }
+  }
+
+  /** Strokes chains of points with rounded joins: the hull and walls as one line each. */
+  private strokeChains(chains: Pt[][], color: string, width: number, extra: number): void {
+    const { ctx } = this;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = width + extra;
+    ctx.beginPath();
+    for (const c of chains) {
+      c.forEach(([x, y], n) => (n === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y)));
     }
     ctx.stroke();
-    ctx.setLineDash([]);
-    ctx.fillStyle = '#c08bff';
-    ctx.beginPath();
-    for (const r of list) {
-      const [x, y] = centroid(...parseCell(r.from));
-      ctx.moveTo(x + 0.22, y);
-      ctx.arc(x, y, 0.22, 0, 7);
-    }
-    ctx.fill();
   }
 
   /** Draws a sprite centred on a machine's box, turned by its facing in 45° steps. */
@@ -457,12 +492,6 @@ export class Renderer {
     const { cx, cy, size } = box;
     ctx.save();
     switch (type) {
-      case 'reaktor':
-        ctx.fillStyle = `rgba(127,220,255,${0.2 + 0.12 * Math.sin(t * 3)})`;
-        ctx.beginPath();
-        ctx.arc(cx, cy, size * (0.45 + 0.04 * Math.sin(t * 3)), 0, 7);
-        ctx.fill();
-        break;
       case 'triebwerk': {
         const len = size * (0.22 + 0.07 * Math.sin(t * 25));
         ctx.fillStyle = 'rgba(255,179,71,.85)';
@@ -523,6 +552,63 @@ export class Renderer {
       else ctx.lineTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr);
     }
     ctx.closePath();
+  }
+
+  /** Planned construction (M5.5): dashed outlines, cyan to build, red to take down. */
+  private drawOrders(orders: Order[], px: number): void {
+    if (!orders.length) return;
+    const { ctx } = this;
+    ctx.setLineDash([px * 4, px * 3]);
+    ctx.lineWidth = Math.max(px * 1.5, 0.04);
+    for (const mode of ['build', 'decon'] as const) {
+      ctx.strokeStyle = mode === 'build' ? '#7fe0ff' : '#ff5d5d';
+      ctx.beginPath();
+      for (const o of orders) {
+        if (o.mode !== mode) continue;
+        if (o.what === 'wall' || o.what === 'door') {
+          const [a, b] = edgeWorld(o.key);
+          ctx.moveTo(a[0], a[1]);
+          ctx.lineTo(b[0], b[1]);
+        } else if (o.what === 'cable' || o.what === 'pipe') {
+          const [x, y] = centroid(...parseCell(o.key));
+          ctx.moveTo(x + 0.12, y);
+          ctx.arc(x, y, 0.12, 0, 7);
+        } else if (o.what === 'machine') {
+          const [x, y] = squareCenter(o.key);
+          ctx.rect(x - 0.45, y - 0.45, 0.9, 0.9);
+        } else {
+          this.tri(o.key, 0.9);
+        }
+      }
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+  }
+
+  /** A marker on each machine that is to be moved, and a dashed line to where it goes. */
+  private drawRelocations(list: { from: string; to: string }[], px: number): void {
+    if (!list.length) return;
+    const { ctx } = this;
+    ctx.strokeStyle = '#c08bff';
+    ctx.lineWidth = Math.max(px * 1.5, 0.05);
+    ctx.setLineDash([px * 3, px * 3]);
+    ctx.beginPath();
+    for (const r of list) {
+      const [x1, y1] = squareCenter(r.from);
+      const [x2, y2] = squareCenter(r.to);
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
+    }
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = '#c08bff';
+    ctx.beginPath();
+    for (const r of list) {
+      const [x, y] = squareCenter(r.from);
+      ctx.moveTo(x + 0.22, y);
+      ctx.arc(x, y, 0.22, 0, 7);
+    }
+    ctx.fill();
   }
 
   private drawBroken(ship: Ship, px: number): void {
@@ -629,32 +715,6 @@ export class Renderer {
       for (const e of EDGE_INDICES) if (!inRoom.has(cellKey(...neighbor(i, j, d, e)))) edges.push(edgeKey(i, j, d, e));
     }
     this.strokeEdges(edges, color, width);
-  }
-
-  /** Square grid: sides (axis-aligned) and both diagonals of every square. */
-  private drawGrid(x0: number, y0: number, x1: number, y1: number, px: number): void {
-    const { ctx } = this;
-    ctx.strokeStyle = 'rgba(130,160,190,.09)';
-    ctx.lineWidth = px;
-    ctx.beginPath();
-    for (let x = Math.floor(x0); x <= Math.ceil(x1); x++) {
-      ctx.moveTo(x, y0);
-      ctx.lineTo(x, y1);
-    }
-    for (let y = Math.floor(y0); y <= Math.ceil(y1); y++) {
-      ctx.moveTo(x0, y);
-      ctx.lineTo(x1, y);
-    }
-    // Diagonals y − x = n and x + y = n (integer n)
-    for (let n = Math.floor(y0 - x1) - 1; n <= Math.ceil(y1 - x0) + 1; n++) {
-      ctx.moveTo(x0, x0 + n);
-      ctx.lineTo(x1, x1 + n);
-    }
-    for (let n = Math.floor(x0 + y0) - 1; n <= Math.ceil(x1 + y1) + 1; n++) {
-      ctx.moveTo(x0, n - x0);
-      ctx.lineTo(x1, n - x1);
-    }
-    ctx.stroke();
   }
 }
 

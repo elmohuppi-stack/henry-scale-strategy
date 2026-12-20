@@ -11,7 +11,8 @@ import { breachRandom, createSim, cutRandomCable, DT, grabChunkAt, type Report, 
 import { isAlive, type CrewMember } from './sim/crew';
 import { addJob, breachCell, JOB_NAMES, WORK_S, SKILL_NAMES, SKILLS, skillLevel, type JobKind, xpForLevel, xpToNext } from './sim/jobs';
 import { capacities, efficiency, immunity, PARTS } from './sim/body';
-import { type Camera, type Ghost, type Overlay, Renderer, type ViewMode } from './view/renderer';
+import { type Camera, type CrewView, type Ghost, type Overlay, Renderer, type ViewMode } from './view/renderer';
+import { crewPoint, extrapolate } from './view/glide';
 import { applyOrder, ORDER_NAMES, orderId, orderProblem, type Order, type OrderMode, type OrderWhat } from './sim/orders';
 import { ACTIONS, actionForKey, assignKey, clashOf, defaultKeyMap, keyLabel, loadKeyMap, normaliseKey, saveKeyMap, type KeyMap } from './ui/keybindings';
 import './style.css';
@@ -76,6 +77,46 @@ let simAcc = 0;
 let lastTick = performance.now();
 let lastInfo = 0;
 let lastAnimDraw = 0;
+/** Crew positions after the last simulation step and before it: the picture is extrapolated between steps (M5.6, phase 1) */
+let crewNow = new Map<number, Pt>();
+let crewPrev = new Map<number, Pt>();
+let gridOn = false;
+let roomCache: { rev: number; rooms: Room[] } | null = null;
+
+function crewPositions(): Map<number, Pt> {
+  const out = new Map<number, Pt>();
+  for (const c of sim.crew) if (isAlive(c)) out.set(c.id, crewPoint(c.cell, c.path[0] ?? null, c.progress));
+  return out;
+}
+
+/** Crew as drawn now: between the last two steps, moving on by the share of the next step already elapsed. */
+function crewViews(): CrewView[] {
+  const f = paused ? 0 : Math.min(1, simAcc / DT);
+  return sim.crew.filter(isAlive).map((c) => {
+    const now = crewNow.get(c.id) ?? crewPositions().get(c.id)!;
+    const prev = crewPrev.get(c.id) ?? now;
+    const [x, y] = extrapolate(now, prev, f);
+    const next = c.path[0];
+    let dx = 1, dy = 0;
+    if (next) {
+      const [nx, ny] = centroid(...parseCell(next));
+      const [cx, cy] = centroid(...parseCell(c.cell));
+      dx = nx - cx; dy = ny - cy;
+    }
+    return { id: c.id, x, y, dx, dy, moving: next !== undefined, state: c.state, carry: c.carrying ? c.carrying.kind : null };
+  });
+}
+
+/** Squares of rooms with an unpowered machine: darkened in the normal view. */
+function dimCells(): Set<string> {
+  const out = new Set<string>();
+  if (!lastReport) return out;
+  if (!roomCache || roomCache.rev !== ship.revision) roomCache = { rev: ship.revision, rooms: ship.rooms() };
+  for (const room of roomCache.rooms) {
+    if (room.machines.some((a) => lastReport!.unpowered.has(a))) for (const k of room.cells) out.add(k);
+  }
+  return out;
+}
 let reportRev = -1;
 let viewMode: ViewMode = 'normal';
 let tool: ToolId = 'select';
@@ -715,6 +756,7 @@ function runAction(id: string): void {
     case 'state': cycleHovered(); return;
     case 'brushDown': setBrush(BRUSH_SIZES.findIndex((b) => b.id === brushSize) - 1); return;
     case 'brushUp': setBrush(BRUSH_SIZES.findIndex((b) => b.id === brushSize) + 1); return;
+    case 'grid': gridOn = !gridOn; dirty = true; flashMsg(gridOn ? 'Grid shown.' : 'Grid hidden.'); return;
     case 'breach': if (debugOn) breakHull(); return;
     case 'seal': if (debugOn) sealHull(); return;
     case 'cutRandom': if (debugOn) cutCable(); return;
@@ -1251,7 +1293,9 @@ function overlay(): Overlay {
     simTime: sim.time,
     relocations: relocationMarks(),
     chunks: sim.chunks,
-    crew: sim.crew.filter(isAlive).map((c) => ({ id: c.id, cell: c.cell, state: c.state })),
+    crew: crewViews(),
+    grid: gridOn,
+    dim: dimCells(),
     corpses: sim.corpses.map((k) => ({ cell: k.cell })),
     highlightChunk: null,
     highlightCrew: selectedCrew,
@@ -1306,7 +1350,9 @@ function frame(): void {
     simAcc += elapsed * SPEEDS[speedIdx];
     let steps = 0;
     while (simAcc >= DT && steps < 500) {
+      crewPrev = crewNow;
       lastReport = stepSim(ship, sim, DT);
+      crewNow = crewPositions();
       simAcc -= DT;
       steps++;
     }

@@ -5,26 +5,29 @@ import { cellKey, cellsInPolygon, centroid, EDGE_INDICES, edgeKey, edgeWorld, ty
 import { machineCells } from './machines';
 import { Ship } from './ship';
 
-/** Rectangle in whole-square coordinates → lattice polygon. */
-function rect(x0: number, y0: number, x1: number, y1: number): Lattice[] {
-  return [[2 * x0, 2 * y0], [2 * x1, 2 * y0], [2 * x1, 2 * y1], [2 * x0, 2 * y1]];
+/** Corner list in whole squares → lattice polygon. Corners and 45° diagonals through corners are allowed. */
+function poly(pts: [number, number][]): Lattice[] {
+  return pts.map(([x, y]) => [2 * x, 2 * y] as const);
 }
 
-/** Room name → polygon. The corridor is called "c". */
+/**
+ * Room name → polygon. The corridor is called "c". Rooms differ in height and width, and the corners are
+ * cut at 45° where the hull narrows (stern, bow) and where a room has a rounded or chamfered shape.
+ */
 export const DEFAULT_LAYOUT: Record<string, Lattice[]> = {
-  c: rect(0, 10, 56, 12),
-  E: rect(0, 12, 10, 22),
-  R: rect(10, 12, 22, 20),
-  Y: rect(22, 12, 28, 20),
-  A: rect(28, 12, 40, 20),
-  Q: rect(40, 12, 46, 20),
-  S: rect(46, 12, 56, 20),
-  W: rect(10, 4, 20, 10),
-  H: rect(20, 4, 28, 10),
-  F: rect(28, 4, 40, 10),
-  M: rect(40, 4, 46, 10),
-  L: rect(46, 4, 56, 10),
-  B: rect(56, 6, 66, 18),
+  c: poly([[0, 10], [56, 10], [56, 12], [0, 12]]),
+  E: poly([[0, 12], [10, 12], [10, 22], [2, 22], [0, 20]]),
+  R: poly([[10, 12], [22, 12], [22, 20], [20, 22], [12, 22], [10, 20]]),
+  Y: poly([[22, 12], [28, 12], [28, 20], [22, 20]]),
+  A: poly([[28, 12], [40, 12], [40, 20], [38, 22], [30, 22], [28, 20]]),
+  Q: poly([[40, 12], [46, 12], [46, 20], [40, 20]]),
+  S: poly([[46, 12], [56, 12], [56, 18], [54, 20], [46, 20]]),
+  W: poly([[12, 4], [20, 4], [20, 10], [10, 10], [10, 6]]),
+  H: poly([[20, 2], [28, 2], [28, 10], [20, 10]]),
+  F: poly([[28, 4], [38, 4], [40, 6], [40, 10], [28, 10]]),
+  M: poly([[40, 4], [46, 4], [46, 8], [44, 10], [40, 10]]),
+  L: poly([[46, 2], [54, 2], [56, 4], [56, 10], [46, 10]]),
+  B: poly([[56, 6], [62, 6], [66, 10], [66, 14], [62, 18], [56, 18]]),
 };
 
 /** Room, machine type, count: what gets placed in the example ship. */
