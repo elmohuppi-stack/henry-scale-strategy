@@ -1,6 +1,6 @@
-// Zeichnet Schiff, Maschinen, Raster und Vorschauen auf ein Canvas (Canvas 2D).
+// Zeichnet Schiff, Maschinen, Raster, Ansichten (Energie, Luft) und Vorschauen auf ein Canvas (Canvas 2D).
 
-import { cellCorners, cellKey, centroid, EDGE_INDICES, edgeKey, edgeWorld, latticeToWorld, neighbor, parseCell, type Lattice, type Pt, TH } from '../sim/grid';
+import { cellCorners, cellKey, centroid, EDGE_INDICES, edgeKey, edgeWorld, LATTICE_DIRS, latticeToWorld, neighbor, parseCell, type Lattice, type Pt, TH } from '../sim/grid';
 import { MACHINES } from '../sim/machines';
 import type { Room, Ship } from '../sim/ship';
 import { makeBackground } from './background';
@@ -13,6 +13,8 @@ export interface Camera {
   scale: number;
 }
 
+export type ViewMode = 'normal' | 'energie' | 'luft';
+
 export interface Overlay {
   brushCells: string[];
   brushMode: 'add' | 'remove';
@@ -24,6 +26,13 @@ export interface Overlay {
   machinePreview: { cells: string[]; ok: boolean } | null;
   area: [Pt, Pt] | null;
   areaRemove: boolean;
+  /** Ansicht: normal, Energie oder Luft */
+  mode: ViewMode;
+  /** Maschinen mit Strom bzw. ohne Strom (nur in der Energie-Ansicht) */
+  powered: Set<string>;
+  unpowered: Set<string>;
+  /** Luftdruck je Feld in Prozent (nur in der Luft-Ansicht) */
+  air: (cell: string) => number;
 }
 
 const ROOM_TINTS = ['#2f3439', '#2b3338', '#33372f', '#2c3a33', '#36333d', '#2d3544', '#3a3232', '#2c3842', '#34392c', '#3a3f44', '#363b45', '#2a3140', '#38332e'];
@@ -73,16 +82,26 @@ export class Renderer {
     const [x1, y1] = this.screenToWorld(cam, this.w, this.h);
     if (s >= 9) this.drawGrid(x0, y0, x1, y1, px);
 
-    // Boden, eingefärbt nach Raum
-    for (const room of ship.rooms()) {
-      const tint = ROOM_TINTS[hash(room.anchor) % ROOM_TINTS.length];
-      ctx.fillStyle = tint;
-      ctx.strokeStyle = tint;
-      ctx.lineWidth = px * 1.2;
-      ctx.beginPath();
-      for (const k of room.cells) this.tri(k, 1);
-      ctx.fill();
-      ctx.stroke();
+    // Boden, eingefärbt nach Raum (Normal) oder nach Luftdruck (Luft-Ansicht)
+    if (ov.mode === 'luft') {
+      for (const k of ship.floor) {
+        const a = ov.air(k);
+        ctx.fillStyle = airColor(a);
+        ctx.beginPath();
+        this.tri(k, 1);
+        ctx.fill();
+      }
+    } else {
+      for (const room of ship.rooms()) {
+        const tint = ROOM_TINTS[hash(room.anchor) % ROOM_TINTS.length];
+        ctx.fillStyle = tint;
+        ctx.strokeStyle = tint;
+        ctx.lineWidth = px * 1.2;
+        ctx.beginPath();
+        for (const k of room.cells) this.tri(k, 1);
+        ctx.fill();
+        ctx.stroke();
+      }
     }
     if (s >= 14) {
       ctx.strokeStyle = 'rgba(255,255,255,.055)';
@@ -103,13 +122,46 @@ export class Renderer {
     // Türen
     for (const d of ship.doors) this.door(d, '#e0b13a');
 
+    // Leitungen und Rohre in ihren Ansichten
+    if (ov.mode === 'energie') this.drawNet(ship.cables, '#ffd24d', px, 0.07);
+    if (ov.mode === 'luft') this.drawNet(ship.pipes, '#7fe6ff', px, 0.06);
+
     // Maschinen
     const machines = ship.machineList();
     for (const m of machines) {
-      ctx.fillStyle = MACHINES[m.type].color + 'b8';
+      let col = MACHINES[m.type].color;
+      let alpha = 'b8';
+      if (ov.mode === 'energie') {
+        if (m.state === 'aus') { col = '#4a525b'; alpha = '80'; }
+        else if (ov.unpowered.has(m.anchor)) col = '#ff5d5d';
+        else if (ov.powered.has(m.anchor)) col = '#5fe08a';
+        else col = '#ff5d5d';
+      } else if (m.state === 'aus') {
+        alpha = '55';
+      }
+      ctx.fillStyle = col + alpha;
       ctx.beginPath();
       for (const k of m.cells) this.tri(k, 0.92);
       ctx.fill();
+    }
+    if (s >= 14) {
+      // Blickrichtung: Strich vom Schwerpunkt in die Richtung der Maschine
+      ctx.strokeStyle = 'rgba(255,255,255,.85)';
+      ctx.fillStyle = 'rgba(255,255,255,.85)';
+      ctx.lineWidth = px * 2.2;
+      for (const m of machines) {
+        const [x, y] = centroid(...parseCell(m.anchor));
+        const [dm, dj] = LATTICE_DIRS[m.facing];
+        const [dx, dy] = latticeToWorld([dm, dj] as Lattice);
+        const len = 0.42;
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.lineTo(x + dx * len, y + dy * len);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(x + dx * len, y + dy * len, Math.max(0.05, px * 3), 0, 7);
+        ctx.fill();
+      }
     }
     if (s >= 24) {
       ctx.font = '600 0.3px system-ui, sans-serif';
@@ -119,9 +171,10 @@ export class Renderer {
       ctx.strokeStyle = 'rgba(0,0,0,.75)';
       for (const m of machines) {
         const [x, y] = centroid(...parseCell(m.anchor));
-        ctx.strokeText(MACHINES[m.type].short, x, y);
+        const label = MACHINES[m.type].short;
+        ctx.strokeText(label, x, y - 0.22);
         ctx.fillStyle = '#ffffff';
-        ctx.fillText(MACHINES[m.type].short, x, y);
+        ctx.fillText(label, x, y - 0.22);
       }
     }
 
@@ -175,6 +228,34 @@ export class Renderer {
       if (i === 0) this.ctx.moveTo(X, Y); else this.ctx.lineTo(X, Y);
     });
     this.ctx.closePath();
+  }
+
+  /** Leitungen oder Rohre: Punkt je Feld, Verbindung zu Nachbarn, die auch dazugehören. */
+  private drawNet(cells: Set<string>, color: string, px: number, dot: number): void {
+    const { ctx } = this;
+    ctx.strokeStyle = color;
+    ctx.fillStyle = color;
+    ctx.lineWidth = Math.max(px * 2, dot * 0.5);
+    ctx.beginPath();
+    for (const k of cells) {
+      const [c, r] = parseCell(k);
+      const [x, y] = centroid(c, r);
+      for (const e of EDGE_INDICES) {
+        const nk = cellKey(...neighbor(c, r, e));
+        if (!cells.has(nk) || nk < k) continue;
+        const [nx, ny] = centroid(...parseCell(nk));
+        ctx.moveTo(x, y);
+        ctx.lineTo(nx, ny);
+      }
+    }
+    ctx.stroke();
+    ctx.beginPath();
+    for (const k of cells) {
+      const [x, y] = centroid(...parseCell(k));
+      ctx.moveTo(x + dot, y);
+      ctx.arc(x, y, dot, 0, 7);
+    }
+    ctx.fill();
   }
 
   private strokeEdges(edges: Iterable<string>, color: string, width: number): void {
@@ -239,4 +320,11 @@ export class Renderer {
     }
     ctx.stroke();
   }
+}
+
+/** Farbe für Luftdruck: rot (leer) über gelb nach grün-blau (voll). */
+function airColor(a: number): string {
+  const t = Math.max(0, Math.min(1, a / 100));
+  const hue = 4 + t * 150;
+  return `hsla(${hue.toFixed(0)}, 70%, 45%, 0.85)`;
 }

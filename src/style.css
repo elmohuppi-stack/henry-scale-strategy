@@ -25,7 +25,7 @@ h3 { margin: 0 0 6px; font-size: 11px; letter-spacing: .08em; text-transform: up
 #brush-list button { flex: 1; }
 #tools h3:not(:first-child) { margin-top: 12px; }
 
-#info { top: 62px; right: 10px; width: 250px; padding: 12px; }
+#info { top: 62px; right: 10px; width: 250px; padding: 12px; max-height: calc(100vh - 80px); overflow-y: auto; }
 #info .name { font-size: 15px; font-weight: 600; margin-bottom: 6px; }
 #info table { width: 100%; border-collapse: collapse; margin-bottom: 10px; }
 #info td { padding: 3px 0; border-top: 1px solid rgba(140,160,180,.12); }

@@ -55,10 +55,13 @@ Krankenstation, Labor und Waffen werden in dieser Phase nur **gebaut, versorgt u
 **Umziehen:** Auftrag „abbauen“ → die Crew baut ab, das System ist offline → sie trägt die Bauteile → sie baut am Zielort auf. Das kostet Zeit, aber kein Material.
 
 ## 3. Energie
-- Der Reaktor erzeugt Leistung. **Leitungen** auf den Gitterlinien oder unter dem Boden verbinden die Systeme.
-- Eine **Batterie** puffert Spitzen (z. B. 200 MWs).
-- **Prioritäten** 1–5 pro System. Bei Mangel schalten zuerst die niedrigsten Prioritäten ab (Brownout). Die Lebenserhaltung hat standardmäßig Priorität 1.
-- Eine beschädigte Leitung lässt alles dahinter ohne Strom, bis sie repariert oder umgeleitet ist. Deshalb lohnen sich Ringleitungen.
+- Der Reaktor erzeugt Leistung (120 MW), aber **nur mit einer Kühlschleife im selben Raum**. Ohne Kühlung liefert er nichts.
+- **Leitungen** (Kabel) liegen auf Bodenfeldern und verbinden die Systeme. Strom fließt nur über Kabel und Maschinen. Ein Kabel darf durch eine Wand laufen; Wände trennen den Strom nicht. Wer ein Kabel entfernt, trennt den Stromkreis.
+- Eine **Batterie** puffert Spitzen (200 MWs je Akku). Sie füllt Lücken, bis sie leer ist.
+- **Prioritäten** pro Maschine: **1 = wichtigste**, sie wird bei Mangel **zuletzt** abgeschaltet. Bei Mangel fallen zuerst die höchsten Zahlen aus (Brownout). Die Lebenserhaltung hat Priorität 1 bis 2.
+- Eine beschädigte Leitung lässt alles dahinter ohne Strom, bis sie repariert oder umgeleitet ist. Deshalb lohnen sich Ringleitungen (noch nicht umgesetzt, siehe Stand).
+
+**Stand (Indev 0.3):** Kabelnetz, Lasten, Zustände, Akkus und Abschaltung sind umgesetzt. Offen: Reparatur von Leitungen, Ringleitungen als Bonus, Lasten sind nur Platzhalter.
 
 ## 4. Lebenserhaltung – der Kreislauf (4 Teile)
 

@@ -25,21 +25,22 @@ export const DEFAULT_LAYOUT: Record<string, Lattice[]> = {
   B: [[121, 8], [131, 8], [138, 15], [131, 22], [121, 22], [127, 16], [128, 15], [127, 14]],
 };
 
-/** Raum → Maschinentyp und Anzahl, die im Beispielschiff platziert werden. */
-const ROOM_MACHINES: Record<string, [string, number]> = {
-  B: ['konsole', 2],
-  S: ['sensor', 2],
-  R: ['reaktor', 1],
-  E: ['triebwerk', 2],
-  Q: ['koje', 5],
-  M: ['med', 2],
-  L: ['labor', 3],
-  W: ['geschuetz', 2],
-  A: ['algentank', 4],
-  F: ['hydro', 4],
-  H: ['schmelzer', 2],
-  Y: ['aufbereiter', 2],
-};
+/** Raum, Maschinentyp, Anzahl: was im Beispielschiff platziert wird. */
+const ROOM_MACHINES: [string, string, number][] = [
+  ['B', 'konsole', 2],
+  ['S', 'sensor', 2],
+  ['R', 'reaktor', 1],
+  ['R', 'kuehler', 1],
+  ['E', 'triebwerk', 2],
+  ['Q', 'koje', 5],
+  ['M', 'med', 2],
+  ['L', 'labor', 3],
+  ['W', 'geschuetz', 2],
+  ['A', 'algentank', 4],
+  ['F', 'hydro', 4],
+  ['H', 'schmelzer', 2],
+  ['Y', 'aufbereiter', 2],
+];
 
 export function createDefaultShip(): Ship {
   const label = new Map<string, string>();
@@ -48,6 +49,11 @@ export function createDefaultShip(): Ship {
   }
   const ship = new Ship();
   for (const k of label.keys()) ship.setFloor(...parseCell(k), true);
+  // Start: ein durchgehendes Kabel- und Rohrnetz über alle Felder
+  for (const k of label.keys()) {
+    ship.setCable(k, true);
+    ship.setPipe(k, true);
+  }
 
   // Wände zwischen verschiedenen Räumen, Türen zum Korridor
   const toCorridor = new Map<string, { edge: string; x: number }[]>();
@@ -74,7 +80,7 @@ export function createDefaultShip(): Ship {
   }
 
   // Maschinen: pro Raum die Felder nach Abstand zur Raummitte, bis die Anzahl erreicht ist
-  for (const [name, [type, count]] of Object.entries(ROOM_MACHINES)) {
+  for (const [name, type, count] of ROOM_MACHINES) {
     const cells = [...label].filter(([, n]) => n === name).map(([k]) => k);
     let sx = 0, sy = 0;
     for (const k of cells) { const [x, y] = centroid(...parseCell(k)); sx += x; sy += y; }

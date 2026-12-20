@@ -29,6 +29,25 @@ docs/         Review, Vision, Design, Plan
 mockups/      Visuelle Entwürfe
 ```
 
+## Stand
+
+| Version | Inhalt | Status |
+|---|---|---|
+| Indev 0.1 | M0 und M1: Raster, Boden, Wände, Türen, Speichern | ✅ |
+| Indev 0.2 | M2 Teil 1: Flächenwerkzeug, Maschinen mit Raumtypen, Speicherformat v2 | ✅ |
+| Indev 0.3 | M2 Rest (Drehen, Kühlschleife, Größen geprüft), M3 komplett, M4 komplett ohne Besatzung | ✅ |
+| Indev 0.4 | offen: Restpunkte aus M3 und M4 (siehe unten) | geplant |
+| M5 | Crew | noch nicht entworfen (Ideen des Teams ausstehend) |
+
+**Abweichung vom Plan:** Ursprünglich sollte M3 erst in 0.4 fertig werden. In 0.3 wurden M3 und M4 in einem Zug umgesetzt, weil die Tests grün waren. Was genau in 0.3 steckt, steht im Änderungsprotokoll in [README.md](../README.md).
+
+**Offene Restpunkte** (für Indev 0.4):
+- M2: Maschinen-Blickrichtung ist nur Anzeige; Fläche bleibt gleich. Eine echte Auswirkung (z. B. Anschlussseite für Rohre) fehlt.
+- M3: Leitungsreparatur und Ringleitungen fehlen. Der Grund für einen Ausfall (kein Strom, Kühlung fehlt) steht nur als Text im Info-Panel und in der Statusleiste, nicht im Overlay.
+- M4: Biomasse und Abwasser fehlen. Lüftungen fehlen, Hüllenbruch lässt sich nur mit Lecks simulieren, nicht reparieren. Eisbrocken in Reichweite fehlt, nur der Startvorrat existiert. Der Countdown bis zum Wassermangel steht im Info-Panel, nicht als Overlay.
+- Zahlen (Leistung, Verbrauch, Luftproduktion) sind Platzhalter und müssen abgestimmt werden.
+- Oberfläche: Die Kopfleiste umbricht auf vier Zeilen und verdeckt bei schmalem Fenster das Schiff.
+
 ## Meilensteine
 
 Jeder Meilenstein endet mit etwas, das man **spielen oder zeigen** kann.

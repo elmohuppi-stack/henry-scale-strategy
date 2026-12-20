@@ -1,19 +1,21 @@
-// Indev 0.2: Schiff bauen – Boden, Flächen, Wände, Türen, Maschinen, Raumtypen, Speichern.
+// Indev 0.3: Schiff bauen (Boden, Wände, Türen, Maschinen, Kabel, Rohre), Maschinen drehen und schalten,
+// Simulation mit Energie, Sauerstoff, Wasser und Nahrung, Ansichten Energie und Luft.
 
 import { createDefaultShip, defaultShipCenter } from './sim/defaultShip';
 import { cellKey, centroid, FIELD_AREA_M2, type Lattice, nearestEdge, nearestLattice, parseCell, pointToCell, type Pt, straightLine, TH } from './sim/grid';
-import { MACHINES, machineCells } from './sim/machines';
-import { type Room, Ship, type ShipData } from './sim/ship';
-import { type Camera, type Overlay, Renderer } from './view/renderer';
+import { MACHINE_STATES, MACHINES, machineCells } from './sim/machines';
+import { type MachineInst, type Room, Ship, type ShipData } from './sim/ship';
+import { breachRandom, createSim, DT, type Report, sealBreaches, type SimState, stateLabel, stepSim } from './sim/world';
+import { type Camera, type Overlay, Renderer, type ViewMode } from './view/renderer';
 import './style.css';
 
-type ToolId = 'auswahl' | 'boden' | 'boden-weg' | 'flaeche' | 'wand' | 'wand-weg' | 'tür' | 'tür-weg' | 'maschine' | 'maschine-weg';
+type ToolId = 'auswahl' | 'boden' | 'boden-weg' | 'flaeche' | 'wand' | 'wand-weg' | 'tür' | 'tür-weg' | 'maschine' | 'maschine-weg' | 'kabel' | 'rohr';
 interface Tool { id: ToolId; name: string; key: string; color: string; hint: string }
 
 const TOOLS: Tool[] = [
   { id: 'auswahl', name: 'Auswählen', key: '1', color: '#4fd1ff', hint: 'Klick auf einen Raum zeigt seine Daten.' },
   { id: 'boden', name: 'Boden legen', key: '2', color: '#5fe08a', hint: 'Ziehen malt Bodenfelder. Die Hülle entsteht automatisch.' },
-  { id: 'boden-weg', name: 'Boden entfernen', key: '3', color: '#ff5d5d', hint: 'Ziehen entfernt Bodenfelder samt Wänden, Türen und Maschinen daran.' },
+  { id: 'boden-weg', name: 'Boden entfernen', key: '3', color: '#ff5d5d', hint: 'Ziehen entfernt Bodenfelder samt Wänden, Türen, Maschinen, Kabeln und Rohren daran.' },
   { id: 'wand', name: 'Wand ziehen', key: '4', color: '#a0dcff', hint: 'Am Gitterpunkt anfangen und ziehen: gerade Wand in 3 Richtungen. Klick = eine Kante.' },
   { id: 'wand-weg', name: 'Wand entfernen', key: '5', color: '#ff8a6d', hint: 'Wie Wand ziehen, entfernt aber Wände und Türen entlang der Linie.' },
   { id: 'tür', name: 'Tür setzen', key: '6', color: '#e0b13a', hint: 'Klick auf eine Innenkante setzt eine Tür (ersetzt die Wand).' },
@@ -21,14 +23,29 @@ const TOOLS: Tool[] = [
   { id: 'flaeche', name: 'Fläche füllen', key: 'b', color: '#5fe08a', hint: 'Ziehen füllt ein Rechteck mit Boden. Umschalt+Ziehen entfernt es.' },
   { id: 'maschine', name: 'Maschine setzen', key: '8', color: '#ffb86b', hint: 'Klick setzt die Maschine aus dem Auswahlfeld. Grün = passt, rot = geht nicht.' },
   { id: 'maschine-weg', name: 'Maschine entfernen', key: '9', color: '#ff8a6d', hint: 'Klick entfernt die Maschine unter dem Zeiger.' },
+  { id: 'kabel', name: 'Kabel legen', key: 'k', color: '#ffd24d', hint: 'Malt Kabel auf Bodenfelder. Strom fließt nur über Kabel. Umschalt entfernt.' },
+  { id: 'rohr', name: 'Rohr legen', key: 'l', color: '#7fe6ff', hint: 'Malt Rohre für Sauerstoff von Algentanks aus. Umschalt entfernt.' },
 ];
 const BRUSHES = [{ label: '1', r: 0 }, { label: 'S', r: 1 }, { label: 'M', r: 2.2 }, { label: 'L', r: 4 }];
+const SPEEDS = [1, 4, 10];
+const VIEWS: { id: ViewMode; name: string }[] = [{ id: 'normal', name: 'Normal' }, { id: 'energie', name: 'Energie' }, { id: 'luft', name: 'Luft' }];
 const STORAGE_KEY = 'raumschiff-dreieck:schiff';
+const NO_SET = new Set<string>();
 
 // ---------- Zustand ----------
 let ship: Ship = loadStored() ?? createDefaultShip();
+let sim: SimState = createSim(ship);
+let lastReport: Report | null = null;
+let paused = true;
+let speedIdx = 0;
+let simAcc = 0;
+let lastTick = performance.now();
+let lastInfo = 0;
+let reportRev = -1;
+let viewMode: ViewMode = 'normal';
 let tool: ToolId = 'auswahl';
 let brush = 1;
+let layerRemove = false;
 let machineId = 'koje';
 const [cx0, cy0] = defaultShipCenter();
 const cam: Camera = { x: cx0, y: cy0, scale: 12 };
@@ -64,9 +81,12 @@ function commit(before: ShipData): void {
   store();
   refreshUi();
 }
+/** Ersetzt das ganze Schiff (Neu, Beispiel, Import): die Simulation startet neu. */
 function replaceShip(next: Ship): void {
   commit(ship.toJSON());
   ship = next;
+  sim = createSim(ship);
+  reportRev = -1;
   selectedCell = null;
   store();
   refreshUi();
@@ -88,7 +108,23 @@ function redo(): void {
   refreshUi();
 }
 
+// ---------- Simulation ----------
+/** Bericht für den aktuellen Stand, ohne die Simulation vorzuspulen (nur bei Pause). */
+function previewReport(): Report {
+  return stepSim(ship, { ...sim, air: { ...sim.air }, charge: { ...sim.charge }, breaches: [...sim.breaches] }, DT);
+}
+function togglePause(): void {
+  paused = !paused;
+  lastTick = performance.now();
+  reportRev = -1;
+  refreshUi();
+}
+
 // ---------- Werkzeuge ----------
+const isLineTool = () => tool === 'wand' || tool === 'wand-weg';
+const isBrushTool = () => tool === 'boden' || tool === 'boden-weg';
+const isLayerTool = () => tool === 'kabel' || tool === 'rohr';
+
 function brushCells(p: Pt): string[] {
   const radius = BRUSHES[brush].r;
   const [c0, r0] = pointToCell(p[0], p[1]);
@@ -104,6 +140,14 @@ function brushCells(p: Pt): string[] {
   return out;
 }
 function paintAt(p: Pt): void {
+  if (isLayerTool()) {
+    for (const k of brushCells(p)) {
+      if (!ship.floor.has(k)) continue;
+      if (tool === 'kabel') ship.setCable(k, !layerRemove);
+      else ship.setPipe(k, !layerRemove);
+    }
+    return;
+  }
   const on = tool === 'boden';
   for (const k of brushCells(p)) ship.setFloor(...parseCell(k), on);
 }
@@ -144,12 +188,33 @@ function flashMsg(text: string): void {
   flash = { text, until: Date.now() + 2500 };
   updateStatus();
 }
-const isLineTool = () => tool === 'wand' || tool === 'wand-weg';
-const isBrushTool = () => tool === 'boden' || tool === 'boden-weg';
 
 function roomAtPoint(p: Pt | null): Room | null {
   if (!p) return null;
   return ship.roomAt(...pointToCell(p[0], p[1])) ?? null;
+}
+function hoveredMachine(): MachineInst | undefined {
+  if (!mouse) return undefined;
+  return ship.machineAt(cellKey(...pointToCell(mouse[0], mouse[1])));
+}
+
+/** Maschine unter dem Zeiger drehen oder ihren Zustand weiterschalten. */
+function rotateHovered(): void {
+  const m = hoveredMachine();
+  if (!m) { flashMsg('Zeiger über eine Maschine halten, dann R.'); return; }
+  const before = ship.toJSON();
+  ship.setFacing(m.anchor, m.facing + 1);
+  commit(before);
+  flashMsg(`${MACHINES[m.type].name} gedreht.`);
+}
+function cycleHovered(): void {
+  const m = hoveredMachine();
+  if (!m) { flashMsg('Zeiger über eine Maschine halten, dann E.'); return; }
+  const next = MACHINE_STATES[(MACHINE_STATES.indexOf(m.state) + 1) % MACHINE_STATES.length];
+  const before = ship.toJSON();
+  ship.setState(m.anchor, next);
+  commit(before);
+  flashMsg(`${MACHINES[m.type].name}: ${stateLabel(next)}.`);
 }
 
 // ---------- Eingabe ----------
@@ -180,13 +245,14 @@ canvas.addEventListener('pointerdown', (e) => {
     dirty = true;
     return;
   }
+  if (isLayerTool()) layerRemove = e.shiftKey;
   stroke = {
     before: ship.toJSON(),
     rev: ship.revision,
     last: p,
     area: tool === 'flaeche' ? { start: p, end: p, remove: e.shiftKey } : undefined,
   };
-  if (isBrushTool()) paintAt(p);
+  if (isBrushTool() || isLayerTool()) paintAt(p);
   else if (isLineTool()) line = { start: nearestLattice(p[0], p[1]), edges: [] };
   else if (tool === 'tür') ship.setDoor(nearestEdge(p[0], p[1]), true);
   else if (tool === 'tür-weg') ship.setDoor(nearestEdge(p[0], p[1]), false);
@@ -203,7 +269,7 @@ canvas.addEventListener('pointermove', (e) => {
   const p = worldFromEvent(e);
   mouse = p;
   if (stroke?.area) stroke.area.end = p;
-  if (stroke && isBrushTool()) { paintAlong(stroke.last, p); stroke.last = p; }
+  if (stroke && (isBrushTool() || isLayerTool())) { paintAlong(stroke.last, p); stroke.last = p; }
   if (line) line.edges = straightLine(line.start, p[0], p[1]).edges;
   dirty = true;
   updateStatus();
@@ -245,13 +311,42 @@ window.addEventListener('keydown', (e) => {
   if (e.key === ' ') { spaceDown = true; e.preventDefault(); return; }
   const t = TOOLS.find((x) => x.key === e.key);
   if (t) { setTool(t.id); return; }
-  if (e.key === '[') setBrush(brush - 1);
+  const key = e.key.toLowerCase();
+  if (key === 'r') rotateHovered();
+  else if (key === 'e') cycleHovered();
+  else if (key === 'v') cycleView();
+  else if (key === 'p') togglePause();
+  else if (key === 't') cycleSpeed();
+  else if (key === 'x') breakHull();
+  else if (key === 'c') sealHull();
+  else if (e.key === '[') setBrush(brush - 1);
   else if (e.key === ']') setBrush(brush + 1);
-  else if (e.key.toLowerCase() === 'f') centerShip();
+  else if (key === 'f') centerShip();
   else if (e.key === '?') toggleHelp();
   else if (e.key === 'Escape') { line = null; selectedCell = null; $('help').hidden = true; refreshUi(); }
 });
 window.addEventListener('keyup', (e) => { if (e.key === ' ') spaceDown = false; });
+
+function breakHull(): void {
+  const e = breachRandom(ship, sim);
+  if (paused) lastReport = previewReport();
+  flashMsg(e ? 'Leck an der Hülle: Luft entweicht.' : 'Keine Hülle zum Lecken.');
+  dirty = true;
+}
+function sealHull(): void {
+  sealBreaches(sim);
+  if (paused) lastReport = previewReport();
+  flashMsg('Lecks geschlossen.');
+  dirty = true;
+}
+function cycleView(): void {
+  viewMode = VIEWS[(VIEWS.findIndex((v) => v.id === viewMode) + 1) % VIEWS.length].id;
+  refreshUi();
+}
+function cycleSpeed(): void {
+  speedIdx = (speedIdx + 1) % SPEEDS.length;
+  refreshUi();
+}
 
 function centerShip(): void {
   if (!ship.floor.size) return;
@@ -307,6 +402,11 @@ $('import').onclick = () => $('file').click();
     alert(`Import fehlgeschlagen: ${(err as Error).message}`);
   }
 };
+$('sim-btn').onclick = togglePause;
+$('speed-btn').onclick = cycleSpeed;
+$('view-btn').onclick = cycleView;
+$('breach-btn').onclick = breakHull;
+$('seal-btn').onclick = sealHull;
 $('help-btn').onclick = toggleHelp;
 $('help-close').onclick = toggleHelp;
 
@@ -314,14 +414,34 @@ function refreshUi(): void {
   document.querySelectorAll<HTMLButtonElement>('[data-tool]').forEach((b) => b.classList.toggle('on', b.dataset.tool === tool));
   document.querySelectorAll<HTMLButtonElement>('[data-brush]').forEach((b) => {
     b.classList.toggle('on', Number(b.dataset.brush) === brush);
-    b.disabled = !isBrushTool();
+    b.disabled = !(isBrushTool() || isLayerTool());
   });
   ($('undo') as HTMLButtonElement).disabled = undoStack.length === 0;
   ($('redo') as HTMLButtonElement).disabled = redoStack.length === 0;
   machineSelect.disabled = tool !== 'maschine';
+  $('sim-btn').textContent = paused ? '▶ Starten' : '❚❚ Pause';
+  $('speed-btn').textContent = `${SPEEDS[speedIdx]}×`;
+  $('view-btn').textContent = `Ansicht: ${VIEWS.find((v) => v.id === viewMode)!.name}`;
   renderInfo();
   updateStatus();
   dirty = true;
+}
+
+function simHtml(): string {
+  const r = lastReport;
+  if (!r) return '';
+  const days = (d: number) => (Number.isFinite(d) ? `${d.toFixed(0)} Tage` : 'unbegrenzt');
+  const shown = r.warnings.slice(0, 6).map((w) => `<div class="warn">⚠ ${w}</div>`).join('');
+  const more = r.warnings.length > 6 ? `<div class="warn">… ${r.warnings.length - 6} weitere</div>` : '';
+  return `<hr style="border:0;border-top:1px solid var(--line);margin:12px 0">
+    <h3>Simulation · Tag ${r.day}</h3>
+    <table>
+      <tr><td>Strom</td><td>${r.supplyMW.toFixed(0)} / ${r.demandMW.toFixed(0)} MW</td></tr>
+      <tr><td>Luft Ø</td><td>${r.avgAir.toFixed(0)} %</td></tr>
+      <tr><td>Wasser</td><td>${r.water.toFixed(0)} L · ${days(r.waterDays)}</td></tr>
+      <tr><td>Eis</td><td>${r.ice.toFixed(0)} L</td></tr>
+      <tr><td>Nahrung</td><td>${r.food.toFixed(0)} · ${days(r.foodDays)}</td></tr>
+    </table>${shown}${more}`;
 }
 
 function renderInfo(): void {
@@ -331,12 +451,11 @@ function renderInfo(): void {
   let html = '';
   if (sel) {
     const idx = rooms.indexOf(sel) + 1;
-    const counts = new Map<string, number>();
-    for (const a of sel.machines) {
-      const t = ship.machineAt(a)!.type;
-      counts.set(t, (counts.get(t) ?? 0) + 1);
-    }
-    const machineRows = [...counts].map(([t, n]) => `<tr><td>${n}× ${MACHINES[t].name}</td><td></td></tr>`).join('');
+    const machineRows = sel.machines.map((a) => {
+      const m = ship.machineAt(a)!;
+      const power = m.state !== 'aus' && !(lastReport?.powered.has(a)) ? ' · kein Strom' : '';
+      return `<tr><td>${MACHINES[m.type].name}</td><td>${stateLabel(m.state)}${power}</td></tr>`;
+    }).join('');
     html += `<h3>Raum ${idx}</h3>
       <div class="name">${sel.type}</div>
       <table>
@@ -354,12 +473,15 @@ function renderInfo(): void {
     <tr><td>Fläche</td><td>${(ship.floor.size * FIELD_AREA_M2).toFixed(0)} m²</td></tr>
     <tr><td>Räume</td><td>${rooms.length}</td></tr>
     <tr><td>Maschinen</td><td>${ship.machines.size}</td></tr>
+    <tr><td>Kabelfelder</td><td>${ship.cables.size}</td></tr>
+    <tr><td>Rohrfelder</td><td>${ship.pipes.size}</td></tr>
     <tr><td>Wandkanten</td><td>${ship.walls.size}</td></tr>
     <tr><td>Türen</td><td>${ship.doors.size}</td></tr>
     <tr><td>Hüllenkanten</td><td>${ship.hullEdges().length}</td></tr></table>`;
   if (rooms.length > 1 && noDoor.length) html += `<div class="warn">⚠ ${noDoor.length} Raum/Räume ohne Tür</div>`;
   else if (rooms.length) html += '<div class="ok">✓ Alle Räume erreichbar über Türen</div>';
   if (!ship.floor.size) html += '<p>Wähle „Boden legen“ (2) und male los.</p>';
+  html += simHtml();
   $('info').innerHTML = html;
 }
 
@@ -370,6 +492,8 @@ function updateStatus(): void {
   if (mouse) {
     const [c, r] = pointToCell(mouse[0], mouse[1]);
     pos = ` · Feld <b>(${c}, ${r})</b>`;
+    const m = ship.machineAt(cellKey(c, r));
+    if (m) pos += ` · ${MACHINES[m.type].name}: ${stateLabel(m.state)}, Blick ${m.facing * 60}°`;
     if (tool === 'maschine') {
       const problem = ship.machineProblem(cellKey(c, r), machineId);
       extra = problem ? ` · <span style="color:#ff8a6d">${problem}</span>` : ' · <span style="color:#7fe0a0">passt</span>';
@@ -381,10 +505,15 @@ function updateStatus(): void {
 }
 
 // ---------- Zeichnen ----------
+const emptyPowered = NO_SET;
 function overlay(): Overlay {
   const ov: Overlay = {
     brushCells: [], brushMode: 'add', edgePreview: [], edgeMode: 'wall', latticeMarker: null,
     hoverRoom: null, selectedRoom: null, machinePreview: null, area: null, areaRemove: false,
+    mode: viewMode,
+    powered: lastReport?.powered ?? emptyPowered,
+    unpowered: lastReport?.unpowered ?? emptyPowered,
+    air: (c) => sim.air[c] ?? 100,
   };
   if (selectedCell) ov.selectedRoom = ship.roomAt(...parseCell(selectedCell)) ?? null;
   if (stroke?.area) {
@@ -397,9 +526,9 @@ function overlay(): Overlay {
   } else if (tool === 'maschine') {
     const anchor = cellKey(...pointToCell(mouse[0], mouse[1]));
     ov.machinePreview = { cells: machineCells(machineId, anchor), ok: ship.machineProblem(anchor, machineId) === null };
-  } else if (isBrushTool()) {
+  } else if (isBrushTool() || isLayerTool()) {
     ov.brushCells = brushCells(mouse);
-    ov.brushMode = tool === 'boden' ? 'add' : 'remove';
+    ov.brushMode = tool === 'boden-weg' ? 'remove' : 'add';
   } else if (isLineTool()) {
     ov.edgeMode = tool === 'wand' ? 'wall' : 'remove';
     if (line) {
@@ -418,6 +547,27 @@ function overlay(): Overlay {
 
 let lastRev = -1;
 function frame(): void {
+  const now = performance.now();
+  const elapsed = Math.min(0.25, (now - lastTick) / 1000);
+  lastTick = now;
+  if (!paused) {
+    simAcc += elapsed * SPEEDS[speedIdx];
+    let steps = 0;
+    while (simAcc >= DT && steps < 500) {
+      lastReport = stepSim(ship, sim, DT);
+      simAcc -= DT;
+      steps++;
+    }
+    if (steps >= 500) simAcc = 0;
+    if (steps) {
+      dirty = true;
+      if (now - lastInfo > 400) { lastInfo = now; renderInfo(); updateStatus(); }
+    }
+  } else if (ship.revision !== reportRev) {
+    reportRev = ship.revision;
+    lastReport = previewReport();
+    dirty = true;
+  }
   if (ship.revision !== lastRev) {
     lastRev = ship.revision;
     renderInfo();

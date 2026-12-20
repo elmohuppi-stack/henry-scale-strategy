@@ -3,23 +3,29 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Raumschiff · Indev 0.1</title>
+  <title>Raumschiff · Indev 0.3</title>
   <link rel="stylesheet" href="/src/style.css">
 </head>
 <body>
   <canvas id="view"></canvas>
 
   <header class="panel" id="topbar">
-    <strong>Raumschiff</strong><span class="ver">Indev 0.1</span>
+    <strong>Raumschiff</strong><span class="ver">Indev 0.3</span>
     <span class="sep"></span>
     <button id="undo" title="Rückgängig (Strg/⌘+Z)">↶ Rückgängig</button>
     <button id="redo" title="Wiederholen (Strg/⌘+Umschalt+Z)">↷ Wiederholen</button>
     <span class="sep"></span>
     <button id="new" title="Leeres Schiff">Neu</button>
-    <button id="example" title="Beispielschiff aus dem Mockup laden">Beispielschiff</button>
+    <button id="example" title="Beispielschiff laden">Beispielschiff</button>
     <button id="export" title="Schiff als JSON-Datei speichern">Exportieren</button>
     <button id="import" title="Schiff aus JSON-Datei laden">Importieren</button>
     <input type="file" id="file" accept=".json,application/json" hidden>
+    <span class="sep"></span>
+    <button id="sim-btn" title="Simulation starten oder anhalten (P)">▶ Starten</button>
+    <button id="speed-btn" title="Geschwindigkeit (T)">1×</button>
+    <button id="view-btn" title="Ansicht wechseln (V)">Ansicht: Normal</button>
+    <button id="breach-btn" title="Leck an einer Hüllenkante (X)">Leck</button>
+    <button id="seal-btn" title="Alle Lecks schließen (C)">Lecks zu</button>
     <span class="sep"></span>
     <button id="help-btn" title="Steuerung (?)">?</button>
   </header>
@@ -45,6 +51,12 @@
       <tr><td>Mausrad</td><td>Zoomen</td></tr>
       <tr><td>1 – 9</td><td>Werkzeug wählen (8 = Maschine setzen, 9 = Maschine entfernen)</td></tr>
       <tr><td>B</td><td>Fläche füllen: ziehen. Mit Umschalt entfernen</td></tr>
+      <tr><td>K / L</td><td>Kabel legen / Rohr legen: ziehen. Mit Umschalt entfernen</td></tr>
+      <tr><td>R</td><td>Maschine unter dem Zeiger drehen (60° pro Tastendruck)</td></tr>
+      <tr><td>E</td><td>Zustand der Maschine unter dem Zeiger: Aus → Bereitschaft → Aktiv</td></tr>
+      <tr><td>V</td><td>Ansicht wechseln: Normal, Energie, Luft</td></tr>
+      <tr><td>P / T</td><td>Simulation starten oder anhalten / Geschwindigkeit 1×, 4×, 10×</td></tr>
+      <tr><td>X / C</td><td>Leck an einer Hüllenkante erzeugen / alle Lecks schließen</td></tr>
       <tr><td>[ und ]</td><td>Pinsel kleiner / größer</td></tr>
       <tr><td>F</td><td>Schiff zentrieren</td></tr>
       <tr><td>Strg/⌘ + Z, Strg/⌘ + Umschalt + Z</td><td>Rückgängig / Wiederholen</td></tr>
@@ -53,6 +65,8 @@
     <p><b>Wände</b> sind gerade Linien: am Gitterpunkt anfangen und ziehen. Sie rasten auf die drei Richtungen ein (waagerecht und ±60°). Ein einfacher Klick setzt eine einzelne Kante.</p>
     <p><b>Wände und Türen</b> gibt es nur zwischen zwei Bodenfeldern. Die Außenhülle entsteht automatisch.</p>
     <p><b>Maschinen</b> belegen Felder um einen Klickpunkt. Sie müssen ganz auf Boden stehen, im selben Raum, und dürfen sich nicht überlappen. Der Raumtyp ergibt sich aus der häufigsten Maschine im Raum.</p>
+    <p><b>Kabel</b> leiten den Strom. Ein Kabel darf durch Wände laufen, aber eine Maschine ohne Kabelverbindung zum Reaktor bekommt keinen Strom. Der Reaktor braucht eine Kühlschleife im selben Raum.</p>
+    <p><b>Rohre</b> bringen den Sauerstoff aus den Algentanks in die Räume. Die Luft gleicht sich zwischen Feldern aus; Schotts schließen bei großem Druckunterschied.</p>
     <p>Das Schiff wird automatisch im Browser gespeichert.</p>
     <button id="help-close">Schließen</button>
   </div>

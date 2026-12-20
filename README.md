@@ -17,13 +17,22 @@ Ein Aufbau- und Überlebensspiel in der Draufsicht. Du baust ein Raumschiff aus 
 Die erste Phase dreht sich **nur um das Schiff**. Sternsystem, Asteroidenabbau, Gegner, Forschung und Spielziel kommen erst, wenn das Schiff als System gut funktioniert. Bis dahin kommt das Eis aus einem einfachen Platzhalter: einem Startvorrat und gelegentlichen Eisbrocken in Reichweite.
 
 ## Status
-**Indev 0.1:** Schiff bauen (Boden, Wände, Türen, Räume, Speichern als JSON). Noch keine Maschinen und keine Simulation.
+**Indev 0.3:** Schiff bauen (Boden, Wände, Türen, Räume), Maschinen mit Drehung und Zustand (Aus, Bereitschaft, Aktiv), Kabel und Rohre. Simulation mit Energienetz (Reaktor mit Kühlschleife, Akku, Abschaltung nach Priorität), Sauerstoff über Algentanks, Luft mit Schotts und Lecks, Wasser und Nahrung. Noch keine Besatzung, keine Krankenstation, keine Ereignisse.
+
+Die Zahlen (Leistung, Verbrauch, Luftproduktion) sind Platzhalter zum Ausprobieren.
+
+### Änderungsprotokoll
+- **Indev 0.3:** Maschinen drehen (`R`, nur Blickrichtung) und schalten (`E`). Kabel (`K`) und Rohre (`L`). Simulation mit Start/Pause (`P`), Tempo (`T`), Ansichten Normal/Energie/Luft (`V`), Lecks erzeugen (`X`) und schließen (`C`). Reaktor braucht eine Kühlschleife im Raum. Abschaltung nach Priorität, Akku, Sauerstoff, Schotts, Wasser- und Nahrungskreislauf. Das Beispielschiff hat Kabel und Rohre. Speicherstände aus 0.2 haben keine Kabel und liefern daher 0 MW, bis Kabel gelegt werden. 36 Tests.
+- **Indev 0.2:** Flächenwerkzeug (`B`), Maschinen mit Raumtypen, Speicherformat v2.
+- **Indev 0.1:** Raster, Boden, Wände, Türen, Speichern als JSON.
+
+Offene Punkte stehen in [docs/04-umsetzungsplan.md](docs/04-umsetzungsplan.md) unter „Stand“.
 
 ## Starten
 ```bash
 npm install
 npm run dev      # Entwicklungsserver, dann http://localhost:5173 öffnen
-npm test         # Tests für Raster und Schiffsmodell
+npm test         # Tests für Raster, Schiffsmodell, Maschinen und Simulation
 npm run build    # Typprüfung und Produktions-Build
 ```
 
