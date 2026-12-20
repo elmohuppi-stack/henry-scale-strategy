@@ -19,6 +19,8 @@ import { cellKey, centroid, distToSegment, EDGE_INDICES, edgeCells, edgeKey, edg
 import { MACHINES, machineLoad, type MachineState } from './machines';
 import type { MachineInst, Ship } from './ship';
 import { CREW_SIZE, type Corpse, type CrewMember, decayName, isAlive, spawnCrew, stepCrew } from './crew';
+import { addCorpseJobs, addRepairJobs, type Job } from './jobs';
+import { stepContamination } from './contam';
 import { DAY_SECONDS, FOOD_PER_PERSON_DAY } from './constants';
 
 export { AIR_PER_PERSON_DAY, DAY_SECONDS, FOOD_PER_PERSON_DAY, WATER_PER_PERSON_DAY } from './constants';
@@ -93,6 +95,16 @@ export interface SimState {
   /** The crew (living and dead) and the corpses; shared with ship.crewState */
   crew: CrewMember[];
   corpses: Corpse[];
+  /** Jobs of the crew (build, repair, relocate, bury, jettison) */
+  jobs: Job[];
+  /** Contamination in percent per floor triangle */
+  contamination: Record<string, number>;
+  /** Counts of corpses buried and jettisoned */
+  stats: { buried: number; jettisoned: number };
+  /** Machines with power in the last step (set by stepSim) */
+  powered: Set<string>;
+  /** Notes from the crew about failed jobs; cleared every step */
+  notes: string[];
   /** Ice chunks drifting around the ship */
   chunks: IceChunk[];
   nextChunkAt: number;
@@ -134,6 +146,13 @@ export interface Report {
   crew: number;
   /** Corpses on the ship */
   corpses: number;
+  /** Corpses buried in the sarcophagus and jettisoned through the airlock so far */
+  buried: number;
+  jettisoned: number;
+  /** Jobs not yet done */
+  openJobs: number;
+  /** Triangles with contamination above 1 % */
+  contaminated: number;
   /** Living crew: name, state and needs (0–1), conditions */
   crewInfo: { name: string; state: string; food: number; water: number; rest: number; conditions: string[] }[];
   /** Corpses with their decay stage */
@@ -147,7 +166,8 @@ export function createSim(ship: Ship, rng: () => number = Math.random): SimState
   const sim: SimState = {
     time: 0, water: START_WATER, wastewater: 0, biomass: 0, ice: 0, food: START_FOOD,
     air: {}, charge: {}, breaches: [], waterRate: 0,
-    crew: roster.crew, corpses: roster.corpses,
+    crew: roster.crew, corpses: roster.corpses, jobs: roster.jobs, contamination: roster.contamination,
+    stats: roster.stats, powered: new Set(), notes: [],
     chunks: [], nextChunkAt: FIRST_CHUNK_S, nextChunkId: 1, rng,
   };
   syncSim(ship, sim);
@@ -409,7 +429,12 @@ export function stepSim(ship: Ship, sim: SimState, dt = DT): Report {
   // ---------- Water, wastewater, biomass, food, ice ----------
   // Crew: drinking, eating, breathing and sleeping (see crew.ts). Their water is counted in the water rate.
   const waterBefore = sim.water;
-  stepCrew(ship, sim, dt, closedDoorSet(topo, sim.air));
+  sim.powered = powered;
+  sim.notes = [];
+  const closed = closedDoorSet(topo, sim.air);
+  addRepairJobs(ship, sim, sim.jobs);
+  addCorpseJobs(ship, sim.corpses, sim.jobs);
+  stepCrew(ship, sim, dt, closed);
 
   const recyclers = insts.filter((m) => m.type === 'aufbereiter' && m.state === 'aktiv' && powered.has(m.anchor));
   const processed = Math.min(sim.wastewater, (recyclers.length * RECYCLE_CAP_PER_DAY * dt) / DAY_SECONDS);
@@ -491,6 +516,9 @@ export function stepSim(ship: Ship, sim: SimState, dt = DT): Report {
   for (const [k, dl] of delta) air[k] = Math.max(0, air[k] + dl);
   const avgAir = keys.length ? keys.reduce((s, k) => s + air[k], 0) / keys.length : 0;
 
+  // ---------- Contamination from corpses (spreads through rooms and open doors) ----------
+  stepContamination(sim.contamination, sim.corpses, topo.pairs, closed, dt);
+
   // ---------- Ice chunks ----------
   if (ship.floor.size && sim.time >= sim.nextChunkAt) {
     spawnChunk(sim, topo.box);
@@ -546,12 +574,16 @@ export function stepSim(ship: Ship, sim: SimState, dt = DT): Report {
     chunks: sim.chunks.length,
     crew: living,
     corpses: sim.corpses.length,
+    buried: sim.stats.buried,
+    jettisoned: sim.stats.jettisoned,
+    openJobs: sim.jobs.length,
+    contaminated: Object.values(sim.contamination).filter((x) => x > 1).length,
     crewInfo: sim.crew.filter(isAlive).map((c) => ({
       name: c.name, state: c.state, food: c.food, water: c.water, rest: c.rest,
       conditions: c.conditions.map((x) => x.id),
     })),
     corpseInfo: sim.corpses.map((k) => ({ name: k.name, decay: decayName(k.age) })),
-    warnings: [...new Set(warnings)],
+    warnings: [...new Set([...sim.notes, ...warnings])],
   };
 }
 

@@ -1,15 +1,20 @@
-// Crew: needs, conditions, consciousness, simple behaviour, death and corpses (M5a).
-// Rules: docs/Crew mechanics.md, sections 1, 3, 4 and 6. Numbers are placeholders.
+// Crew: needs, conditions, consciousness, behaviour, jobs, death, corpses, fever (M5a–M5c).
+// Rules: docs/Crew mechanics.md. Numbers are placeholders.
 //
 // Per step, each living crew member: breathes from their room, needs fall, conditions rise or fall,
 // consciousness is checked, and then the current action runs or a new one is chosen.
-// Needs are per game day; action times are in game time; walking speed is in triangle hops per real second.
+// Needs are per game day; action times are in game time; walking speed is in triangle hops per real second;
+// job work and skills are in real seconds.
 
 import { AIR_PER_PERSON_DAY, DAY_SECONDS, FOOD_PER_PERSON_DAY, WATER_PER_PERSON_DAY } from './constants';
-import { capacities, freshBody, type Body, vitalDestroyed } from './body';
+import { capacities, freshBody, immunity, type Body, vitalDestroyed } from './body';
 import { canStep, findNearest, findPath, type Walkable } from './path';
-import { cellKey, EDGE_INDICES, edgeKey, neighbor, parseCell } from './grid';
+import { cellKey, centroid, EDGE_INDICES, edgeKey, neighbor, parseCell } from './grid';
 import type { Ship } from './ship';
+import {
+  type Carried, defaultPriorities, defaultSkills, dropCarried, finishStage, type Job, type JobKind,
+  jobSkill, jobTarget, releaseJobs, type Skill, skillSpeed, WORK_S, type JobWorld,
+} from './jobs';
 
 /** Crew members at the start of a new ship (one per bunk, up to this number) */
 export const CREW_SIZE = 9;
@@ -44,15 +49,30 @@ const WALK_HOPS_PER_SEC = 6;
 const RETRY_S = 5;
 const DECAY_STAGES = ['fresh', 'bloated', 'rotting', 'skeletal'];
 
+/** Fever (M5c): caught on a contaminated triangle, stage severity rises untreated, falls in the sickbay */
+const FEVER_START = 0.2;
+/** Chance per real second to catch fever at 100 % contamination, before immunity */
+const FEVER_CATCH_PER_S = 0.05;
+const FEVER_RISE_PER_DAY = 0.5;
+const FEVER_TREAT_PER_DAY = 0.8;
+/** A crew member with at least this fever goes to the sickbay */
+const FEVER_SEEK = 0.2;
+
+/** Genes (M5c). Metabolic overdrive doubles food, water and oxygen use. */
+export const GENE_NAMES: Record<string, string> = { metabolic_overdrive: 'Metabolic overdrive' };
+const OVERDRIVE = 2;
+
 export type CrewState = 'awake' | 'asleep' | 'unconscious' | 'dead';
-export type ConditionId = 'malnourished' | 'dehydrated' | 'hypoxia' | 'sleepDeprived';
+export type ConditionId = 'malnourished' | 'dehydrated' | 'hypoxia' | 'sleepDeprived' | 'fever';
 export interface Condition { id: ConditionId; severity: number }
 
 export type Action =
-  | { kind: 'walk'; goal: 'bunk' | 'air'; target: string }
+  | { kind: 'walk'; goal: 'bunk' | 'air' | 'sickbay'; target: string }
   | { kind: 'eat'; left: number }
   | { kind: 'drink'; left: number }
-  | { kind: 'sleep'; bunk: string | null };
+  | { kind: 'sleep'; bunk: string | null }
+  | { kind: 'job'; jobId: number }
+  | { kind: 'treat' };
 
 export interface CrewMember {
   id: number;
@@ -75,6 +95,16 @@ export interface CrewMember {
   body: Body;
   /** Seconds to wait before choosing a new action */
   cooldown: number;
+  /** Item in hand between the two stages of a carrying job */
+  carrying: Carried | null;
+  /** Priority per job kind: 0 = never, 4 = first */
+  priority: Record<JobKind, number>;
+  /** Experience per skill in work seconds (the level is derived from it) */
+  skills: Record<Skill, number>;
+  /** Physical traits (frail, sturdy) */
+  traits: string[];
+  /** Genes (see GENE_NAMES) */
+  genes: string[];
 }
 
 export interface Corpse {
@@ -86,15 +116,26 @@ export interface Corpse {
   age: number;
 }
 
-/** The parts of the simulation state the crew reads and changes. */
-export interface CrewStock {
+/** The crew, corpses, jobs and contamination of a ship. Stored with the ship, so it is saved and kept across undo. */
+export interface CrewRoster {
+  crew: CrewMember[];
+  corpses: Corpse[];
+  jobs: Job[];
+  /** Contamination in percent per floor triangle */
+  contamination: Record<string, number>;
+  /** Counts of corpses buried and jettisoned */
+  stats: { buried: number; jettisoned: number };
+}
+
+/** Everything a crew step reads and changes: the roster and the parts of the simulation it uses. */
+export interface CrewWorld extends CrewRoster, JobWorld {
   air: Record<string, number>;
   food: number;
   water: number;
   wastewater: number;
-  crew: CrewMember[];
-  corpses: Corpse[];
   rng: () => number;
+  /** Notes about what went wrong (failed builds, waiting relocations); cleared every step by the simulation */
+  notes: string[];
 }
 
 const clamp01 = (x: number): number => Math.max(0, Math.min(1, x));
@@ -112,13 +153,8 @@ export function newMember(id: number, name: string, cell: string, bunk: string |
   return {
     id, name, state: 'awake', cell, bunk, path: [], progress: 0, action: null,
     food: 1, water: 1, rest: 1, conditions: [], body: freshBody(), cooldown: 0,
+    carrying: null, priority: defaultPriorities(), skills: defaultSkills(), traits: [], genes: [],
   };
-}
-
-/** The crew and the corpses of a ship. Stored with the ship, so it is saved and kept across undo. */
-export interface CrewRoster {
-  crew: CrewMember[];
-  corpses: Corpse[];
 }
 
 /** A new crew on the ship's bunks (one per bunk, up to CREW_SIZE). Names are drawn with rng. */
@@ -130,7 +166,7 @@ export function spawnCrew(ship: Ship, rng: () => number): CrewRoster {
     [names[i], names[j]] = [names[j], names[i]];
   }
   const crew = bunks.slice(0, CREW_SIZE).map((bunk, i) => newMember(i + 1, names[i], bunk, bunk));
-  return { crew, corpses: [] };
+  return { crew, corpses: [], jobs: [], contamination: {}, stats: { buried: 0, jettisoned: 0 } };
 }
 
 export function condition(c: CrewMember, id: ConditionId): number {
@@ -158,16 +194,28 @@ function edgeBetween(a: string, b: string): string | null {
   return null;
 }
 
-/** One simulation step for all crew members and corpses. Mutates the crew, corpses, air and stocks. */
-export function stepCrew(ship: Ship, sim: CrewStock, dt: number, closedDoors: Set<string>): void {
+/** Triangles of the sickbays with a powered med bed (fever is treated there). */
+export function sickbayCells(ship: Ship, powered: Set<string>): Set<string> {
+  const out = new Set<string>();
+  for (const room of ship.rooms()) {
+    if (room.type !== 'Sickbay') continue;
+    if (!room.machines.some((a) => ship.machines.get(a) === 'med' && powered.has(a))) continue;
+    for (const k of room.cells) out.add(k);
+  }
+  return out;
+}
+
+/** One simulation step for all crew members and corpses. Mutates the roster, air and stocks. */
+export function stepCrew(ship: Ship, sim: CrewWorld, dt: number, closedDoors: Set<string>): void {
   const walk: Walkable = { closedDoors, occ: ship.derive().occ };
+  const sick = sickbayCells(ship, sim.powered);
   for (const c of sim.crew) {
     if (!isAlive(c)) continue;
     breathe(ship, sim, c, dt);
-    needsAndConditions(c, sim, dt);
-    if (!isAlive(c)) { die(sim, c); continue; }
-    consciousness(c, sim.rng, dt);
-    runAction(ship, sim, c, dt, walk);
+    needsAndConditions(c, sim, dt, sick);
+    if (!isAlive(c)) { die(ship, sim, c); continue; }
+    consciousness(sim, c, dt);
+    runAction(ship, sim, c, dt, walk, sick);
   }
   for (const corpse of sim.corpses) corpse.age += dt;
 }
@@ -176,17 +224,19 @@ export function stepCrew(ship: Ship, sim: CrewStock, dt: number, closedDoors: Se
  * A living crew member takes air from the triangles of their room. The total use over the ship equals
  * AIR_PER_PERSON_DAY per person and day, so the ship's average falls by that much (as before M5a).
  */
-function breathe(ship: Ship, sim: CrewStock, c: CrewMember, dt: number): void {
+function breathe(ship: Ship, sim: CrewWorld, c: CrewMember, dt: number): void {
   const room = ship.roomAt(c.cell)?.cells ?? [c.cell];
-  const total = (AIR_PER_PERSON_DAY * ship.floor.size * dt) / DAY_SECONDS;
+  const factor = c.genes.includes('metabolic_overdrive') ? OVERDRIVE : 1;
+  const total = (AIR_PER_PERSON_DAY * factor * ship.floor.size * dt) / DAY_SECONDS;
   const each = total / room.length;
   for (const k of room) if (sim.air[k] !== undefined) sim.air[k] = Math.max(0, sim.air[k] - each);
 }
 
-function needsAndConditions(c: CrewMember, sim: CrewStock, dt: number): void {
-  const b = capacities(c.body);
-  c.food = clamp01(c.food - perDay(FOOD_FALL_PER_DAY, dt));
-  c.water = clamp01(c.water - perDay(WATER_FALL_PER_DAY, dt));
+function needsAndConditions(c: CrewMember, sim: CrewWorld, dt: number, sick: Set<string>): void {
+  const b = capacities(c.body, c.traits);
+  const g = c.genes.includes('metabolic_overdrive') ? OVERDRIVE : 1;
+  c.food = clamp01(c.food - perDay(FOOD_FALL_PER_DAY * g, dt));
+  c.water = clamp01(c.water - perDay(WATER_FALL_PER_DAY * g, dt));
   if (c.state === 'asleep') {
     const bunk = c.action?.kind === 'sleep' && c.action.bunk !== null;
     c.rest = clamp01(c.rest + perDay(bunk ? REST_GAIN_BUNK_PER_DAY : REST_GAIN_FLOOR_PER_DAY, dt));
@@ -206,27 +256,42 @@ function needsAndConditions(c: CrewMember, sim: CrewStock, dt: number): void {
   const air = sim.air[c.cell] ?? 100;
   const hyp = condition(c, 'hypoxia');
   setCondition(c, 'hypoxia', air < HYPOXIA_AIR
-    ? hyp + perDay(24 * (1 - air / HYPOXIA_AIR) * (2 - b.breathing), dt)
+    ? hyp + perDay(24 * (1 - air / HYPOXIA_AIR) * (2 - b.breathing) * g, dt)
     : hyp - perDay(6, dt));
   // Sleep deprived: shown once rest is below half
   setCondition(c, 'sleepDeprived', c.rest < 0.5 ? 1 - c.rest : 0);
 
+  // Fever: caught on a contaminated triangle (less likely with immunity), rises untreated, falls in the sickbay
+  const fev = condition(c, 'fever');
+  const contam = sim.contamination[c.cell] ?? 0;
+  if (fev === 0) {
+    // Immunity cuts the chance by up to 90 % (a healthy crew member still has a small chance)
+    const exposure = 1 - 0.9 * immunity(c.body, c.traits);
+    if (contam > 0 && sim.rng() < (contam / 100) * FEVER_CATCH_PER_S * exposure * dt) {
+      setCondition(c, 'fever', FEVER_START);
+    }
+  } else {
+    setCondition(c, 'fever', fev + perDay(sick.has(c.cell) ? -FEVER_TREAT_PER_DAY : FEVER_RISE_PER_DAY, dt));
+  }
+
   const fatal = condition(c, 'malnourished') >= 1 || condition(c, 'dehydrated') >= 1
-    || condition(c, 'hypoxia') >= 1 || vitalDestroyed(c.body);
+    || condition(c, 'hypoxia') >= 1 || condition(c, 'fever') >= 1 || vitalDestroyed(c.body);
   if (fatal) c.state = 'dead';
 }
 
-function goUnconscious(c: CrewMember): void {
+function goUnconscious(sim: CrewWorld, c: CrewMember): void {
   c.state = 'unconscious';
   c.action = null;
   c.path = [];
   c.progress = 0;
+  releaseJobs(sim.jobs, c, false);
 }
 
-/** Unconsciousness from low consciousness (hypoxia) and from sleep deprivation. */
-function consciousness(c: CrewMember, rng: () => number, dt: number): void {
-  const cons = capacities(c.body).consciousness * (1 - 0.8 * condition(c, 'hypoxia'));
-  if (c.state !== 'unconscious' && cons < 0.1) { goUnconscious(c); return; }
+/** Unconsciousness from low consciousness (hypoxia, fever) and from sleep deprivation. */
+function consciousness(sim: CrewWorld, c: CrewMember, dt: number): void {
+  const cons = capacities(c.body, c.traits).consciousness
+    * (1 - 0.8 * condition(c, 'hypoxia')) * (1 - 0.5 * condition(c, 'fever'));
+  if (c.state !== 'unconscious' && cons < 0.1) { goUnconscious(sim, c); return; }
   if (c.state === 'unconscious') {
     if (cons >= 0.3 && c.rest >= 0.5) c.state = 'awake';
     return;
@@ -234,20 +299,43 @@ function consciousness(c: CrewMember, rng: () => number, dt: number): void {
   if (c.state === 'awake' && c.rest < PASS_OUT_REST) {
     // No chance above PASS_OUT_REST, rising linearly to one per game hour at empty rest
     const perHour = (PASS_OUT_REST - c.rest) / PASS_OUT_REST;
-    if (rng() < (perHour * dt) / HOUR) goUnconscious(c);
+    if (sim.rng() < (perHour * dt) / HOUR) goUnconscious(sim, c);
   }
 }
 
-function die(sim: CrewStock, c: CrewMember): void {
+function die(ship: Ship, sim: CrewWorld, c: CrewMember): void {
   c.state = 'dead';
   c.action = null;
   c.path = [];
+  releaseJobs(sim.jobs, c, true);
+  dropCarried(ship, sim.corpses, c);
   const id = Math.max(0, ...sim.corpses.map((k) => k.id)) + 1;
   sim.corpses.push({ id, name: c.name, cell: c.cell, age: 0 });
 }
 
-/** Chooses what to do next, by urgency: air, water, food, then rest. */
-function decide(ship: Ship, sim: CrewStock, c: CrewMember, walk: Walkable): void {
+/** The open job of the highest priority that the crew member can reach (nearest first). Takes it. */
+function pickJob(ship: Ship, sim: CrewWorld, c: CrewMember, walk: Walkable): boolean {
+  const open = sim.jobs.filter((j) => j.assignee === null && c.priority[j.kind] > 0);
+  if (!open.length) return false;
+  const dist = (k: string): number => {
+    const [x, y] = centroid(...parseCell(k));
+    const [cx, cy] = centroid(...parseCell(c.cell));
+    return Math.hypot(x - cx, y - cy);
+  };
+  open.sort((a, b) => c.priority[b.kind] - c.priority[a.kind] || dist(jobTarget(a)) - dist(jobTarget(b)));
+  // Paths are searched for the first few only (performance)
+  for (const j of open.slice(0, 4)) {
+    const t = jobTarget(j);
+    if (t !== c.cell && findPath(ship, c.cell, t, walk) === null) continue;
+    j.assignee = c.id;
+    c.action = { kind: 'job', jobId: j.id };
+    return true;
+  }
+  return false;
+}
+
+/** Chooses what to do next, by urgency: air, water, food, rest, fever, then jobs. */
+function decide(ship: Ship, sim: CrewWorld, c: CrewMember, walk: Walkable, sick: Set<string>): void {
   const air = sim.air[c.cell] ?? 100;
   if (air < HYPOXIA_AIR) {
     const p = findNearest(ship, c.cell, (k) => (sim.air[k] ?? 100) >= HYPOXIA_AIR + 10, walk);
@@ -279,7 +367,21 @@ function decide(ship: Ship, sim: CrewStock, c: CrewMember, walk: Walkable): void
       }
     }
     sleepHere(c, null); // no bunk or no way to it: sleep on the floor
+    return;
   }
+  if (condition(c, 'fever') >= FEVER_SEEK && sick.size) {
+    if (sick.has(c.cell)) { c.action = { kind: 'treat' }; return; }
+    const p = findNearest(ship, c.cell, (k) => sick.has(k), walk);
+    if (p && p.length) {
+      c.path = p;
+      c.action = { kind: 'walk', goal: 'sickbay', target: p[p.length - 1] };
+      return;
+    }
+  }
+  // A job already in hand comes first (a carrier who was unconscious goes on with it)
+  const mine = sim.jobs.find((j) => j.assignee === c.id);
+  if (mine) { c.action = { kind: 'job', jobId: mine.id }; return; }
+  pickJob(ship, sim, c, walk);
 }
 
 function sleepHere(c: CrewMember, bunk: string | null): void {
@@ -287,16 +389,21 @@ function sleepHere(c: CrewMember, bunk: string | null): void {
   c.action = { kind: 'sleep', bunk };
 }
 
-function runAction(ship: Ship, sim: CrewStock, c: CrewMember, dt: number, walk: Walkable): void {
+function runAction(ship: Ship, sim: CrewWorld, c: CrewMember, dt: number, walk: Walkable, sick: Set<string>): void {
   if (c.state === 'unconscious' || c.state === 'dead') return;
   if (c.action === null) {
     if (c.cooldown > 0) { c.cooldown -= dt; return; }
-    decide(ship, sim, c, walk);
+    decide(ship, sim, c, walk, sick);
     if (c.action === null) return;
   }
   const a = c.action!;
   if (a.kind === 'walk') {
-    walkStep(ship, c, a, dt, walk);
+    walkAction(ship, c, a, dt, walk);
+  } else if (a.kind === 'job') {
+    jobStep(ship, sim, c, a.jobId, dt, walk);
+  } else if (a.kind === 'treat') {
+    // Stays in the sickbay until the fever is gone; a hungry or thirsty crew member goes to eat or drink first
+    if (condition(c, 'fever') < 0.05 || c.food < NEED_LOW || c.water < NEED_LOW) c.action = null;
   } else if (a.kind === 'eat') {
     a.left -= dt;
     if (a.left <= 0) {
@@ -323,16 +430,19 @@ function runAction(ship: Ship, sim: CrewStock, c: CrewMember, dt: number, walk: 
   }
 }
 
-function walkStep(ship: Ship, c: CrewMember, a: Extract<Action, { kind: 'walk' }>, dt: number, walk: Walkable): void {
+type WalkResult = 'arrived' | 'moving' | 'blocked';
+
+/** Moves the crew member one step along their path toward `target`. */
+function walkTo(ship: Ship, c: CrewMember, target: string, dt: number, walk: Walkable): WalkResult {
+  if (c.cell === target) { c.path = []; c.progress = 0; return 'arrived'; }
   if (c.path.length === 0) {
-    if (c.cell === a.target) { arrive(c, a); return; }
-    const p = findPath(ship, c.cell, a.target, walk);
-    if (!p || !p.length) { c.action = null; c.cooldown = RETRY_S; return; }
+    const p = findPath(ship, c.cell, target, walk);
+    if (!p || !p.length) return 'blocked';
     c.path = p;
   }
   // The goal machine may be walked on in full (a bunk covers a whole square)
-  const stepWalk: Walkable = { ...walk, goalAnchor: walk.occ.get(a.target) };
-  c.progress += WALK_HOPS_PER_SEC * capacities(c.body).moving * dt;
+  const stepWalk: Walkable = { ...walk, goalAnchor: walk.occ.get(target) };
+  c.progress += WALK_HOPS_PER_SEC * capacities(c.body, c.traits).moving * dt;
   while (c.progress >= 1 && c.path.length) {
     const next = c.path[0];
     const edge = edgeBetween(c.cell, next);
@@ -340,18 +450,45 @@ function walkStep(ship: Ship, c: CrewMember, a: Extract<Action, { kind: 'walk' }
       // A door closed or the way is blocked: plan again on the next step
       c.path = [];
       c.progress = 0;
-      return;
+      return 'moving';
     }
     c.cell = next;
     c.path.shift();
     c.progress -= 1;
   }
-  if (c.path.length === 0 && c.cell === a.target) arrive(c, a);
+  return c.cell === target ? 'arrived' : 'moving';
 }
 
-function arrive(c: CrewMember, a: Extract<Action, { kind: 'walk' }>): void {
+function walkAction(ship: Ship, c: CrewMember, a: Extract<Action, { kind: 'walk' }>, dt: number, walk: Walkable): void {
+  const r = walkTo(ship, c, a.target, dt, walk);
+  if (r === 'blocked') { c.action = null; c.cooldown = RETRY_S; return; }
+  if (r !== 'arrived') return;
   c.path = [];
   c.progress = 0;
   if (a.goal === 'bunk') sleepHere(c, a.target);
+  else if (a.goal === 'sickbay') c.action = { kind: 'treat' };
   else c.action = null;
+}
+
+/** One step of a job: walk to the stage's triangle, work there, and finish the stage when the work is done. */
+function jobStep(ship: Ship, sim: CrewWorld, c: CrewMember, jobId: number, dt: number, walk: Walkable): void {
+  const job = sim.jobs.find((j) => j.id === jobId);
+  if (!job) { c.action = null; return; }
+  job.assignee = c.id;
+  const r = walkTo(ship, c, jobTarget(job), dt, walk);
+  if (r === 'blocked') {
+    // No way there: free a first stage for someone else; a carrier keeps the job and tries again later
+    if (job.stage === 0) job.assignee = null;
+    c.action = null;
+    c.cooldown = RETRY_S;
+    return;
+  }
+  if (r !== 'arrived') return;
+  const skill = jobSkill(job);
+  job.done += dt * skillSpeed(c.skills[skill]);
+  c.skills[skill] += dt;
+  if (job.done >= WORK_S[job.kind]) {
+    const finished = finishStage(ship, sim, sim, c, job, sim.notes);
+    if (finished) c.action = null;
+  }
 }

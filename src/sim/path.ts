@@ -27,7 +27,9 @@ export function canStep(ship: Ship, a: string, b: string, edge: string, w: Walka
   if (ship.walls.has(edge)) return false;
   if (w.closedDoors.has(edge)) return false;
   const occupant = w.occ.get(b);
-  if (occupant !== undefined && occupant !== w.goalAnchor) return false;
+  // Inside a machine footprint (a bunk covers the whole square) the crew may walk out through it
+  const inside = w.occ.get(a);
+  if (occupant !== undefined && occupant !== w.goalAnchor && occupant !== inside) return false;
   return a !== b;
 }
 

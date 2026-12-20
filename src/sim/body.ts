@@ -108,7 +108,10 @@ function limb(body: Body, id: string, digits: string[]): number {
   return efficiency(body, id) * (0.8 + 0.2 * avg(digits.map((d) => efficiency(body, d))));
 }
 
-export function capacities(body: Body): Capacities {
+/** Physical traits: frail lowers moving, manipulation and breathing by 10 %; sturdy raises immunity by 20 %. */
+export const TRAIT_NAMES: Record<string, string> = { frail: 'Frail', sturdy: 'Sturdy' };
+
+export function capacities(body: Body, traits: string[] = []): Capacities {
   const e = (id: string): number => efficiency(body, id);
   const pair = (a: string, b: string): number => (e(a) + e(b)) / 2;
   const fingers = (side: string): string[] => ['thumb', 'index', 'middle', 'ring', 'pinky'].map((n) => `${n}_${side}`);
@@ -116,11 +119,12 @@ export function capacities(body: Body): Capacities {
   const arm = (side: 'l' | 'r'): number => limb(body, `hand_${side}`, fingers(side));
   const leg = (side: 'l' | 'r'): number => limb(body, `foot_${side}`, toes(side));
   const spine = e('spine');
+  const frail = traits.includes('frail') ? 0.9 : 1;
   return {
     // Losing the spine stops all movement; losing both legs does too
-    moving: spine < 0.5 ? 0 : (leg('l') + leg('r')) / 2,
-    manipulation: (arm('l') + arm('r')) / 2,
-    breathing: pair('lung_l', 'lung_r'),
+    moving: (spine < 0.5 ? 0 : (leg('l') + leg('r')) / 2) * frail,
+    manipulation: ((arm('l') + arm('r')) / 2) * frail,
+    breathing: pair('lung_l', 'lung_r') * frail,
     sight: pair('eye_l', 'eye_r'),
     hearing: pair('ear_l', 'ear_r'),
     eating: e('jaw') * e('tongue'),
@@ -136,13 +140,26 @@ export function capacities(body: Body): Capacities {
  * Immunity from 0 to 1. Liver lost: 5 %. One kidney lost: half. Both kidneys lost: 5 %.
  * Liver and both kidneys lost: no immunity at all.
  */
-export function immunity(body: Body): number {
+export function immunity(body: Body, traits: string[] = []): number {
   const liver = efficiency(body, 'liver');
   const kidneys = (efficiency(body, 'kidney_l') + efficiency(body, 'kidney_r')) / 2;
   if (liver === 0 && kidneys === 0) return 0;
   const kidneyFactor = Math.max(0.05, kidneys);
   const liverCap = Math.max(0.05, liver);
-  return Math.min(kidneyFactor, liverCap);
+  const base = Math.min(kidneyFactor, liverCap);
+  return traits.includes('sturdy') ? Math.min(1, base * 1.2) : base;
+}
+
+/**
+ * Fits a prosthetic or implant in place of a part, lost or not. The part works at `efficiency`,
+ * and the parts below it work again.
+ */
+export function fitProsthetic(body: Body, id: string, efficiency: number): void {
+  body[id] = {
+    health: 1,
+    missing: false,
+    replacement: { id: `prosthetic_${id}`, efficiency: Math.max(0, Math.min(1, efficiency)) },
+  };
 }
 
 /** True if a vital part is destroyed (death). */

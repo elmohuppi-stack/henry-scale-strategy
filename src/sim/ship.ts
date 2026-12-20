@@ -11,16 +11,17 @@
 
 import { cellEdges, cellKey, edgeCells, edgeKey, neighbor, parseCell, squareAnchor, EDGE_INDICES } from './grid';
 import { MACHINES, machineCells, type MachineState } from './machines';
-import type { CrewRoster, CrewMember, Corpse } from './crew';
+import { newMember, type CrewRoster, type CrewMember, type Corpse } from './crew';
+import type { Job } from './jobs';
 
 export const SHIP_FORMAT = 'raumschiff-dreieck';
-/** Version 7 adds the crew and corpses. */
-export const SHIP_VERSION = 7;
+/** Version 7 adds the crew and corpses. Version 8 adds jobs, contamination, crew skills, genes and traits. */
+export const SHIP_VERSION = 8;
 /**
  * Older saves that still load. Version 5 had vents: each one becomes an oxygen outlet on load.
  * Versions 4 to 6 have no crew: a new crew is spawned on the bunks.
  */
-const LOADABLE_VERSIONS = [4, 5, 6, 7];
+const LOADABLE_VERSIONS = [4, 5, 6, 7, 8];
 
 /** Machine in the save format: [anchor, type, facing 0–7, state] */
 export type MachineRecord = [string, string, number, MachineState];
@@ -40,6 +41,10 @@ export interface ShipData {
   /** Version 7: the crew and the corpses (absent in older saves) */
   crew?: CrewMember[];
   corpses?: Corpse[];
+  /** Version 8: jobs, contamination and counts (absent in version 7 saves) */
+  jobs?: Job[];
+  contamination?: Record<string, number>;
+  stats?: { buried: number; jettisoned: number };
 }
 
 export interface Room {
@@ -344,7 +349,13 @@ export class Ship {
       cables: [...this.cables].sort(),
       pipes: [...this.pipes].sort(),
       brokenCables: [...this.brokenCables].sort(),
-      ...(this.crewState ? { crew: this.crewState.crew, corpses: this.crewState.corpses } : {}),
+      ...(this.crewState ? {
+        crew: this.crewState.crew,
+        corpses: this.crewState.corpses,
+        jobs: this.crewState.jobs,
+        contamination: this.crewState.contamination,
+        stats: this.crewState.stats,
+      } : {}),
     };
   }
 
@@ -375,7 +386,17 @@ export class Ship {
     // Version 5 vents become oxygen outlets (where the outlet fits)
     for (const k of d.vents ?? []) if (ship.floor.has(String(k))) ship.placeMachine(String(k), 'o2auslass');
     for (const k of d.brokenCables ?? []) if (ship.cables.has(String(k))) ship.brokenCables.add(String(k));
-    if (Array.isArray(d.crew)) ship.crewState = { crew: d.crew, corpses: Array.isArray(d.corpses) ? d.corpses : [] };
+    if (Array.isArray(d.crew)) {
+      // Members from older saves get the defaults of newMember for the fields they lack
+      const crew = d.crew.map((c) => ({ ...newMember(c.id, c.name, c.cell, c.bunk), ...c }));
+      ship.crewState = {
+        crew,
+        corpses: Array.isArray(d.corpses) ? d.corpses : [],
+        jobs: Array.isArray(d.jobs) ? d.jobs : [],
+        contamination: d.contamination ?? {},
+        stats: d.stats ?? { buried: 0, jettisoned: 0 },
+      };
+    }
     ship.touch();
     return ship;
   }

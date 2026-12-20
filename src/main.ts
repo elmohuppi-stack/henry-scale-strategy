@@ -3,19 +3,20 @@
 // Grid: squares, each split into four triangles (see sim/grid.ts).
 
 import { createDefaultShip, defaultShipCenter } from './sim/defaultShip';
-import { cellKey, centroid, edgeWorld, FIELD_AREA_M2, nearestEdge, nearestLattice, parseCell, pointToCell, type Pt } from './sim/grid';
+import { cellKey, centroid, distToSegment, edgeWorld, FIELD_AREA_M2, nearestEdge, nearestLattice, parseCell, pointToCell, type Pt } from './sim/grid';
 import { MACHINE_STATES, MACHINES, machineCells } from './sim/machines';
 import { type MachineInst, type Room, Ship, type ShipData } from './sim/ship';
 import { BRUSH_SIZES, boundaryEdges, brushCells, type BrushSize, DEFAULT_OPTS, edgesToCells, SHAPE_GROUPS, SHAPES, type ShapeKind, type ShapeOpts, type ShapeTarget, shapeTarget } from './sim/shapes';
-import { breachRandom, createSim, cutRandomCable, DT, grabChunkAt, type Report, repairBreachAt, sealBreaches, type SimState, stateLabel, stepSim } from './sim/world';
+import { breachRandom, createSim, cutRandomCable, DT, grabChunkAt, type Report, sealBreaches, type SimState, stateLabel, stepSim } from './sim/world';
 import { isAlive, type CrewMember } from './sim/crew';
+import { addJob, breachCell, JOB_NAMES, SKILL_NAMES, SKILLS, skillLevel, type JobKind, xpForLevel, xpToNext } from './sim/jobs';
 import { capacities, efficiency, immunity, PARTS } from './sim/body';
 import { type Camera, type Overlay, Renderer, type ViewMode } from './view/renderer';
 import './style.css';
 
 type ToolId =
   | 'select' | 'floor' | 'floor-remove' | 'wall' | 'wall-remove' | 'door' | 'door-remove'
-  | 'machine' | 'machine-remove' | 'cable' | 'pipe' | 'cut' | 'repair' | 'grab';
+  | 'machine' | 'machine-remove' | 'relocate' | 'cable' | 'pipe' | 'cut' | 'repair' | 'grab';
 interface Tool { id: ToolId; name: string; key: string; color: string; hint: string }
 
 const TOOLS: Tool[] = [
@@ -26,12 +27,13 @@ const TOOLS: Tool[] = [
   { id: 'wall-remove', name: 'Remove wall', key: '5', color: '#ff8a6d', hint: 'Removes walls and doors on the edges of the shape below.' },
   { id: 'door', name: 'Place door', key: '6', color: '#e0b13a', hint: 'Click an interior edge to place a door (replaces the wall).' },
   { id: 'door-remove', name: 'Remove door', key: '7', color: '#ff8a6d', hint: 'Click a door to remove it. An open edge remains.' },
-  { id: 'machine', name: 'Place machine', key: '8', color: '#ffb86b', hint: 'Click to place the machine selected below. Green = fits, red = not possible.' },
-  { id: 'machine-remove', name: 'Remove machine', key: '9', color: '#ff8a6d', hint: 'Click to remove the machine under the pointer.' },
+  { id: 'machine', name: 'Place machine', key: '8', color: '#ffb86b', hint: 'Click to queue the machine selected below: the crew builds it. Green = fits, red = not possible.' },
+  { id: 'machine-remove', name: 'Remove machine', key: '9', color: '#ff8a6d', hint: 'Click to remove the machine under the pointer (or a planned build on that square).' },
+  { id: 'relocate', name: 'Relocate machine', key: 'm', color: '#c08bff', hint: 'Click a machine, then a free square. A crew member takes it apart, carries it and sets it up there.' },
   { id: 'cable', name: 'Lay cable', key: 'k', color: '#ffd24d', hint: 'Cables carry power. A cut cable carries nothing. Shift removes.' },
   { id: 'pipe', name: 'Lay pipe', key: 'l', color: '#7fe6ff', hint: 'Pipes carry oxygen from the algae tanks to the oxygen outlets. Shift removes.' },
   { id: 'cut', name: 'Cut cable', key: 'j', color: '#ff3b3b', hint: 'Cuts the cables under the shape below, to test the grid. Shift repairs.' },
-  { id: 'repair', name: 'Repair', key: 'h', color: '#9fe0ff', hint: 'Click a breach in the hull to seal it, or paint over cut cables to repair them.' },
+  { id: 'repair', name: 'Repair', key: 'h', color: '#9fe0ff', hint: 'Click a breach in the hull or paint over cut cables to queue repairs. The crew does the work.' },
   { id: 'grab', name: 'Grab ice', key: 'g', color: '#bfe9ff', hint: 'Click an ice chunk within reach to take its ice into the hangar.' },
 ];
 /** Tools that paint triangles (floor, cables, pipes, cut, repair) and tools that paint walls */
@@ -210,7 +212,7 @@ function applyCells(t: ToolId, cells: string[], remove: boolean): void {
       case 'cable': ship.setCable(k, !remove); break;
       case 'pipe': ship.setPipe(k, !remove); break;
       case 'cut': ship.setCableBroken(k, !remove); break;
-      case 'repair': ship.setCableBroken(k, false); break;
+      case 'repair': queueRepair(k); break;
       default: break;
     }
   }
@@ -238,14 +240,122 @@ function sampleAlong(a: Pt, b: Pt, fn: (p: Pt) => void): void {
 function machineAction(p: Pt): void {
   const cell = cellAt(p);
   const before = ship.toJSON();
+  const roster = ship.crewState;
   if (tool === 'machine') {
     const problem = ship.machineProblem(cell, machineId);
     if (problem) { flashMsg(problem); return; }
+    if (roster) {
+      // Building is a job: the crew places the machine when the work is done
+      if (roster.jobs.some((j) => j.kind === 'build' && j.cell === cell)) { flashMsg('A build is already planned here.'); return; }
+      addJob(roster.jobs, { kind: 'build', cell, to: null, machine: machineId, facing: 0 });
+      flashMsg(roster.crew.some(isAlive) ? 'Build queued for the crew.' : 'Build queued: nobody on board to build it yet.');
+      commit(before);
+      return;
+    }
     ship.placeMachine(cell, machineId);
   } else if (!ship.removeMachineAt(cell)) {
+    const i = roster ? roster.jobs.findIndex((j) => j.kind === 'build' && j.cell === cell && j.assignee === null) : -1;
+    if (roster && i >= 0) {
+      roster.jobs.splice(i, 1);
+      flashMsg('Planned build removed.');
+      commit(before);
+      return;
+    }
     flashMsg('There is no machine here.');
     return;
   }
+  commit(before);
+}
+
+/** The breach edge nearest to p (within reach), or null. */
+function nearestBreach(p: Pt, maxDist = 0.6): string | null {
+  let best: string | null = null;
+  let bestD = maxDist;
+  for (const e of sim.breaches) {
+    const [a, b] = edgeWorld(e);
+    const d = distToSegment(p, a, b);
+    if (d < bestD) { bestD = d; best = e; }
+  }
+  return best;
+}
+
+/** Queues a repair job for a cut cable (no change if one is queued already). */
+function queueRepair(cell: string): void {
+  const roster = ship.crewState;
+  if (!roster || !ship.brokenCables.has(cell)) return;
+  if (!roster.jobs.some((j) => j.kind === 'repair' && j.cell === cell)) addJob(roster.jobs, { kind: 'repair', cell, to: null });
+}
+
+/** Queues a repair job for the breach on an edge; the crew seals it. */
+function queueBreachRepair(edge: string): void {
+  const before = ship.toJSON();
+  const roster = ship.crewState;
+  if (!roster) { flashMsg('No crew on this ship to seal the breach.'); return; }
+  const k = breachCell(ship, edge);
+  if (roster.jobs.some((j) => j.kind === 'repair' && j.cell === k)) { flashMsg('A repair is already queued here.'); return; }
+  addJob(roster.jobs, { kind: 'repair', cell: k, to: null });
+  flashMsg(roster.crew.some(isAlive) ? 'Repair queued for the crew.' : 'Repair queued: nobody on board yet.');
+  commit(before);
+}
+
+/** Relocate tool: first click picks the machine, second click the target square (a relocate job). */
+let relocateFrom: string | null = null;
+function relocateAction(p: Pt): void {
+  const cell = cellAt(p);
+  if (relocateFrom === null) {
+    const m = ship.machineAt(cell);
+    if (!m) { flashMsg('Click a machine to relocate it.'); return; }
+    relocateFrom = m.anchor;
+    flashMsg(`${MACHINES[m.type]?.name ?? m.type}: now click the new square.`);
+    return;
+  }
+  const from = relocateFrom;
+  const m = ship.machineAt(from);
+  if (!m) { relocateFrom = null; flashMsg('The machine is gone.'); return; }
+  if (!ship.floor.has(cell)) { relocateFrom = null; flashMsg('Relocation cancelled.'); return; }
+  const problem = ship.machineProblem(cell, m.type);
+  if (problem) { flashMsg(problem); return; }
+  const roster = ship.crewState;
+  if (!roster) { relocateFrom = null; flashMsg('No crew on this ship to move machines.'); return; }
+  const before = ship.toJSON();
+  addJob(roster.jobs, { kind: 'relocate', cell: from, to: cell, machine: m.type, facing: ship.facing.get(from) ?? 0, from });
+  relocateFrom = null;
+  flashMsg(roster.crew.some(isAlive) ? 'Relocation queued for the crew.' : 'Relocation queued: nobody on board yet.');
+  commit(before);
+}
+
+/** Crew panel, Jobs tab: priorities per job kind, skill levels, and the open jobs. */
+function jobsTabHtml(c: CrewMember): string {
+  const kinds = Object.keys(JOB_NAMES) as JobKind[];
+  const prio = kinds.map((k) => {
+    const opts = [0, 1, 2, 3, 4].map((n) => `<option value="${n}"${c.priority[k] === n ? ' selected' : ''}>${n}</option>`).join('');
+    return `<tr><td>${JOB_NAMES[k]}</td><td><select data-prio="${k}">${opts}</select></td></tr>`;
+  }).join('');
+  const skills = SKILLS.map((s) => {
+    const xp = c.skills[s];
+    const lvl = skillLevel(xp);
+    const into = (xp - xpForLevel(lvl)) / xpToNext(lvl);
+    return `<tr><td>${SKILL_NAMES[s]}</td><td>${lvl}</td><td>${Math.round(into * 100)} %</td></tr>`;
+  }).join('');
+  const open = (ship.crewState?.jobs ?? []).map((j) => {
+    const who = j.assignee === null ? '' : (ship.crewState?.crew.find((x) => x.id === j.assignee)?.name ?? '');
+    const where = j.to ? `${j.cell} → ${j.to}` : j.cell;
+    const cancel = j.assignee === null ? ` <button data-cancel="${j.id}">Cancel</button>` : '';
+    return `<tr><td>${JOB_NAMES[j.kind]}</td><td>${where}</td><td>${who || 'waiting'}${cancel}</td></tr>`;
+  }).join('');
+  return `<table class="crew">${prio}</table>
+    <div class="sub">Skills</div><table class="crew"><tr><td><b>Skill</b></td><td><b>Level</b></td><td><b>To next</b></td></tr>${skills}</table>
+    <div class="sub">Open jobs</div>${open ? `<table class="crew">${open}</table>` : '<div class="sub">None.</div>'}`;
+}
+
+/** Cancels a job that nobody is working on. */
+function cancelJob(id: number): void {
+  const roster = ship.crewState;
+  if (!roster) return;
+  const i = roster.jobs.findIndex((j) => j.id === id && j.assignee === null);
+  if (i < 0) return;
+  const before = ship.toJSON();
+  roster.jobs.splice(i, 1);
   commit(before);
 }
 function flashMsg(text: string): void {
@@ -338,6 +448,7 @@ canvas.addEventListener('pointerdown', (e) => {
     refreshUi();
     return;
   }
+  if (tool === 'relocate') { relocateAction(p); return; }
   if (tool === 'machine' || tool === 'machine-remove') {
     machineAction(p);
     dirty = true;
@@ -352,8 +463,8 @@ canvas.addEventListener('pointerdown', (e) => {
     return;
   }
   if (tool === 'repair') {
-    const edge = repairBreachAt(sim, p);
-    if (edge) { flashMsg('Breach sealed.'); afterSimChange(); return; }
+    const edge = nearestBreach(p);
+    if (edge) { queueBreachRepair(edge); return; }
   }
   const remove = tool === 'floor-remove' || tool === 'wall-remove' || tool === 'repair' || e.shiftKey;
   stroke = {
@@ -495,6 +606,7 @@ function centerShip(): void {
 
 // ---------- Interface ----------
 function setTool(id: ToolId): void {
+  relocateFrom = null;
   tool = id;
   stroke = null;
   refreshUi();
@@ -592,11 +704,18 @@ $('import').onclick = () => $('file').click();
 };
 // Crew panel: tabs and close button (one listener, so it survives the panel being redrawn)
 $('crew-panel').addEventListener('click', (e) => {
-  const el = (e.target as HTMLElement).closest<HTMLElement>('[data-tab],[data-close]');
+  const el = (e.target as HTMLElement).closest<HTMLElement>('[data-tab],[data-close],[data-cancel]');
   if (!el) return;
   if (el.dataset.close !== undefined) { selectedCrew = null; refreshUi(); return; }
+  if (el.dataset.cancel !== undefined) { cancelJob(Number(el.dataset.cancel)); return; }
   crewTab = el.dataset.tab as typeof crewTab;
   renderCrewPanel();
+});
+$('crew-panel').addEventListener('change', (e) => {
+  const el = e.target as HTMLSelectElement;
+  if (!el.dataset.prio) return;
+  const c = sim.crew.find((x) => x.id === selectedCrew);
+  if (c) c.priority[el.dataset.prio as JobKind] = Number(el.value);
 });
 $('sim-btn').onclick = togglePause;
 $('speed-btn').onclick = cycleSpeed;
@@ -661,13 +780,15 @@ function simHtml(): string {
       <tr><td>Biomass</td><td>${r.biomass.toFixed(0)}</td></tr>
       <tr><td>Food</td><td>${r.food.toFixed(0)} · ${days(r.foodDays)}</td></tr>
       <tr><td>Ice chunks in reach</td><td>${r.chunks}</td></tr>
+      <tr><td>Jobs</td><td>${r.openJobs} open · ${r.buried} buried · ${r.jettisoned} jettisoned</td></tr>
+      ${r.contaminated ? `<tr><td>Contamination</td><td>${r.contaminated} triangle(s)</td></tr>` : ''}
     </table>${crewRows || corpseRows ? `<table class="crew"><tr><td><b>Name</b></td><td><b>State</b></td><td><b>Food · water · rest</b></td><td><b>Conditions</b></td></tr>${crewRows}${corpseRows}</table>` : ''}${shown}${more}`;
 }
 
 // ---------- Crew panel ----------
 /** The crew member the crew panel shows (by crew id), or null when the panel is closed */
 let selectedCrew: number | null = null;
-let crewTab: 'physiology' | 'needs' = 'needs';
+let crewTab: 'physiology' | 'needs' | 'jobs' = 'needs';
 
 /** The living crew member under point p (within 0.6 squares of their triangle), if any. */
 function crewAt(p: Pt): CrewMember | undefined {
@@ -693,13 +814,23 @@ function describeAction(c: CrewMember): string {
   if (c.state === 'unconscious') return 'unconscious';
   const a = c.action;
   if (!a) return 'idle';
-  if (a.kind === 'walk') return a.goal === 'bunk' ? 'walking to the bunk' : 'walking to breathable air';
+  if (a.kind === 'walk') {
+    if (a.goal === 'bunk') return 'walking to the bunk';
+    return a.goal === 'sickbay' ? 'walking to the sickbay' : 'walking to breathable air';
+  }
   if (a.kind === 'eat') return 'eating';
   if (a.kind === 'drink') return 'drinking';
+  if (a.kind === 'treat') return 'being treated in the sickbay';
+  if (a.kind === 'job') {
+    const j = ship.crewState?.jobs.find((x) => x.id === a.jobId);
+    if (!j) return 'job';
+    return `${JOB_NAMES[j.kind]}, ${j.stage === 0 ? 'first' : 'second'} stage`;
+  }
   return a.bunk ? 'sleeping in the bunk' : 'sleeping on the floor';
 }
 
 function crewTabHtml(c: CrewMember): string {
+  if (crewTab === 'jobs') return jobsTabHtml(c);
   if (crewTab === 'physiology') {
     const cap = capacities(c.body);
     const caps: [string, number][] = [
@@ -740,10 +871,10 @@ function renderCrewPanel(): void {
   if (selectedCrew !== null && !c) selectedCrew = null;
   panel.hidden = !c;
   if (!c) return;
-  const tab = (id: 'physiology' | 'needs', label: string) =>
+  const tab = (id: 'physiology' | 'needs' | 'jobs', label: string) =>
     `<button data-tab="${id}" class="${crewTab === id ? 'on' : ''}">${label}</button>`;
   const state = c.state === 'dead' ? 'Dead' : (STATE_NAMES[c.state] ?? c.state);
-  panel.innerHTML = `<div class="tabs">${tab('physiology', 'Physiology')}${tab('needs', 'Needs')}<button data-close class="close" title="Close">×</button></div>
+  panel.innerHTML = `<div class="tabs">${tab('physiology', 'Physiology')}${tab('needs', 'Needs')}${tab('jobs', 'Jobs')}<button data-close class="close" title="Close">×</button></div>
     <div class="name">${c.name}</div>
     <div class="sub">${state}</div>
     ${crewTabHtml(c)}`;

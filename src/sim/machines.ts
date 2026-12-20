@@ -51,6 +51,10 @@ export const MACHINES: Record<string, MachineType> = {
   aufbereiter: { id: 'aufbereiter', name: 'Recycler', roomType: 'Recycling', radius: 1.0, color: '#e3c46a', short: 'Recycler', base: 5, act: 0, prio: 1, life: true, defState: 'aktiv' },
   // Releases oxygen from the pipes into the room it stands in. Needs power and a pipe to an algae tank.
   o2auslass: { id: 'o2auslass', name: 'Oxygen outlet', roomType: 'Air outlet', radius: 0, color: '#7fe6ff', short: 'O2 out', base: 0.5, act: 0, prio: 1, life: true, defState: 'aktiv' },
+  // Buries a corpse brought to it by the crew and ends its decay. Needs power.
+  sarkophag: { id: 'sarkophag', name: 'Sarcophagus', roomType: 'Burial', radius: 0, color: '#a8a39a', short: 'Sarc.', base: 2, act: 3, prio: 3, defState: 'bereit' },
+  // Pressure pump of the airlock room: corpses brought into the room are jettisoned. Needs power.
+  schleuse: { id: 'schleuse', name: 'Pressure pump', roomType: 'Airlock', radius: 0, color: '#c7d3e0', short: 'Pump', base: 1, act: 4, prio: 3, defState: 'bereit' },
 };
 
 /** All triangles that a machine of type `typeId` covers on its anchor square. */
