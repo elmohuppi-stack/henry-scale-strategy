@@ -18,16 +18,14 @@
 import { cellKey, centroid, distToSegment, EDGE_INDICES, edgeCells, edgeKey, edgeWorld, neighbor, parseCell, type Pt } from './grid';
 import { MACHINES, machineLoad, type MachineState } from './machines';
 import type { MachineInst, Ship } from './ship';
+import { CREW_SIZE, type Corpse, type CrewMember, decayName, isAlive, spawnCrew, stepCrew } from './crew';
+import { DAY_SECONDS, FOOD_PER_PERSON_DAY } from './constants';
 
-export const DAY_SECONDS = 60;
+export { AIR_PER_PERSON_DAY, DAY_SECONDS, FOOD_PER_PERSON_DAY, WATER_PER_PERSON_DAY } from './constants';
 export const DT = 0.1;
-/** Crew (fixed, until M5) */
-export const CREW = 9;
 export const REACTOR_MW = 120;
 /** Storage capacity of one battery in MWs (megawatt-seconds) */
 export const BATTERY_MWS = 200;
-/** Average air value lost per person and day, in percentage points of the ship's average */
-export const AIR_PER_PERSON_DAY = 0.5;
 /** Average air value added per running algae tank and day (released by the outlets it is piped to) */
 export const ALGAE_O2_PER_DAY = 1.2;
 export const ALGAE_BIOMASS_PER_DAY = 4;
@@ -37,8 +35,6 @@ export const HYDRO_FOOD_PER_DAY = 3;
 export const HYDRO_BIOMASS_PER_DAY = 3;
 export const HYDRO_WATER_PER_DAY = 1;
 export const SMELT_L_PER_DAY = 40;
-export const WATER_PER_PERSON_DAY = 3;
-export const FOOD_PER_PERSON_DAY = 1;
 /** Wastewater one running recycler processes per day (liters) */
 export const RECYCLE_CAP_PER_DAY = 40;
 /** Share of processed wastewater that returns as water; the rest is lost */
@@ -50,7 +46,7 @@ export const DOOR_CLOSE_DIFF = 30;
 /** Air equalization between neighboring triangles per second */
 const DIFF_K = 0.5;
 export const START_WATER = 150;
-export const START_FOOD = CREW * 60;
+export const START_FOOD = CREW_SIZE * 60;
 /** Ice per chunk in liters */
 export const CHUNK_LITERS = 80;
 /** Chunks drift and stay within this distance (squares) of the hull's bounding box */
@@ -94,6 +90,9 @@ export interface SimState {
   breaches: string[];
   /** Smoothed net water change in liters per day (negative = loss) */
   waterRate: number;
+  /** The crew (living and dead) and the corpses; shared with ship.crewState */
+  crew: CrewMember[];
+  corpses: Corpse[];
   /** Ice chunks drifting around the ship */
   chunks: IceChunk[];
   nextChunkAt: number;
@@ -131,13 +130,24 @@ export interface Report {
   foodDays: number;
   waterDays: number;
   chunks: number;
+  /** Living crew members */
+  crew: number;
+  /** Corpses on the ship */
+  corpses: number;
+  /** Living crew: name, state and needs (0–1), conditions */
+  crewInfo: { name: string; state: string; food: number; water: number; rest: number; conditions: string[] }[];
+  /** Corpses with their decay stage */
+  corpseInfo: { name: string; decay: string }[];
   warnings: string[];
 }
 
 export function createSim(ship: Ship, rng: () => number = Math.random): SimState {
+  // The crew lives on the ship (saved with it). A ship without a crew gets a new one on its bunks.
+  const roster = ship.crewState ?? (ship.crewState = spawnCrew(ship, rng));
   const sim: SimState = {
     time: 0, water: START_WATER, wastewater: 0, biomass: 0, ice: 0, food: START_FOOD,
     air: {}, charge: {}, breaches: [], waterRate: 0,
+    crew: roster.crew, corpses: roster.corpses,
     chunks: [], nextChunkAt: FIRST_CHUNK_S, nextChunkId: 1, rng,
   };
   syncSim(ship, sim);
@@ -397,12 +407,9 @@ export function stepSim(ship: Ship, sim: SimState, dt = DT): Report {
   }
 
   // ---------- Water, wastewater, biomass, food, ice ----------
-  const crewWater = (CREW * WATER_PER_PERSON_DAY * dt) / DAY_SECONDS;
-  const crewFood = (CREW * FOOD_PER_PERSON_DAY * dt) / DAY_SECONDS;
+  // Crew: drinking, eating, breathing and sleeping (see crew.ts). Their water is counted in the water rate.
   const waterBefore = sim.water;
-  sim.water -= crewWater;
-  sim.food -= crewFood;
-  sim.wastewater += crewWater;
+  stepCrew(ship, sim, dt, closedDoorSet(topo, sim.air));
 
   const recyclers = insts.filter((m) => m.type === 'aufbereiter' && m.state === 'aktiv' && powered.has(m.anchor));
   const processed = Math.min(sim.wastewater, (recyclers.length * RECYCLE_CAP_PER_DAY * dt) / DAY_SECONDS);
@@ -466,8 +473,6 @@ export function stepSim(ship: Ship, sim: SimState, dt = DT): Report {
     if (producing.has(id)) continue;
     for (const o of outlets) if (powered.has(o.anchor)) setIssue(o, 'warn', 'no algae tank is connected to it by pipes, so it has no oxygen to release.');
   }
-  const consumePerCell = (CREW * AIR_PER_PERSON_DAY * dt) / DAY_SECONDS;
-  for (const k of keys) air[k] = Math.max(0, air[k] - consumePerCell);
   for (const e of sim.breaches) {
     const [a, b] = edgeCells(e);
     const inside = ship.floor.has(cellKey(...a)) ? a : b;
@@ -502,8 +507,11 @@ export function stepSim(ship: Ship, sim: SimState, dt = DT): Report {
   // ---------- Time and reports ----------
   sim.time += dt;
   const waterDays = sim.waterRate < -0.01 ? sim.water / -sim.waterRate : Infinity;
-  const foodDays = sim.food / (CREW * FOOD_PER_PERSON_DAY);
+  const living = sim.crew.filter(isAlive).length;
+  const foodDays = living ? sim.food / (living * FOOD_PER_PERSON_DAY) : Infinity;
 
+  if (living < sim.crew.length) env.push(`${sim.crew.length - living} crew member(s) dead.`);
+  if (sim.corpses.length) env.push(`${sim.corpses.length} corpse(s) on board.`);
   if (sim.breaches.length) env.push(`${sim.breaches.length} breach(es) in the hull: air escapes.`);
   if (closedDoors) env.push(`${closedDoors} bulkhead(s) closed (pressure difference).`);
   if (avgAir < 40) env.push('Air below 40 %.');
@@ -536,8 +544,24 @@ export function stepSim(ship: Ship, sim: SimState, dt = DT): Report {
     foodDays,
     waterDays,
     chunks: sim.chunks.length,
+    crew: living,
+    corpses: sim.corpses.length,
+    crewInfo: sim.crew.filter(isAlive).map((c) => ({
+      name: c.name, state: c.state, food: c.food, water: c.water, rest: c.rest,
+      conditions: c.conditions.map((x) => x.id),
+    })),
+    corpseInfo: sim.corpses.map((k) => ({ name: k.name, decay: decayName(k.age) })),
     warnings: [...new Set(warnings)],
   };
+}
+
+/** Doors that are closed right now: the pressure difference across them is too large. */
+function closedDoorSet(topo: Topology, air: Record<string, number>): Set<string> {
+  const closed = new Set<string>();
+  for (const [a, b, edge, isDoor] of topo.pairs) {
+    if (isDoor && Math.abs((air[b] ?? 0) - (air[a] ?? 0)) > DOOR_CLOSE_DIFF) closed.add(edge);
+  }
+  return closed;
 }
 
 /** A new chunk outside one of the four sides of the bounding box, drifting slowly. */

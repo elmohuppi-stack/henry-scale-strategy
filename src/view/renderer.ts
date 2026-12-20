@@ -40,9 +40,16 @@ export interface Overlay {
   breaches: string[];
   /** Ice chunks in reach */
   chunks: { id: number; x: number; y: number; liters: number }[];
+  /** Living crew: the triangle each one stands on and their state */
+  crew: { cell: string; state: string }[];
+  /** Corpses: the triangle where each one died */
+  corpses: { cell: string }[];
   /** Chunk under the pointer while grabbing */
   highlightChunk: number | null;
 }
+
+/** Crew dot colours by state */
+const CREW_COLORS: Record<string, string> = { awake: '#7fe3a1', asleep: '#7ab8ff', unconscious: '#ffb347' };
 
 const ROOM_TINTS = ['#2f3439', '#2b3338', '#33372f', '#2c3a33', '#36333d', '#2d3544', '#3a3232', '#2c3842', '#34392c', '#3a3f44', '#363b45', '#2a3140', '#38332e'];
 
@@ -206,6 +213,27 @@ export class Renderer {
         ctx.fillStyle = '#ffffff';
         ctx.fillText(label, x, y - 0.22);
       }
+    }
+
+    // Corpses (grey cross) and living crew (dot in the state colour)
+    for (const k of ov.corpses) {
+      const [x, y] = centroid(...parseCell(k.cell));
+      ctx.beginPath();
+      ctx.moveTo(x - 0.18, y - 0.18); ctx.lineTo(x + 0.18, y + 0.18);
+      ctx.moveTo(x + 0.18, y - 0.18); ctx.lineTo(x - 0.18, y + 0.18);
+      ctx.lineWidth = px * 3;
+      ctx.strokeStyle = '#9aa3ad';
+      ctx.stroke();
+    }
+    for (const c of ov.crew) {
+      const [x, y] = centroid(...parseCell(c.cell));
+      ctx.beginPath();
+      ctx.arc(x, y, 0.15, 0, 7);
+      ctx.fillStyle = CREW_COLORS[c.state] ?? '#ffffff';
+      ctx.fill();
+      ctx.lineWidth = px * 2;
+      ctx.strokeStyle = 'rgba(0,0,0,.7)';
+      ctx.stroke();
     }
 
     // Ice chunks drifting outside the hull

@@ -11,11 +11,16 @@
 
 import { cellEdges, cellKey, edgeCells, edgeKey, neighbor, parseCell, squareAnchor, EDGE_INDICES } from './grid';
 import { MACHINES, machineCells, type MachineState } from './machines';
+import type { CrewRoster, CrewMember, Corpse } from './crew';
 
 export const SHIP_FORMAT = 'raumschiff-dreieck';
-export const SHIP_VERSION = 6;
-/** Older saves that still load. Version 5 had vents: each one becomes an oxygen outlet on load. */
-const LOADABLE_VERSIONS = [4, 5, 6];
+/** Version 7 adds the crew and corpses. */
+export const SHIP_VERSION = 7;
+/**
+ * Older saves that still load. Version 5 had vents: each one becomes an oxygen outlet on load.
+ * Versions 4 to 6 have no crew: a new crew is spawned on the bunks.
+ */
+const LOADABLE_VERSIONS = [4, 5, 6, 7];
 
 /** Machine in the save format: [anchor, type, facing 0–7, state] */
 export type MachineRecord = [string, string, number, MachineState];
@@ -32,6 +37,9 @@ export interface ShipData {
   brokenCables?: string[];
   /** Version 5 only: vents, loaded as oxygen outlets */
   vents?: string[];
+  /** Version 7: the crew and the corpses (absent in older saves) */
+  crew?: CrewMember[];
+  corpses?: Corpse[];
 }
 
 export interface Room {
@@ -78,6 +86,11 @@ export class Ship {
   readonly pipes = new Set<string>();
   /** Cut cables: they carry no power until repaired (subset of cables) */
   readonly brokenCables = new Set<string>();
+  /**
+   * The crew and the corpses. Null until a simulation spawns them (a new ship, or a save from before version 7).
+   * Kept on the ship so that it is saved; undo and redo keep the current crew (see main.ts).
+   */
+  crewState: CrewRoster | null = null;
   revision = 0;
   private cache: Derived | null = null;
 
@@ -331,6 +344,7 @@ export class Ship {
       cables: [...this.cables].sort(),
       pipes: [...this.pipes].sort(),
       brokenCables: [...this.brokenCables].sort(),
+      ...(this.crewState ? { crew: this.crewState.crew, corpses: this.crewState.corpses } : {}),
     };
   }
 
@@ -361,6 +375,7 @@ export class Ship {
     // Version 5 vents become oxygen outlets (where the outlet fits)
     for (const k of d.vents ?? []) if (ship.floor.has(String(k))) ship.placeMachine(String(k), 'o2auslass');
     for (const k of d.brokenCables ?? []) if (ship.cables.has(String(k))) ship.brokenCables.add(String(k));
+    if (Array.isArray(d.crew)) ship.crewState = { crew: d.crew, corpses: Array.isArray(d.corpses) ? d.corpses : [] };
     ship.touch();
     return ship;
   }
@@ -375,6 +390,7 @@ export class Ship {
     this.cables.clear();
     this.pipes.clear();
     this.brokenCables.clear();
+    this.crewState = null;
     this.touch();
   }
 }
