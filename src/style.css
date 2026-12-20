@@ -44,6 +44,24 @@ h3 { margin: 0 0 6px; font-size: 11px; letter-spacing: .08em; text-transform: up
 #info .ok { color: #7fe0a0; }
 #info p { color: var(--dim); margin: 6px 0 0; }
 
+/* Crew panel: opened by clicking a crew member (Select tool) */
+#crew-panel { top: var(--top, 62px); right: 270px; width: 290px; padding: 12px; max-height: calc(100vh - var(--top, 62px) - 60px); overflow-y: auto; }
+#crew-panel[hidden] { display: none; }
+#crew-panel .tabs { display: flex; gap: 4px; align-items: center; margin-bottom: 10px; }
+#crew-panel .tabs button.close { margin-left: auto; padding: 2px 8px; }
+#crew-panel .name { font-size: 15px; font-weight: 600; }
+#crew-panel .sub { color: var(--dim); font-size: 12px; margin-bottom: 8px; }
+#crew-panel table { width: 100%; border-collapse: collapse; margin-bottom: 10px; }
+#crew-panel td { padding: 2px 0; border-top: 1px solid rgba(140,160,180,.12); }
+#crew-panel td:last-child { text-align: right; font-variant-numeric: tabular-nums; }
+#crew-panel tr.hurt td:last-child { color: #ffb86b; }
+#crew-panel tr.lost td { color: #ff7b7b; }
+#crew-panel p { color: var(--dim); font-size: 12px; margin: 0; }
+#crew-panel .bar { display: grid; grid-template-columns: 52px 1fr 44px; gap: 6px; align-items: center; margin: 5px 0; }
+#crew-panel .track { height: 6px; background: rgba(140,160,180,.2); border-radius: 3px; overflow: hidden; }
+#crew-panel .track i { display: block; height: 100%; background: var(--acc); }
+#crew-panel .bar b { text-align: right; font-weight: 500; font-variant-numeric: tabular-nums; }
+
 #status { bottom: 10px; left: 50%; transform: translateX(-50%); width: max-content; max-width: calc(100vw - 40px); padding: 6px 12px; color: var(--dim); font-variant-numeric: tabular-nums; }
 #status b { color: var(--txt); font-weight: 500; }
 
