@@ -6,6 +6,7 @@
 import type { Order } from '../sim/orders';
 import { cellCorners, cellKey, centroid, EDGE_INDICES, edgeKey, edgeWorld, LATTICE_DIRS, latticeToWorld, neighbor, parseCell, squareCenter, type Lattice, type Pt } from '../sim/grid';
 import { MACHINES } from '../sim/machines';
+import { CO2_SAFE_MAX, CO2_SUFFOCATE, O2_SAFE_MAX, O2_TARGET_MIN } from '../sim/constants';
 import type { Room, Ship } from '../sim/ship';
 import { makeBackground } from './background';
 import { buildFloorImage, type FloorImage } from './floorImage';
@@ -20,7 +21,7 @@ export interface Camera {
   scale: number;
 }
 
-export type ViewMode = 'normal' | 'energie' | 'luft' | 'wasser' | 'probleme';
+export type ViewMode = 'normal' | 'energie' | 'luft' | 'co2' | 'wasser' | 'probleme';
 
 /** Machines of the water and food cycle: ice → water → algae and food → crew → recycling */
 const WATER_CYCLE = new Set(['schmelzer', 'aufbereiter', 'hydro', 'algentank']);
@@ -71,8 +72,10 @@ export interface Overlay {
   mode: ViewMode;
   powered: Set<string>;
   unpowered: Set<string>;
-  /** Air pressure per cell in percent (air view only) */
+  /** O2 level per cell in kPa (air view) */
   air: (cell: string) => number;
+  /** CO2 level per cell in kPa (CO2 view) */
+  co2: (cell: string) => number;
   /** Problems per machine anchor (problems view) */
   issues: Map<string, { level: 'warn' | 'fail' }>;
   /** Hull edges with a breach */
@@ -173,10 +176,10 @@ export class Renderer {
     }
 
     // 4. View colour: air pressure over the floor
-    if (ov.mode === 'luft') {
+    if (ov.mode === 'luft' || ov.mode === 'co2') {
       ctx.globalAlpha = 0.55;
       for (const k of ship.floor) {
-        ctx.fillStyle = airColor(ov.air(k));
+        ctx.fillStyle = ov.mode === 'luft' ? o2Color(ov.air(k)) : co2Color(ov.co2(k));
         ctx.beginPath();
         this.tri(k, 1);
         ctx.fill();
@@ -188,6 +191,7 @@ export class Renderer {
     const liveCables = new Set([...ship.cables].filter((k) => !ship.brokenCables.has(k)));
     if (ov.mode === 'energie') this.drawNet(liveCables, '#ffd24d', px, 0.07);
     if (ov.mode === 'luft') this.drawNet(ship.pipes, '#7fe6ff', px, 0.06);
+    if (ov.mode === 'co2') this.drawNet(ship.co2Pipes, '#c7b6ff', px, 0.06);
     this.drawBroken(ship, px);
 
     // 6. Grid, only when it is on: triangle outlines on the floor
@@ -569,7 +573,7 @@ export class Renderer {
           const [a, b] = edgeWorld(o.key);
           ctx.moveTo(a[0], a[1]);
           ctx.lineTo(b[0], b[1]);
-        } else if (o.what === 'cable' || o.what === 'pipe') {
+        } else if (o.what === 'cable' || o.what === 'pipe' || o.what === 'co2pipe') {
           const [x, y] = centroid(...parseCell(o.key));
           ctx.moveTo(x + 0.12, y);
           ctx.arc(x, y, 0.12, 0, 7);
@@ -718,9 +722,16 @@ export class Renderer {
   }
 }
 
-/** Color for air pressure: red (empty) through yellow to green-blue (full). */
-function airColor(a: number): string {
-  const t = Math.max(0, Math.min(1, a / 100));
-  const hue = 4 + t * 150;
-  return `hsla(${hue.toFixed(0)}, 70%, 45%, 0.85)`;
+/** O2 level in kPa: red (too low, below O2_TARGET_MIN), green (fine), violet (too high, above O2_SAFE_MAX). */
+function o2Color(kpa: number): string {
+  if (kpa < O2_TARGET_MIN) return 'hsla(0, 75%, 45%, 0.7)';
+  if (kpa > O2_SAFE_MAX) return 'hsla(280, 65%, 55%, 0.7)';
+  return 'hsla(130, 60%, 45%, 0.35)';
+}
+
+/** CO2 level in kPa: clear (fine), yellow (above CO2_SAFE_MAX), red (above CO2_SUFFOCATE). */
+function co2Color(kpa: number): string {
+  if (kpa > CO2_SUFFOCATE) return 'hsla(0, 80%, 50%, 0.8)';
+  if (kpa > CO2_SAFE_MAX) return 'hsla(50, 85%, 55%, 0.6)';
+  return 'hsla(200, 30%, 80%, 0.12)';
 }

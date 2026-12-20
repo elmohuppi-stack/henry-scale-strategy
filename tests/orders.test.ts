@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { cellKey, EDGE_INDICES, edgeKey, neighbor, parseCell } from '../src/sim/grid';
 import { Ship } from '../src/sim/ship';
+import { emptyAir } from '../src/sim/air';
+import { keepAir } from './helpers/air';
 import { applyOrder, orderId, orderProblem, orderStand, type Order } from '../src/sim/orders';
 import { findPath } from '../src/sim/path';
 import { newMember, stepCrew, type CrewMember, type CrewWorld } from '../src/sim/crew';
@@ -18,16 +20,18 @@ function ship(builtSquares: [number, number][], bunks: [number, number][] = []):
 }
 
 function worldOf(s: Ship, crew: CrewMember[]): CrewWorld {
-  const air: Record<string, number> = {};
-  for (const k of s.floor) air[k] = 100;
+  const air = emptyAir(s);
   return {
     crew, corpses: [], jobs: [], contamination: {}, stats: { buried: 0, jettisoned: 0 },
-    air, food: 100, water: 100, wastewater: 0, rng: () => 0.99, notes: [], breaches: [], powered: new Set(),
+    ...air, food: 100, water: 100, wastewater: 0, rng: () => 0.99, notes: [], breaches: [], powered: new Set(),
   };
 }
 
 function runCrew(s: Ship, w: CrewWorld, seconds: number): void {
-  for (let t = 0; t < seconds / DT; t++) stepCrew(s, w, DT, new Set());
+  for (let t = 0; t < seconds / DT; t++) {
+    keepAir(s, w);
+    stepCrew(s, w, DT, new Set());
+  }
 }
 
 /** The edge between two neighboring triangles. */
@@ -96,7 +100,7 @@ describe('planned construction (M5.5)', () => {
     const s = ship([[0, 0]]);
     s.addOrder({ mode: 'decon', what: 'pipe', key: K(0, 0, 2) });
     const data = JSON.parse(JSON.stringify(s.toJSON()));
-    expect(data.version).toBe(9);
+    expect(data.version).toBe(10);
     const back = Ship.fromJSON(data);
     expect([...back.orders.values()]).toEqual([{ mode: 'decon', what: 'pipe', key: K(0, 0, 2) }]);
     const old = { ...data, version: 8 };

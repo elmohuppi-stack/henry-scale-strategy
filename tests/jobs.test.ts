@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { cellKey, EDGE_INDICES, edgeKey, neighbor } from '../src/sim/grid';
 import { Ship } from '../src/sim/ship';
+import { emptyAir } from '../src/sim/air';
+import { keepAir } from './helpers/air';
 import { addCorpseJobs, addJob, addRepairJobs, type Job, skillLevel, skillSpeed, SOFT_MAX, xpToNext } from '../src/sim/jobs';
 import { type Corpse, type CrewMember, newMember, sickbayCells, stepCrew, type CrewWorld, condition } from '../src/sim/crew';
 import { stepContamination } from '../src/sim/contam';
@@ -36,15 +38,14 @@ function worldOf(
   crew: CrewMember[],
   opts: { corpses?: Corpse[]; jobs?: Job[]; powered?: string[]; rng?: () => number } = {},
 ): CrewWorld {
-  const air: Record<string, number> = {};
-  for (const k of ship.floor) air[k] = 100;
+  const air = emptyAir(ship);
   return {
     crew,
     corpses: opts.corpses ?? [],
     jobs: opts.jobs ?? [],
     contamination: {},
     stats: { buried: 0, jettisoned: 0 },
-    air,
+    ...air,
     food: 100,
     water: 100,
     wastewater: 0,
@@ -61,6 +62,7 @@ function runCrew(ship: Ship, world: CrewWorld, seconds: number, onStep?: () => v
   for (let t = 0; t < seconds / DT; t++) {
     addRepairJobs(ship, world, world.jobs);
     addCorpseJobs(ship, world.corpses, world.jobs);
+    keepAir(ship, world);
     stepCrew(ship, world, DT, new Set());
     for (const c of world.crew) if (c.action) seen.add(c.action.kind);
     onStep?.();

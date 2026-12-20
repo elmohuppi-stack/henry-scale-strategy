@@ -93,10 +93,14 @@ There is no star system yet. Until then:
 This lets you already test the hangar, airlock, carrying and the water cycle. Later the star system replaces the placeholder.
 
 ## 5. Atmosphere
-- Every room has an **air value** (0–100 %).
-- **O₂ pipes** bring oxygen from the algae tanks to **oxygen outlets** (a machine, one square) in the rooms. Only pipes that reach an outlet do anything.
-- Open doors equalize the air between rooms. **Bulkheads** close automatically when pressure drops.
-- A **hull breach** lets the room lose air. The crew must get out or repair it.
+- Every closed room holds **O₂ and CO₂**, shown as a level in kPa (its amount divided by the room's size). Standard air is about 21 kPa O₂ and 0.4 kPa CO₂. There is no nitrogen.
+- Crew take O₂ from their room's air and put CO₂ back.
+- **Algae tanks** turn CO₂ into O₂ in their own room, one for one, while they have water.
+- Two **pipe networks** (O₂ and CO₂) run through the ship. An **air pump** (needs power) must be on a network for its vents to work. **O₂ and CO₂ tanks** store gas. Each room has vents: an O₂ outlet and a CO₂ intake in most rooms, an O₂ intake and a CO₂ inlet in the algae center.
+- A **System Terminal** (powered, active, pipe-connected) seals a breached room against injection: the gas stays in the tanks.
+- Open doors equalize the gas between rooms. **Bulkheads** close automatically when the pressure difference is large. A **hull breach** leaks the room's gas. The crew must get out or repair it.
+
+**Status (oxygen overhaul, branch `oxygen-overhaul`):** the room model, networks, tanks, pump, vents, System Terminal, suffocation and oxygen poisoning are built. Open: sprites for the new machines (they show as plain triangles). Design and as-built notes: [Oxygen_overhaul_plan.md](Oxygen_overhaul_plan.md).
 - Below 60 % the crew becomes slow; below 30 % they lose consciousness.
 
 ## 6. Crew
@@ -122,7 +126,7 @@ These events test the ship and need no outside world:
 
 ## 8. Controls (so that it becomes "reasonably manageable")
 - **Pausable real time**, speed 1× / 2× / 3×.
-- **Overlays:** power, oxygen, water.
+- **Overlays:** power, O₂ and CO₂, water.
 - **Clicking a room** opens an info box: system, state, consumption, assigned crew, buttons Off / Standby / Active.
 - **Build bar** on the left: floor, wall, door, machines, cables.
 - **Resource bar** on top: power, O₂, water, food, crew.

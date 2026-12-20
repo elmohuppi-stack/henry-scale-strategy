@@ -51,8 +51,21 @@ export const MACHINES: Record<string, MachineType> = {
   hydro: { id: 'hydro', name: 'Hydroponic bed', roomType: 'Food production', radius: 1.0, color: '#c8f06a', short: 'Bed', base: 6, act: 0, prio: 1, life: true, defState: 'aktiv' },
   schmelzer: { id: 'schmelzer', name: 'Ice melter', roomType: 'Water extraction', radius: 1.0, color: '#8fd3ff', short: 'Melter', base: 4, act: 8, prio: 2, life: true, defState: 'aktiv' },
   aufbereiter: { id: 'aufbereiter', name: 'Recycler', roomType: 'Recycling', radius: 1.0, color: '#e3c46a', short: 'Recycler', base: 5, act: 0, prio: 1, life: true, defState: 'aktiv' },
-  // Releases oxygen from the pipes into the room it stands in. Needs power and a pipe to an algae tank.
-  o2auslass: { id: 'o2auslass', name: 'Oxygen outlet', roomType: 'Air outlet', radius: 0, color: '#7fe6ff', short: 'O2 out', base: 0.5, act: 0, prio: 1, life: true, defState: 'aktiv' },
+  // Injects oxygen from the O2 tanks into the room it stands in when the room runs low. Needs power, an air pump on its pipe network.
+  o2auslass: { id: 'o2auslass', name: 'Oxygen outlet', roomType: 'Air outlet', radius: 0, color: '#7fe6ff', short: 'O2 out', base: 0.1, act: 0, prio: 1, life: true, defState: 'aktiv' },
+  // Extracts oxygen from the room into the O2 tanks when the room has too much. Needs power, an air pump on its O2 pipes.
+  o2ansaug: { id: 'o2ansaug', name: 'Oxygen intake', roomType: 'Air outlet', radius: 0, color: '#9ff0ff', short: 'O2 in', base: 0.1, act: 0, prio: 1, life: true, defState: 'aktiv' },
+  // Injects CO2 from the CO2 tanks into the room (the algae center). Needs power, an air pump on its CO2 pipes.
+  co2einlass: { id: 'co2einlass', name: 'CO2 inlet', roomType: 'Air outlet', radius: 0, color: '#c7b6ff', short: 'CO2 out', base: 0.1, act: 0, prio: 1, life: true, defState: 'aktiv' },
+  // Extracts CO2 from the room into the CO2 tanks when the room has too much. Needs power, an air pump on its CO2 pipes.
+  co2ansaug: { id: 'co2ansaug', name: 'CO2 intake', roomType: 'Air outlet', radius: 0, color: '#9d8cd6', short: 'CO2 in', base: 0.1, act: 0, prio: 1, life: true, defState: 'aktiv' },
+  // Storage tanks. No power; they only hold gas and are filled and emptied by the vents on their pipe network.
+  o2tank: { id: 'o2tank', name: 'O2 tank', roomType: 'Recycling', radius: 0, color: '#bfe9ff', short: 'O2 tank', base: 0, act: 0, prio: 1, life: false, defState: 'aktiv' },
+  co2tank: { id: 'co2tank', name: 'CO2 tank', roomType: 'Recycling', radius: 0, color: '#a99be0', short: 'CO2 tank', base: 0, act: 0, prio: 1, life: false, defState: 'aktiv' },
+  // Moves the gas of both pipe networks. Without a powered, active pump on a network, its vents do nothing.
+  luftpumpe: { id: 'luftpumpe', name: 'Air pump', roomType: 'Recycling', radius: 0, color: '#d8e6f0', short: 'Pump', base: 2, act: 3, prio: 1, life: true, defState: 'aktiv' },
+  // Seals a breached room against injection (the gas is kept) while it works; on both gas networks. Needs power.
+  terminal: { id: 'terminal', name: 'System Terminal', roomType: 'Recycling', radius: 0, color: '#ffd27f', short: 'Terminal', base: 1, act: 1, prio: 1, life: true, defState: 'aktiv' },
   // Buries a corpse brought to it by the crew and ends its decay. Needs power.
   sarkophag: { id: 'sarkophag', name: 'Sarcophagus', roomType: 'Burial', radius: 0, color: '#a8a39a', short: 'Sarc.', base: 2, act: 3, prio: 3, defState: 'bereit' },
   // Pressure pump of the airlock room: corpses brought into the room are jettisoned. Needs power.

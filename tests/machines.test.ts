@@ -77,9 +77,10 @@ describe('Machines', () => {
     expect(copy.machines.get(A)).toBe('koje');
   });
 
-  it('Example ship: 12 rooms with a type, only the corridor stays "Empty"', () => {
+  it('Example ship: all 13 rooms have a type; the corridor is an air outlet room (its vents)', () => {
     const rooms = createDefaultShip().rooms();
-    expect(rooms.filter((r) => r.type !== 'Empty')).toHaveLength(12);
-    expect(rooms.filter((r) => r.type === 'Empty')).toHaveLength(1);
+    expect(rooms.filter((r) => r.type !== 'Empty')).toHaveLength(13);
+    expect(rooms.filter((r) => r.type === 'Empty')).toHaveLength(0);
+    expect(rooms.filter((r) => r.type === 'Air outlet')).toHaveLength(1);
   });
 });

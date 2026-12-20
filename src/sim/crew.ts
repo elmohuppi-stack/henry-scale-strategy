@@ -6,7 +6,10 @@
 // Needs are per game day; action times are in game time; walking speed is in triangle hops per real second;
 // job work and skills are in real seconds.
 
-import { AIR_PER_PERSON_DAY, DAY_SECONDS, FOOD_PER_PERSON_DAY, WATER_PER_PERSON_DAY } from './constants';
+import {
+  DAY_SECONDS, FOOD_PER_PERSON_DAY, O2_PER_PERSON_DAY, CO2_SUFFOCATE, O2_SAFE_MAX, O2_SUFFOCATE, RESP_QUOTIENT, WATER_PER_PERSON_DAY,
+} from './constants';
+import { badAir, breathable, levelAt, type AirState } from './air';
 import { capacities, freshBody, immunity, type Body, vitalDestroyed } from './body';
 import { canStep, findNearest, findPath, type Walkable } from './path';
 import { cellKey, centroid, EDGE_INDICES, edgeKey, neighbor, parseCell } from './grid';
@@ -42,8 +45,6 @@ const DRINK_MINUTES = 15;
 const QUARTERS_SPEED = 3;
 /** Rest below which an awake crew member may pass out (sleep deprivation) */
 const PASS_OUT_REST = 0.2;
-/** Air value below which breathing gets harder */
-export const HYPOXIA_AIR = 50;
 /** Triangle hops per real second at full moving capacity (about 3 squares per second) */
 const WALK_HOPS_PER_SEC = 6;
 /** Seconds to wait before a failed walk is tried again */
@@ -64,7 +65,7 @@ export const GENE_NAMES: Record<string, string> = { metabolic_overdrive: 'Metabo
 const OVERDRIVE = 2;
 
 export type CrewState = 'awake' | 'asleep' | 'unconscious' | 'dead';
-export type ConditionId = 'malnourished' | 'dehydrated' | 'hypoxia' | 'sleepDeprived' | 'fever';
+export type ConditionId = 'malnourished' | 'dehydrated' | 'suffocation' | 'poisoning' | 'sleepDeprived' | 'fever';
 export interface Condition { id: ConditionId; severity: number }
 
 export type Action =
@@ -130,8 +131,7 @@ export interface CrewRoster {
 }
 
 /** Everything a crew step reads and changes: the roster and the parts of the simulation it uses. */
-export interface CrewWorld extends CrewRoster, JobWorld {
-  air: Record<string, number>;
+export interface CrewWorld extends CrewRoster, JobWorld, AirState {
   food: number;
   water: number;
   wastewater: number;
@@ -183,6 +183,11 @@ function setCondition(c: CrewMember, id: ConditionId, severity: number): void {
   c.conditions = rest;
 }
 
+/** Saves from before the oxygen overhaul: the condition hypoxia is now suffocation. */
+export function migrateConditions(list: { id: string; severity: number }[] | undefined): Condition[] {
+  return (list ?? []).map((x) => (x.id === 'hypoxia' ? { ...x, id: 'suffocation' } : x)) as Condition[];
+}
+
 export function isAlive(c: CrewMember): boolean {
   return c.state !== 'dead';
 }
@@ -214,7 +219,7 @@ export function stepCrew(ship: Ship, sim: CrewWorld, dt: number, closedDoors: Se
   for (const c of sim.crew) {
     if (!isAlive(c)) continue;
     breathe(ship, sim, c, dt);
-    needsAndConditions(c, sim, dt, sick);
+    needsAndConditions(ship, c, sim, dt, sick);
     if (!isAlive(c)) { die(ship, sim, c); continue; }
     consciousness(sim, c, dt);
     runAction(ship, sim, c, dt, walk, sick);
@@ -223,18 +228,22 @@ export function stepCrew(ship: Ship, sim: CrewWorld, dt: number, closedDoors: Se
 }
 
 /**
- * A living crew member takes air from the triangles of their room. The total use over the ship equals
- * AIR_PER_PERSON_DAY per person and day, so the ship's average falls by that much (as before M5a).
+ * A living crew member breathes the air of their room: O2 is taken from the room, and CO2 is breathed out in its
+ * place (RESP_QUOTIENT). Asleep they use less, at work more. A room with too little O2 gives what it has.
  */
 function breathe(ship: Ship, sim: CrewWorld, c: CrewMember, dt: number): void {
-  const room = ship.roomAt(c.cell)?.cells ?? [c.cell];
-  const factor = c.genes.includes('metabolic_overdrive') ? OVERDRIVE : 1;
-  const total = (AIR_PER_PERSON_DAY * factor * ship.floor.size * dt) / DAY_SECONDS;
-  const each = total / room.length;
-  for (const k of room) if (sim.air[k] !== undefined) sim.air[k] = Math.max(0, sim.air[k] - each);
+  const room = ship.roomAt(c.cell);
+  if (!room) return;
+  const rate = c.genes.includes('metabolic_overdrive') ? OVERDRIVE : 1;
+  const effort = c.state === 'asleep' ? 0.7 : c.action?.kind === 'job' || c.action?.kind === 'order' ? 1.3 : 1;
+  const want = (O2_PER_PERSON_DAY * rate * effort * dt) / DAY_SECONDS;
+  const have = sim.o2[room.anchor] ?? 0;
+  const took = Math.min(want, have);
+  sim.o2[room.anchor] = have - took;
+  sim.co2[room.anchor] = (sim.co2[room.anchor] ?? 0) + took * RESP_QUOTIENT;
 }
 
-function needsAndConditions(c: CrewMember, sim: CrewWorld, dt: number, sick: Set<string>): void {
+function needsAndConditions(ship: Ship, c: CrewMember, sim: CrewWorld, dt: number, sick: Set<string>): void {
   const b = capacities(c.body, c.traits);
   const g = c.genes.includes('metabolic_overdrive') ? OVERDRIVE : 1;
   c.food = clamp01(c.food - perDay(FOOD_FALL_PER_DAY * g, dt));
@@ -254,12 +263,22 @@ function needsAndConditions(c: CrewMember, sim: CrewWorld, dt: number, sick: Set
   // Dehydrated: rises while there is no water, falls once there is
   const deh = condition(c, 'dehydrated');
   setCondition(c, 'dehydrated', c.water <= 0 ? deh + perDay(0.4, dt) : deh - perDay(0.8, dt));
-  // Hypoxia: rises where the air is below HYPOXIA_AIR, faster the less air and the less breathing capacity
-  const air = sim.air[c.cell] ?? 100;
-  const hyp = condition(c, 'hypoxia');
-  setCondition(c, 'hypoxia', air < HYPOXIA_AIR
-    ? hyp + perDay(24 * (1 - air / HYPOXIA_AIR) * (2 - b.breathing) * g, dt)
-    : hyp - perDay(6, dt));
+  // Suffocation: rises where O2 is below O2_SUFFOCATE or CO2 above CO2_SUFFOCATE, faster the worse the air
+  // and the less breathing capacity (poisoned lungs count as less)
+  const o2 = levelAt(ship, sim, c.cell, 'o2');
+  const co2 = levelAt(ship, sim, c.cell, 'co2');
+  const poison = condition(c, 'poisoning');
+  const breathingNow = b.breathing * (1 - 0.4 * poison);
+  const bad = Math.max(
+    Math.max(0, 1 - o2 / O2_SUFFOCATE),
+    Math.min(1, Math.max(0, (co2 - CO2_SUFFOCATE) / CO2_SUFFOCATE)),
+  );
+  const suf = condition(c, 'suffocation');
+  setCondition(c, 'suffocation', bad > 0 ? suf + perDay(24 * bad * (2 - breathingNow) * g, dt) : suf - perDay(6, dt));
+  // Oxygen poisoning: builds slowly while O2 is above O2_SAFE_MAX, falls slowly otherwise
+  setCondition(c, 'poisoning', o2 > O2_SAFE_MAX
+    ? poison + perDay(0.15 * (o2 / O2_SAFE_MAX - 1) * 10, dt)
+    : poison - perDay(0.05, dt));
   // Sleep deprived: shown once rest is below half
   setCondition(c, 'sleepDeprived', c.rest < 0.5 ? 1 - c.rest : 0);
 
@@ -277,7 +296,7 @@ function needsAndConditions(c: CrewMember, sim: CrewWorld, dt: number, sick: Set
   }
 
   const fatal = condition(c, 'malnourished') >= 1 || condition(c, 'dehydrated') >= 1
-    || condition(c, 'hypoxia') >= 1 || condition(c, 'fever') >= 1 || vitalDestroyed(c.body);
+    || condition(c, 'suffocation') >= 1 || condition(c, 'poisoning') >= 1 || condition(c, 'fever') >= 1 || vitalDestroyed(c.body);
   if (fatal) c.state = 'dead';
 }
 
@@ -289,10 +308,10 @@ function goUnconscious(sim: CrewWorld, c: CrewMember): void {
   releaseJobs(sim.jobs, c, false);
 }
 
-/** Unconsciousness from low consciousness (hypoxia, fever) and from sleep deprivation. */
+/** Unconsciousness from low consciousness (suffocation, oxygen poisoning, fever) and from sleep deprivation. */
 function consciousness(sim: CrewWorld, c: CrewMember, dt: number): void {
   const cons = capacities(c.body, c.traits).consciousness
-    * (1 - 0.8 * condition(c, 'hypoxia')) * (1 - 0.5 * condition(c, 'fever'));
+    * (1 - 0.8 * condition(c, 'suffocation')) * (1 - 0.3 * condition(c, 'poisoning')) * (1 - 0.5 * condition(c, 'fever'));
   if (c.state !== 'unconscious' && cons < 0.1) { goUnconscious(sim, c); return; }
   if (c.state === 'unconscious') {
     if (cons >= 0.3 && c.rest >= 0.5) c.state = 'awake';
@@ -338,9 +357,8 @@ function pickJob(ship: Ship, sim: CrewWorld, c: CrewMember, walk: Walkable): boo
 
 /** Chooses what to do next, by urgency: air, water, food, rest, fever, then jobs. */
 function decide(ship: Ship, sim: CrewWorld, c: CrewMember, walk: Walkable, sick: Set<string>): void {
-  const air = sim.air[c.cell] ?? 100;
-  if (air < HYPOXIA_AIR) {
-    const p = findNearest(ship, c.cell, (k) => (sim.air[k] ?? 100) >= HYPOXIA_AIR + 10, walk);
+  if (badAir(ship, sim, c.cell, condition(c, 'poisoning') > 0)) {
+    const p = findNearest(ship, c.cell, (k) => breathable(ship, sim, k), walk);
     if (p && p.length) {
       c.path = p;
       c.action = { kind: 'walk', goal: 'air', target: p[p.length - 1] };

@@ -11,18 +11,18 @@
 
 import { cellEdges, cellKey, edgeCells, edgeKey, neighbor, parseCell, squareAnchor, EDGE_INDICES } from './grid';
 import { MACHINES, machineCells, type MachineState } from './machines';
-import { newMember, type CrewRoster, type CrewMember, type Corpse } from './crew';
+import { migrateConditions, newMember, type CrewRoster, type CrewMember, type Corpse } from './crew';
 import type { Job } from './jobs';
 import { type Order, orderId, readOrder } from './orders';
 
 export const SHIP_FORMAT = 'raumschiff-dreieck';
-/** Version 7 adds the crew and corpses. Version 8 adds jobs, contamination, crew skills, genes and traits. Version 9 adds planned construction (orders). */
-export const SHIP_VERSION = 9;
+/** Version 7 adds the crew and corpses. Version 8 adds jobs, contamination, crew skills, genes and traits. Version 9 adds planned construction (orders). Version 10 adds the CO2 pipes. */
+export const SHIP_VERSION = 10;
 /**
  * Older saves that still load. Version 5 had vents: each one becomes an oxygen outlet on load.
  * Versions 4 to 6 have no crew: a new crew is spawned on the bunks.
  */
-const LOADABLE_VERSIONS = [4, 5, 6, 7, 8, 9];
+const LOADABLE_VERSIONS = [4, 5, 6, 7, 8, 9, 10];
 
 /** Machine in the save format: [anchor, type, facing 0–7, state] */
 export type MachineRecord = [string, string, number, MachineState];
@@ -35,7 +35,10 @@ export interface ShipData {
   doors: string[];
   machines?: MachineRecord[];
   cables?: string[];
+  /** Oxygen pipes (version 10: the O2 network; older saves: the only pipes) */
   pipes?: string[];
+  /** Version 10: CO2 pipes (absent in older saves) */
+  co2Pipes?: string[];
   brokenCables?: string[];
   /** Version 5 only: vents, loaded as oxygen outlets */
   vents?: string[];
@@ -91,7 +94,10 @@ export class Ship {
   /** Anchor key → facing */
   readonly facing = new Map<string, number>();
   readonly cables = new Set<string>();
+  /** Oxygen pipes */
   readonly pipes = new Set<string>();
+  /** CO2 pipes: a second pipe layer, separate from the oxygen pipes */
+  readonly co2Pipes = new Set<string>();
   /** Cut cables: they carry no power until repaired (subset of cables) */
   readonly brokenCables = new Set<string>();
   /**
@@ -146,6 +152,7 @@ export class Ship {
       this.floor.delete(cell);
       this.cables.delete(cell);
       this.pipes.delete(cell);
+      this.co2Pipes.delete(cell);
       this.brokenCables.delete(cell);
       const [i, j, d] = parseCell(cell);
       for (const e of cellEdges(i, j, d)) { this.walls.delete(e); this.doors.delete(e); }
@@ -189,9 +196,14 @@ export class Ship {
     return true;
   }
 
-  /** Place or remove a pipe (oxygen) on a triangle. */
+  /** Place or remove an oxygen pipe on a triangle. */
   setPipe(cell: string, on: boolean): boolean {
     return this.setLayer(this.pipes, cell, on);
+  }
+
+  /** Place or remove a CO2 pipe on a triangle. */
+  setCo2Pipe(cell: string, on: boolean): boolean {
+    return this.setLayer(this.co2Pipes, cell, on);
   }
 
   private setLayer(layer: Set<string>, cell: string, on: boolean): boolean {
@@ -353,6 +365,7 @@ export class Ship {
         .map(([a, t]): MachineRecord => [a, t, this.facing.get(a) ?? 0, this.states.get(a) ?? MACHINES[t].defState]),
       cables: [...this.cables].sort(),
       pipes: [...this.pipes].sort(),
+      co2Pipes: [...this.co2Pipes].sort(),
       brokenCables: [...this.brokenCables].sort(),
       orders: [...this.orders.values()],
       ...(this.crewState ? {
@@ -389,6 +402,7 @@ export class Ship {
     }
     for (const k of d.cables ?? []) if (ship.floor.has(String(k))) ship.cables.add(String(k));
     for (const k of d.pipes ?? []) if (ship.floor.has(String(k))) ship.pipes.add(String(k));
+    for (const k of d.co2Pipes ?? []) if (ship.floor.has(String(k))) ship.co2Pipes.add(String(k));
     // Version 5 vents become oxygen outlets (where the outlet fits)
     for (const k of d.vents ?? []) if (ship.floor.has(String(k))) ship.placeMachine(String(k), 'o2auslass');
     for (const k of d.brokenCables ?? []) if (ship.cables.has(String(k))) ship.brokenCables.add(String(k));
@@ -398,7 +412,7 @@ export class Ship {
     }
     if (Array.isArray(d.crew)) {
       // Members from older saves get the defaults of newMember for the fields they lack
-      const crew = d.crew.map((c) => ({ ...newMember(c.id, c.name, c.cell, c.bunk), ...c }));
+      const crew = d.crew.map((c) => ({ ...newMember(c.id, c.name, c.cell, c.bunk), ...c, conditions: migrateConditions(c.conditions) }));
       ship.crewState = {
         crew,
         corpses: Array.isArray(d.corpses) ? d.corpses : [],
@@ -433,6 +447,7 @@ export class Ship {
     this.facing.clear();
     this.cables.clear();
     this.pipes.clear();
+    this.co2Pipes.clear();
     this.brokenCables.clear();
     this.crewState = null;
     this.touch();

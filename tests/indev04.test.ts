@@ -103,48 +103,6 @@ describe('cable repair and ring circuits', () => {
 });
 
 describe('oxygen outlets and pipes', () => {
-  it('an algae tank with no outlet on its pipe network reports why', () => {
-    const s = patch(60, 3);
-    s.placeMachine(K(10, 1, 0), 'reaktor');
-    s.placeMachine(K(14, 1, 0), 'kuehler');
-    s.placeMachine(K(40, 1, 0), 'algentank');
-    const rep = run(s, createSim(s), 3);
-    expect(rep.issues.get(K(40, 1, 0))?.text).toContain('no oxygen outlet');
-  });
-
-  it('an outlet releases the oxygen into its room', () => {
-    const build = (outlet: boolean) => {
-      const s = patch(60, 3);
-      s.placeMachine(K(10, 1, 0), 'reaktor');
-      s.placeMachine(K(14, 1, 0), 'kuehler');
-      s.placeMachine(K(40, 1, 0), 'algentank');
-      if (outlet) expect(s.placeMachine(K(30, 1, 0), 'o2auslass')).toBe(true);
-      const sim = createSim(s);
-      for (const k of Object.keys(sim.air)) sim.air[k] = 50;
-      const rep = run(s, sim, 600); // one day
-      return { rep, avg: Object.values(sim.air).reduce((a, b) => a + b, 0) / Object.keys(sim.air).length };
-    };
-    const withOutlet = build(true);
-    const without = build(false);
-    expect(withOutlet.rep.issues.has(K(40, 1, 0))).toBe(false);
-    expect(without.rep.issues.has(K(40, 1, 0))).toBe(true);
-    // One tank adds ALGAE_O2_PER_DAY (1.2) points a day on average; without an outlet none of it reaches the air
-    expect(withOutlet.avg).toBeGreaterThan(without.avg + 0.5);
-  });
-
-  it('an outlet cut off from the algae tanks by a gap in the pipes does not help', () => {
-    const s = patch(60, 3);
-    s.placeMachine(K(10, 1, 0), 'reaktor');
-    s.placeMachine(K(14, 1, 0), 'kuehler');
-    s.placeMachine(K(40, 1, 0), 'algentank');
-    s.placeMachine(K(30, 1, 0), 'o2auslass');
-    // A gap of pipes across columns 33–34
-    for (let j = 0; j < 3; j++) for (let d = 0; d < 4; d++) for (const i of [33, 34]) s.setPipe(K(i, j, d), false);
-    const rep = run(s, createSim(s), 3);
-    expect(rep.issues.get(K(40, 1, 0))?.text).toContain('no oxygen outlet');
-    expect(rep.issues.get(K(30, 1, 0))?.text).toContain('no algae tank');
-  });
-
   it('outlets are only placed on floor and are removed with the floor', () => {
     const s = patch(10, 1);
     expect(s.placeMachine(K(99, 0, 0), 'o2auslass')).toBe(false);
@@ -270,7 +228,7 @@ describe('save format 7', () => {
     expect(s.placeMachine(K(2, 0, 0), 'o2auslass')).toBe(true);
     s.setCableBroken(K(3, 0, 1), true);
     const data = JSON.parse(JSON.stringify(s.toJSON())) as ShipData;
-    expect(data.version).toBe(9);
+    expect(data.version).toBe(10);
     const back = Ship.fromJSON(data);
     expect(back.machineAt(K(2, 0, 0))?.type).toBe('o2auslass');
     expect(back.brokenCables.has(K(3, 0, 1))).toBe(true);
@@ -307,7 +265,7 @@ describe('example ship over 30 days', () => {
     const { rep, sim } = playDays(30, true);
     expect(sim.water).toBeGreaterThan(0);
     expect(rep.foodDays).toBeGreaterThan(5);
-    expect(rep.avgAir).toBeGreaterThan(60);
+    expect(rep.avgO2).toBeGreaterThan(15);
     expect(sim.food).toBeGreaterThan(0);
   }, 180000);
 

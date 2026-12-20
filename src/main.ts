@@ -3,6 +3,7 @@
 // Grid: squares, each split into four triangles (see sim/grid.ts).
 
 import { createDefaultShip, defaultShipCenter } from './sim/defaultShip';
+import { levelAt } from './sim/air';
 import { cellKey, centroid, distToSegment, edgeWorld, FIELD_AREA_M2, nearestEdge, nearestLattice, parseCell, pointToCell, type Pt } from './sim/grid';
 import { MACHINE_STATES, MACHINES, machineCells } from './sim/machines';
 import { type MachineInst, type Room, Ship, type ShipData } from './sim/ship';
@@ -19,7 +20,7 @@ import './style.css';
 
 type ToolId =
   | 'select' | 'floor' | 'floor-remove' | 'wall' | 'wall-remove' | 'door' | 'door-remove'
-  | 'machine' | 'machine-remove' | 'cable' | 'pipe' | 'cut' | 'repair' | 'grab';
+  | 'machine' | 'machine-remove' | 'cable' | 'pipe' | 'co2pipe' | 'cut' | 'repair' | 'grab';
 interface Tool { id: ToolId; name: string; color: string; hint: string }
 
 const TOOLS: Tool[] = [
@@ -33,18 +34,20 @@ const TOOLS: Tool[] = [
   { id: 'machine', name: 'Place machine', color: '#ffb86b', hint: 'Click to queue the machine selected below: the crew builds it. Green = fits, red = not possible.' },
   { id: 'machine-remove', name: 'Remove machine', color: '#ff8a6d', hint: 'Click to remove the machine under the pointer (or a planned build on that square).' },
   { id: 'cable', name: 'Lay cable', color: '#ffd24d', hint: 'Cables carry power. A cut cable carries nothing. Shift removes.' },
-  { id: 'pipe', name: 'Lay pipe', color: '#7fe6ff', hint: 'Pipes carry oxygen from the algae tanks to the oxygen outlets. Shift removes.' },
+  { id: 'pipe', name: 'Lay O2 pipe', color: '#7fe6ff', hint: 'O2 pipes carry oxygen between the air pump, the O2 tanks, outlets and intakes. Shift removes.' },
+  { id: 'co2pipe', name: 'Lay CO2 pipe', color: '#c7b6ff', hint: 'CO2 pipes carry carbon dioxide between the air pump, the CO2 tanks, inlets and intakes. Shift removes.' },
   { id: 'cut', name: 'Cut cable', color: '#ff3b3b', hint: 'Cuts the cables under the shape below, to test the grid. Shift repairs.' },
   { id: 'repair', name: 'Repair', color: '#9fe0ff', hint: 'Click a breach in the hull or paint over cut cables to queue repairs. The crew does the work.' },
   { id: 'grab', name: 'Grab ice', color: '#bfe9ff', hint: 'Click an ice chunk within reach: the crew hauls its ice into the hangar.' },
 ];
 /** Tools that paint triangles (floor, cables, pipes, cut, repair) and tools that paint walls */
-const CELL_TOOLS: ToolId[] = ['floor', 'floor-remove', 'cable', 'pipe', 'cut', 'repair'];
+const CELL_TOOLS: ToolId[] = ['floor', 'floor-remove', 'cable', 'pipe', 'co2pipe', 'cut', 'repair'];
 const WALL_TOOLS: ToolId[] = ['wall', 'wall-remove'];
 const VIEWS: { id: ViewMode; name: string }[] = [
   { id: 'normal', name: 'Normal' },
   { id: 'energie', name: 'Power' },
-  { id: 'luft', name: 'Air' },
+  { id: 'luft', name: 'O2' },
+  { id: 'co2', name: 'CO2' },
   { id: 'wasser', name: 'Water' },
   { id: 'probleme', name: 'Problems' },
 ];
@@ -208,7 +211,11 @@ function redo(): void {
 function previewReport(): Report {
   return stepSim(ship, {
     ...sim,
-    air: { ...sim.air },
+    o2: { ...sim.o2 },
+    co2: { ...sim.co2 },
+    roomOf: { ...sim.roomOf },
+    tanks: { ...sim.tanks },
+    ventOn: { ...sim.ventOn },
     charge: { ...sim.charge },
     breaches: [...sim.breaches],
     chunks: sim.chunks.map((c) => ({ ...c })),
@@ -255,6 +262,7 @@ function applyCells(t: ToolId, cells: string[], remove: boolean): void {
       case 'floor-remove': construct('decon', 'floor', k); break;
       case 'cable': construct(remove ? 'decon' : 'build', 'cable', k); break;
       case 'pipe': construct(remove ? 'decon' : 'build', 'pipe', k); break;
+      case 'co2pipe': construct(remove ? 'decon' : 'build', 'co2pipe', k); break;
       case 'cut': ship.setCableBroken(k, !remove); break;
       case 'repair': queueRepair(k); break;
       default: break;
@@ -869,7 +877,7 @@ renderKeySettings();
 const TOOL_GROUPS: [string, ToolId[]][] = [
   ['Structure', ['floor', 'floor-remove', 'wall', 'wall-remove', 'door', 'door-remove']],
   ['Machines', ['machine', 'machine-remove']],
-  ['Networks', ['cable', 'pipe']],
+  ['Networks', ['cable', 'pipe', 'co2pipe']],
   ['Tools', ['select', 'repair', 'grab', 'cut']],
 ];
 $('tool-list').innerHTML = TOOL_GROUPS.map(([name, ids]) => `<div class="sub">${name}</div>` + ids.map((id) => {
@@ -1020,7 +1028,7 @@ function refreshUi(): void {
 
 const STATE_NAMES: Record<string, string> = { awake: 'awake', asleep: 'asleep', unconscious: 'unconscious' };
 const CONDITION_NAMES: Record<string, string> = {
-  malnourished: 'malnourished', dehydrated: 'dehydrated', hypoxia: 'hypoxia', sleepDeprived: 'sleep deprived',
+  malnourished: 'malnourished', dehydrated: 'dehydrated', suffocation: 'suffocation', poisoning: 'oxygen poisoning', sleepDeprived: 'sleep deprived',
 };
 
 function simHtml(): string {
@@ -1037,7 +1045,8 @@ function simHtml(): string {
     <table>
       <tr><td>Crew</td><td>${r.crew} alive${r.corpses ? ` · ${r.corpses} corpse(s)` : ''}</td></tr>
       <tr><td>Power</td><td>${r.supplyMW.toFixed(0)} / ${r.demandMW.toFixed(0)} MW</td></tr>
-      <tr><td>Air avg</td><td>${r.avgAir.toFixed(0)} %</td></tr>
+      <tr><td>O2 avg</td><td>${r.avgO2.toFixed(1)} kPa</td></tr>
+      <tr><td>CO2 avg</td><td>${r.avgCO2.toFixed(2)} kPa</td></tr>
       <tr><td>Water</td><td>${r.water.toFixed(0)} L · ${days(r.waterDays)}</td></tr>
       <tr><td>Wastewater</td><td>${r.wastewater.toFixed(0)} L</td></tr>
       <tr><td>Ice in hangar</td><td>${r.ice.toFixed(0)} L</td></tr>
@@ -1182,7 +1191,8 @@ function renderInfo(): void {
     <tr><td>Rooms</td><td>${rooms.length}</td></tr>
     <tr><td>Machines</td><td>${ship.machines.size}</td></tr>
     <tr><td>Cable triangles</td><td>${ship.cables.size}${ship.brokenCables.size ? ` (${ship.brokenCables.size} cut)` : ''}</td></tr>
-    <tr><td>Pipe triangles</td><td>${ship.pipes.size}</td></tr>
+    <tr><td>O2 pipe triangles</td><td>${ship.pipes.size}</td></tr>
+    <tr><td>CO2 pipe triangles</td><td>${ship.co2Pipes.size}</td></tr>
     <tr><td>Wall edges</td><td>${ship.walls.size}</td></tr>
     <tr><td>Doors</td><td>${ship.doors.size}</td></tr>
     <tr><td>Hull edges</td><td>${ship.hullEdges().length}</td></tr>
@@ -1228,11 +1238,12 @@ function updateStatus(): void {
 function autoView(): ViewMode {
   if (viewMode !== 'normal') return viewMode;
   const sel = selectedMachine ? ship.machineAt(selectedMachine) : undefined;
+  if (tool === 'co2pipe') return 'co2';
   if (tool === 'pipe' || (sel && AIR_MACHINES.has(sel.type))) return 'luft';
   if (tool === 'cable' || (sel && MACHINES[sel.type].base + MACHINES[sel.type].act > 0)) return 'energie';
   return 'normal';
 }
-const AIR_MACHINES = new Set(['algentank', 'o2auslass']);
+const AIR_MACHINES = new Set(['algentank', 'o2auslass', 'o2ansaug', 'co2einlass', 'co2ansaug', 'o2tank', 'co2tank', 'luftpumpe']);
 
 /** The floor triangle nearest a point in world units: where the crew comes in to fetch an ice chunk. */
 function nearestFloorCell(x: number, y: number): string {
@@ -1285,7 +1296,8 @@ function overlay(): Overlay {
     mode: autoView(),
     powered: lastReport?.powered ?? NO_SET,
     unpowered: lastReport?.unpowered ?? NO_SET,
-    air: (c) => sim.air[c] ?? 100,
+    air: (c) => levelAt(ship, sim, c, 'o2'),
+    co2: (c) => levelAt(ship, sim, c, 'co2'),
     issues: lastReport?.issues ?? new Map(),
     breaches: sim.breaches,
     orders: [...ship.orders.values()],

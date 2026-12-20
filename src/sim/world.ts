@@ -8,10 +8,10 @@
 //  - The reactor only delivers power if a cooling loop stands in the same room.
 //  - When power is short, machines are switched off by priority (priority 4 first, 1 last).
 //    Batteries fill the gap until they are empty.
-//  - Oxygen from running algae tanks flows through pipes (only where pipes are laid) to the running
-//    oxygen outlets on the same network. Each outlet releases its share into the room it stands in.
-//  - Air equalizes between neighboring triangles. Doors close when the pressure difference is large.
-//  - Breaches in the hull let air escape from the adjacent triangle. Each breach can be repaired.
+//  - Air is kept per closed room (walls and doors around it). Algae tanks turn CO2 into O2 in their room.
+//    O2 and CO2 tanks are filled and emptied by vents on the O2 and CO2 pipe networks, which need a powered air pump.
+//    Open doors exchange gas between rooms; a door closes when the pressure difference is large (see air.ts).
+//  - Breaches in the hull let the room behind them lose gas. Each breach can be repaired.
 //  - Ice chunks drift within reach of the hull. Grabbing one puts its ice into the hangar.
 //  - Every machine that does not work as expected gets an Issue with the reason (see Report.issues).
 
@@ -22,14 +22,14 @@ import { CREW_SIZE, type Corpse, type CrewMember, decayName, isAlive, spawnCrew,
 import { addCorpseJobs, addRepairJobs, type Job } from './jobs';
 import { stepContamination } from './contam';
 import { DAY_SECONDS, FOOD_PER_PERSON_DAY } from './constants';
+import { closedDoorSet, levelOf, syncGas, stepAir, CO2_NET_TYPES, O2_NET_TYPES } from './air';
+import { CO2_SAFE_MAX, CO2_SUFFOCATE, O2_SUFFOCATE, O2_TARGET_MIN } from './constants';
 
-export { AIR_PER_PERSON_DAY, DAY_SECONDS, FOOD_PER_PERSON_DAY, WATER_PER_PERSON_DAY } from './constants';
+export { BREACH_LOSS, DAY_SECONDS, FOOD_PER_PERSON_DAY, WATER_PER_PERSON_DAY, O2_PER_PERSON_DAY } from './constants';
 export const DT = 0.1;
 export const REACTOR_MW = 120;
 /** Storage capacity of one battery in MWs (megawatt-seconds) */
 export const BATTERY_MWS = 200;
-/** Average air value added per running algae tank and day (released by the outlets it is piped to) */
-export const ALGAE_O2_PER_DAY = 1.2;
 export const ALGAE_BIOMASS_PER_DAY = 4;
 export const ALGAE_WATER_PER_DAY = 0.5;
 export const HYDRO_FOOD_PER_DAY = 3;
@@ -41,12 +41,6 @@ export const SMELT_L_PER_DAY = 40;
 export const RECYCLE_CAP_PER_DAY = 40;
 /** Share of processed wastewater that returns as water; the rest is lost */
 export const RECYCLE_RATE = 0.85;
-/** Air loss at a breach in percent per second */
-export const BREACH_LOSS = 20;
-/** A door closes when the pressure difference is larger than this (in percentage points) */
-export const DOOR_CLOSE_DIFF = 30;
-/** Air equalization between neighboring triangles per second */
-const DIFF_K = 0.5;
 export const START_WATER = 150;
 export const START_FOOD = CREW_SIZE * 60;
 /** Ice per chunk in liters */
@@ -84,8 +78,16 @@ export interface SimState {
   /** Ice in the hangar in liters (sources: grabbed chunks) */
   ice: number;
   food: number;
-  /** Air pressure in percent per floor triangle */
-  air: Record<string, number>;
+  /** Air (see air.ts): O2 and CO2 amounts per closed room, keyed by the room's anchor */
+  o2: Record<string, number>;
+  co2: Record<string, number>;
+  /** Room anchor per floor triangle at the last air sync */
+  roomOf: Record<string, string>;
+  /** Gas per O2 or CO2 tank (anchor → amount) */
+  tanks: Record<string, number>;
+  tankGas: Record<string, 'o2' | 'co2'>;
+  /** Vent hysteresis state (anchor → moving gas) */
+  ventOn: Record<string, boolean>;
   /** Battery charge in MWs per anchor key */
   charge: Record<string, number>;
   /** Breaches: hull edges through which air escapes */
@@ -135,7 +137,9 @@ export interface Report {
   supplyMW: number;
   demandMW: number;
   closedDoors: number;
-  avgAir: number;
+  /** Average O2 level (kPa) and CO2 level (kPa) over the ship */
+  avgO2: number;
+  avgCO2: number;
   water: number;
   wastewater: number;
   biomass: number;
@@ -167,7 +171,7 @@ export function createSim(ship: Ship, rng: () => number = Math.random): SimState
   const roster = ship.crewState ?? (ship.crewState = spawnCrew(ship, rng));
   const sim: SimState = {
     time: 0, water: START_WATER, wastewater: 0, biomass: 0, ice: 0, food: START_FOOD,
-    air: {}, charge: {}, breaches: [], waterRate: 0,
+    o2: {}, co2: {}, roomOf: {}, tanks: {}, tankGas: {}, ventOn: {}, charge: {}, breaches: [], waterRate: 0,
     crew: roster.crew, corpses: roster.corpses, jobs: roster.jobs, contamination: roster.contamination,
     stats: roster.stats, powered: new Set(), notes: [],
     chunks: [], nextChunkAt: FIRST_CHUNK_S, nextChunkId: 1, rng,
@@ -179,8 +183,7 @@ export function createSim(ship: Ship, rng: () => number = Math.random): SimState
 /** Syncs air, batteries and breaches with the ship (after changes to the build). */
 export function syncSim(ship: Ship, sim: SimState): void {
   if (sim.rev === ship.revision) return;
-  for (const k of ship.floor) if (sim.air[k] === undefined) sim.air[k] = 100;
-  for (const k of Object.keys(sim.air)) if (!ship.floor.has(k)) delete sim.air[k];
+  syncGas(ship, sim);
   const bats = new Set([...ship.machines].filter(([, t]) => t === 'batterie').map(([a]) => a));
   for (const a of bats) if (sim.charge[a] === undefined) sim.charge[a] = 0;
   for (const a of Object.keys(sim.charge)) if (!bats.has(a)) delete sim.charge[a];
@@ -272,11 +275,13 @@ interface Topology {
   machines: MachineInst[];
   /** Power network id per machine anchor */
   powerMachines: Map<number, MachineInst[]>;
-  /** Oxygen network id per cell (pipe, algae tank or outlet footprint) */
-  oxyNet: Map<string, number>;
-  /** Oxygen outlets per oxygen network */
-  outletsOf: Map<number, MachineInst[]>;
-  /** Floor neighbors for air exchange: [a, b, edge, isDoor] with a < b, walls excluded */
+  /** O2 network id per cell (O2 pipes and the footprints of O2 machines) */
+  o2Net: Map<string, number>;
+  /** CO2 network id per cell */
+  co2Net: Map<string, number>;
+  /** Doors with the anchors of the rooms on both sides: [edge, anchorA, anchorB] */
+  doorRooms: [string, string, string][];
+  /** Floor neighbors for contamination: [a, b, edge, isDoor] with a < b, walls excluded */
   pairs: [string, string, string, boolean][];
   /** Bounding box of the floor in world units: x0, y0, x1, y1 */
   box: [number, number, number, number];
@@ -301,19 +306,18 @@ function topology(ship: Ship): Topology {
     (powerMachines.get(id) ?? powerMachines.set(id, []).get(id)!).push(m);
   }
 
-  // Oxygen: pipes, algae tank footprints and outlet footprints
+  // Air: the O2 and CO2 pipe networks (pipes and the footprints of the machines on each network)
   const condO = new Set<string>(ship.pipes);
-  for (const m of machines) if (m.type === 'algentank' || m.type === 'o2auslass') for (const k of m.cells) condO.add(k);
-  const compO = groups(condO);
-  const oxyNet = new Map<string, number>(compO);
-  const outletsOf = new Map<number, MachineInst[]>();
+  const condC = new Set<string>(ship.co2Pipes);
   for (const m of machines) {
-    if (m.type !== 'o2auslass') continue;
-    const id = compO.get(m.anchor);
-    if (id !== undefined) (outletsOf.get(id) ?? outletsOf.set(id, []).get(id)!).push(m);
+    if (O2_NET_TYPES.has(m.type)) for (const k of m.cells) condO.add(k);
+    if (CO2_NET_TYPES.has(m.type)) for (const k of m.cells) condC.add(k);
   }
+  const o2Net = groups(condO);
+  const co2Net = groups(condC);
 
   const pairs: [string, string, string, boolean][] = [];
+  const doorRooms: [string, string, string][] = [];
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   for (const k of ship.floor) {
     const [i, j, d] = parseCell(k);
@@ -328,9 +332,14 @@ function topology(ship: Ship): Topology {
       pairs.push([k, nk, ek, ship.doors.has(ek)]);
     }
   }
+  for (const e of ship.doors) {
+    const [p, q] = edgeCells(e);
+    const ra = ship.roomAt(cellKey(...p)), rb = ship.roomAt(cellKey(...q));
+    if (ra && rb) doorRooms.push([e, ra.anchor, rb.anchor]);
+  }
   const box: [number, number, number, number] = ship.floor.size ? [x0, y0, x1, y1] : [0, 0, 0, 0];
 
-  const topo: Topology = { rev: ship.revision, machines, powerMachines, oxyNet, outletsOf, pairs, box };
+  const topo: Topology = { rev: ship.revision, machines, powerMachines, o2Net, co2Net, doorRooms, pairs, box };
   topoCache.set(ship, topo);
   return topo;
 }
@@ -433,7 +442,7 @@ export function stepSim(ship: Ship, sim: SimState, dt = DT): Report {
   const waterBefore = sim.water;
   sim.powered = powered;
   sim.notes = [];
-  const closed = closedDoorSet(topo, sim.air);
+  const closed = closedDoorSet(topo.doorRooms, sim, ship);
   addRepairJobs(ship, sim, sim.jobs);
   addCorpseJobs(ship, sim.corpses, sim.jobs);
   stepCrew(ship, sim, dt, closed);
@@ -451,10 +460,7 @@ export function stepSim(ship: Ship, sim: SimState, dt = DT): Report {
 
   for (const m of insts) {
     if (!powered.has(m.anchor) || m.state !== 'aktiv') continue;
-    if (m.type === 'algentank') {
-      sim.biomass += (ALGAE_BIOMASS_PER_DAY * dt) / DAY_SECONDS;
-      sim.water -= (ALGAE_WATER_PER_DAY * dt) / DAY_SECONDS;
-    } else if (m.type === 'hydro') {
+    if (m.type === 'hydro') {
       const want = (HYDRO_BIOMASS_PER_DAY * dt) / DAY_SECONDS;
       const use = Math.min(sim.biomass, want);
       sim.biomass -= use;
@@ -475,54 +481,14 @@ export function stepSim(ship: Ship, sim: SimState, dt = DT): Report {
   const instantRate = ((sim.water - waterBefore) / dt) * DAY_SECONDS;
   sim.waterRate = sim.waterRate * 0.95 + instantRate * 0.05;
 
-  // ---------- Oxygen: tanks feed the powered outlets on their pipe network, consumption, breaches, equalization, doors ----------
-  const air = sim.air;
-  const keys = Object.keys(air);
-  // Running, powered algae tanks per oxygen network
-  const producing = new Map<number, MachineInst[]>();
-  for (const m of insts) {
-    if (m.type !== 'algentank' || m.state !== 'aktiv' || !powered.has(m.anchor)) continue;
-    const id = topo.oxyNet.get(m.anchor);
-    if (id === undefined) continue;
-    (producing.get(id) ?? producing.set(id, []).get(id)!).push(m);
+  // ---------- Air: rooms, algae, vents and tanks, breaches, doors (see air.ts) ----------
+  const air = stepAir(ship, sim, { o2: topo.o2Net, co2: topo.co2Net }, topo.doorRooms, powered, setIssue, dt, sim.breaches);
+  const closedDoors = air.closedDoors;
+  // Algae tanks: their water and biomass follow how fully they ran (CO2 available in their room)
+  for (const f of air.algae.values()) {
+    sim.biomass += (ALGAE_BIOMASS_PER_DAY * dt * f) / DAY_SECONDS;
+    sim.water -= (ALGAE_WATER_PER_DAY * dt * f) / DAY_SECONDS;
   }
-  for (const [id, tanks] of producing) {
-    // Powered outlets on the same network release the oxygen into the rooms they stand in
-    const outlets = (topo.outletsOf.get(id) ?? []).filter((o) => powered.has(o.anchor));
-    if (!outlets.length) {
-      for (const t of tanks) setIssue(t, 'fail', 'no oxygen outlet is connected to it by pipes, so the oxygen cannot leave the tank.');
-      continue;
-    }
-    // Production is given in average percentage points, so it scales with the size of the ship.
-    // Each outlet releases its share into the whole room it stands in (one triangle would cap at 100 %).
-    const total = (tanks.length * ALGAE_O2_PER_DAY * keys.length * dt) / DAY_SECONDS;
-    for (const o of outlets) {
-      const room = ship.roomAt(o.anchor)?.cells ?? [o.anchor];
-      const each = total / outlets.length / room.length;
-      for (const k of room) if (air[k] !== undefined) air[k] += each;
-    }
-  }
-  for (const [id, outlets] of topo.outletsOf) {
-    if (producing.has(id)) continue;
-    for (const o of outlets) if (powered.has(o.anchor)) setIssue(o, 'warn', 'no algae tank is connected to it by pipes, so it has no oxygen to release.');
-  }
-  for (const e of sim.breaches) {
-    const [a, b] = edgeCells(e);
-    const inside = ship.floor.has(cellKey(...a)) ? a : b;
-    const k = cellKey(...inside);
-    if (air[k] !== undefined) air[k] = Math.max(0, air[k] - BREACH_LOSS * dt);
-  }
-  const delta = new Map<string, number>();
-  let closedDoors = 0;
-  for (const [a, b, , isDoor] of topo.pairs) {
-    const diff = air[b] - air[a];
-    if (isDoor && Math.abs(diff) > DOOR_CLOSE_DIFF) { closedDoors++; continue; }
-    const f = diff * DIFF_K * dt;
-    delta.set(a, (delta.get(a) ?? 0) + f);
-    delta.set(b, (delta.get(b) ?? 0) - f);
-  }
-  for (const [k, dl] of delta) air[k] = Math.max(0, air[k] + dl);
-  const avgAir = keys.length ? keys.reduce((s, k) => s + air[k], 0) / keys.length : 0;
 
   // ---------- Contamination from corpses (spreads through rooms and open doors) ----------
   stepContamination(sim.contamination, sim.corpses, topo.pairs, closed, dt);
@@ -549,11 +515,15 @@ export function stepSim(ship: Ship, sim: SimState, dt = DT): Report {
   if (living < sim.crew.length) env.push(`${sim.crew.length - living} crew member(s) dead.`);
   if (sim.corpses.length) env.push(`${sim.corpses.length} corpse(s) on board.`);
   if (sim.breaches.length) env.push(`${sim.breaches.length} breach(es) in the hull: air escapes.`);
+  env.push(...air.notes);
   if (closedDoors) env.push(`${closedDoors} bulkhead(s) closed (pressure difference).`);
-  if (avgAir < 40) env.push('Air below 40 %.');
+  if (air.avgO2 < O2_TARGET_MIN) env.push(`Oxygen below ${O2_TARGET_MIN} kPa on average (${air.avgO2.toFixed(1)}).`);
+  if (air.avgCO2 > CO2_SAFE_MAX) env.push(`CO2 above ${CO2_SAFE_MAX} kPa on average (${air.avgCO2.toFixed(2)}).`);
   for (const room of ship.rooms()) {
-    const avg = room.cells.reduce((s, k) => s + air[k], 0) / room.cells.length;
-    if (avg < 30) env.push(`Room with ${room.cells.length} triangles: air at ${avg.toFixed(0)} %.`);
+    const o2 = levelOf(sim, 'o2', room.anchor, room.cells.length);
+    const co2 = levelOf(sim, 'co2', room.anchor, room.cells.length);
+    if (o2 < O2_SUFFOCATE) env.push(`Room with ${room.cells.length} triangles: O2 at ${o2.toFixed(1)} kPa.`);
+    if (co2 > CO2_SUFFOCATE) env.push(`Room with ${room.cells.length} triangles: CO2 at ${co2.toFixed(1)} kPa.`);
   }
   if (sim.water <= 0) env.push('Out of drinking water.');
   else if (waterDays < 10) env.push(`Water lasts less than 10 days (${waterDays.toFixed(0)}).`);
@@ -571,7 +541,8 @@ export function stepSim(ship: Ship, sim: SimState, dt = DT): Report {
     supplyMW: supplyTotal,
     demandMW: demandTotal,
     closedDoors,
-    avgAir,
+    avgO2: air.avgO2,
+    avgCO2: air.avgCO2,
     water: sim.water,
     wastewater: sim.wastewater,
     biomass: sim.biomass,
@@ -593,15 +564,6 @@ export function stepSim(ship: Ship, sim: SimState, dt = DT): Report {
     corpseInfo: sim.corpses.map((k) => ({ name: k.name, decay: decayName(k.age) })),
     warnings: [...new Set([...sim.notes, ...warnings])],
   };
-}
-
-/** Doors that are closed right now: the pressure difference across them is too large. */
-function closedDoorSet(topo: Topology, air: Record<string, number>): Set<string> {
-  const closed = new Set<string>();
-  for (const [a, b, edge, isDoor] of topo.pairs) {
-    if (isDoor && Math.abs((air[b] ?? 0) - (air[a] ?? 0)) > DOOR_CLOSE_DIFF) closed.add(edge);
-  }
-  return closed;
 }
 
 /** A new chunk outside one of the four sides of the bounding box, drifting slowly. */

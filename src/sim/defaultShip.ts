@@ -3,6 +3,7 @@
 
 import { cellKey, cellsInPolygon, centroid, EDGE_INDICES, edgeKey, edgeWorld, type Lattice, neighbor, parseCell } from './grid';
 import { machineCells } from './machines';
+import { CO2_NET_TYPES, O2_NET_TYPES } from './air';
 import { Ship } from './ship';
 
 /** Corner list in whole squares → lattice polygon. Corners and 45° diagonals through corners are allowed. */
@@ -45,6 +46,11 @@ const ROOM_MACHINES: [string, string, number][] = [
   ['F', 'hydro', 4],
   ['H', 'schmelzer', 2],
   ['Y', 'aufbereiter', 2],
+  // Air hub: the tanks and the pump share a room (docs/Oxygen_overhaul_plan.md)
+  ['Y', 'o2tank', 2],
+  ['Y', 'co2tank', 2],
+  ['Y', 'luftpumpe', 1],
+  ['Y', 'terminal', 1],
 ];
 
 export function createDefaultShip(): Ship {
@@ -98,33 +104,57 @@ export function createDefaultShip(): Ship {
     }
   }
 
-  // Oxygen outlets: one per room (not the corridor), on the free square nearest to the room center
+  // Air vents: every room (corridor included) gets an O2 outlet and a CO2 intake. The algae center gets
+  // an O2 intake and a CO2 inlet instead, so the algae take CO2 out of the room and put O2 into it.
   for (const name of Object.keys(DEFAULT_LAYOUT)) {
-    if (name === 'c') continue;
-    const cells = [...label].filter(([, n]) => n === name).map(([k]) => k);
-    let sx = 0, sy = 0;
-    for (const k of cells) { const [x, y] = centroid(...parseCell(k)); sx += x; sy += y; }
-    const mx = sx / cells.length, my = sy / cells.length;
-    const sorted = cells
-      .map((k) => { const [x, y] = centroid(...parseCell(k)); return { k, d: Math.hypot(x - mx, y - my) }; })
-      .sort((a, b) => a.d - b.d);
-    for (const { k } of sorted) if (ship.placeMachine(k, 'o2auslass')) break;
+    if (name === 'c') {
+      // The corridor is two squares wide: its vents go at different places along it, so that they never block it
+      ship.placeMachine(cellKey(14, 10, 0), 'o2auslass');
+      ship.placeMachine(cellKey(42, 11, 0), 'co2ansaug');
+      continue;
+    }
+    const vents = name === 'A' ? ['o2ansaug', 'co2einlass'] : ['o2auslass', 'co2ansaug'];
+    for (const type of vents) placeNearCenter(ship, label, name, type);
   }
-
   // Connectors: only where a machine needs them. Power runs from the reactor to every other machine as
   // one tree of cables; oxygen runs from the first algae tank to every other tank and every outlet.
   const reactor = [...ship.machines].find(([, t]) => t === 'reaktor')?.[0];
   if (reactor) routeLayer(ship, 'cable', reactor, new Set());
-  const tank = [...ship.machines].find(([, t]) => t === 'algentank')?.[0];
-  if (tank) routeLayer(ship, 'pipe', tank, new Set());
+  const pump = [...ship.machines].find(([, t]) => t === 'luftpumpe')?.[0];
+  if (pump) {
+    routeLayer(ship, 'o2pipe', pump, new Set());
+    routeLayer(ship, 'co2pipe', pump, new Set());
+  }
   return ship;
 }
 
-type Layer = 'cable' | 'pipe';
+/** Places a machine on the free square of a room nearest to the room's center (no-op when none fits). */
+function placeNearCenter(ship: Ship, label: Map<string, string>, name: string, type: string): void {
+  const cells = [...label].filter(([, n]) => n === name).map(([k]) => k);
+  let sx = 0, sy = 0;
+  for (const k of cells) { const [x, y] = centroid(...parseCell(k)); sx += x; sy += y; }
+  const mx = sx / cells.length, my = sy / cells.length;
+  const sorted = cells
+    .map((k) => { const [x, y] = centroid(...parseCell(k)); return { k, d: Math.hypot(x - mx, y - my) }; })
+    .sort((p, q) => p.d - q.d);
+  for (const { k } of sorted) if (!nextToDoor(ship, k) && ship.placeMachine(k, type)) break;
+}
 
-/** Which machines conduct a layer: every machine for power; algae tanks and outlets for oxygen. */
+/** True when a square has an edge with a door: a machine there would block the way through the door for cables and pipes. */
+function nextToDoor(ship: Ship, cell: string): boolean {
+  const [i, j] = parseCell(cell);
+  for (let d = 0; d < 4; d++) {
+    for (const e of EDGE_INDICES) if (ship.doors.has(edgeKey(i, j, d, e))) return true;
+  }
+  return false;
+}
+
+type Layer = 'cable' | 'o2pipe' | 'co2pipe';
+
+/** Which machines conduct a layer: every machine for power; the machines of each gas network for their pipes. */
 function conducts(layer: Layer, type: string): boolean {
-  return layer === 'cable' || type === 'algentank' || type === 'o2auslass';
+  if (layer === 'cable') return true;
+  return layer === 'o2pipe' ? O2_NET_TYPES.has(type) : CO2_NET_TYPES.has(type);
 }
 
 /**
@@ -142,7 +172,11 @@ function routeLayer(ship: Ship, layer: Layer, startAnchor: string, avoid: Set<st
     if (a !== startAnchor && conducts(layer, t)) pending.set(a, machineCells(t, a));
   }
   const free = (k: string): boolean => ship.floor.has(k) && !occ.has(k) && !avoid.has(k);
-  const place = (k: string): void => { if (layer === 'cable') ship.setCable(k, true); else ship.setPipe(k, true); };
+  const place = (k: string): void => {
+    if (layer === 'cable') ship.setCable(k, true);
+    else if (layer === 'o2pipe') ship.setPipe(k, true);
+    else ship.setCo2Pipe(k, true);
+  };
   const touches = (cells: string[]): boolean => cells.some((k) => {
     const [i, j, d] = parseCell(k);
     return EDGE_INDICES.some((e) => net.has(cellKey(...neighbor(i, j, d, e))));

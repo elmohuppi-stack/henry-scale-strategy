@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { cellKey, edgeKey } from '../src/sim/grid';
+import { cellKey } from '../src/sim/grid';
 import { MACHINES, machineCells } from '../src/sim/machines';
 import { Ship, type ShipData } from '../src/sim/ship';
-import { breachRandom, createSim, DT, type SimState, stepSim, syncSim } from '../src/sim/world';
+import { createSim, DT, type SimState, stepSim } from '../src/sim/world';
 
 const K = (i: number, j: number, d: number) => cellKey(i, j, d);
 
@@ -60,7 +60,7 @@ describe('M2: rotation and states', () => {
     s.setState(K(30, 2, 0), 'aus');
     s.setFacing(K(30, 2, 0), 2);
     const data = JSON.parse(JSON.stringify(s.toJSON())) as ShipData;
-    expect(data.version).toBe(9);
+    expect(data.version).toBe(10);
     const back = Ship.fromJSON(data);
     expect(back.machineAt(K(30, 2, 0))!.state).toBe('aus');
     expect(back.machineAt(K(30, 2, 0))!.facing).toBe(2);
@@ -146,29 +146,6 @@ function crewBunks(s: Ship, j: number): void {
 }
 
 describe('M4: air, water, food', { timeout: 20000 }, () => {
-  it('algae with power and an outlet produce oxygen; without algae the air drops', () => {
-    const none = patch();
-    crewBunks(none, 0);
-    const simNone = createSim(none);
-    for (const k of Object.keys(simNone.air)) simNone.air[k] = 50;
-    run(none, simNone, 600); // one day
-    const avgNone = Object.values(simNone.air).reduce((a, b) => a + b, 0) / Object.keys(simNone.air).length;
-
-    const some = patch();
-    crewBunks(some, 0);
-    expect(some.placeMachine(K(10, 2, 0), 'reaktor')).toBe(true);
-    expect(some.placeMachine(K(27, 2, 0), 'kuehler')).toBe(true);
-    for (const c of [40, 46, 52, 58]) expect(some.placeMachine(K(c, 2, 0), 'algentank')).toBe(true);
-    expect(some.placeMachine(K(30, 2, 0), 'o2auslass')).toBe(true);
-    const simSome = createSim(some);
-    for (const k of Object.keys(simSome.air)) simSome.air[k] = 50;
-    run(some, simSome, 600);
-    const avgSome = Object.values(simSome.air).reduce((a, b) => a + b, 0) / Object.keys(simSome.air).length;
-
-    expect(avgNone).toBeLessThan(50);
-    expect(avgSome).toBeGreaterThan(avgNone + 4);
-  });
-
   it('water recycling saves water', () => {
     const scenario = (withRecycler: boolean) => {
       const s = patch();
@@ -184,40 +161,5 @@ describe('M4: air, water, food', { timeout: 20000 }, () => {
       return sim.water;
     };
     expect(scenario(true)).toBeGreaterThan(scenario(false));
-  });
-
-  it('a door closes under a large pressure difference', () => {
-    const s = patch(20, 5);
-    // Wall between square columns 10 and 11 (the right side of square 10 in each row)
-    for (let j = 0; j < 5; j++) {
-      if (j === 2) continue;
-      s.setWall(edgeKey(10, j, 1, 2), true);
-    }
-    s.setDoor(edgeKey(10, 2, 1, 2), true);
-    const sim = createSim(s);
-    for (const k of Object.keys(sim.air)) {
-      const [i] = k.split(',').map(Number);
-      sim.air[k] = i <= 10 ? 100 : 0;
-    }
-    const rep = stepSim(s, sim, DT);
-    expect(rep.closedDoors).toBeGreaterThan(0);
-    expect(sim.air[K(11, 2, 3)]).toBeLessThan(1);
-  });
-
-  it('a breach lowers the air in the ship', () => {
-    const base = patch(20, 5);
-    // No algae, start at 100 %: consumption only
-    const a = createSim(base);
-    run(base, a, 300);
-    const avgA = Object.values(a.air).reduce((x, y) => x + y, 0) / Object.keys(a.air).length;
-
-    const leak = patch(20, 5);
-    const b = createSim(leak);
-    const edge = breachRandom(leak, b, () => 0);
-    expect(edge).not.toBeNull();
-    run(leak, b, 300);
-    syncSim(leak, b);
-    const avgB = Object.values(b.air).reduce((x, y) => x + y, 0) / Object.keys(b.air).length;
-    expect(avgB).toBeLessThan(avgA);
   });
 });

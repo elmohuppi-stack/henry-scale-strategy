@@ -37,7 +37,7 @@ Physiology is the single place where everything about the body lives. Every body
 
 It has three filters, which influence each other:
 
-- **Condition:** temporary things. Afflictions (infections, diseases), drugs and stimulants, and the conditions that come from needs (malnourished, dehydrated, hypoxia, sleep deprived).
+- **Condition:** temporary things. Afflictions (infections, diseases), drugs and stimulants, and the conditions that come from needs (malnourished, dehydrated, suffocation, oxygen poisoning, sleep deprived).
 - **Morphology:** permanent changes. Prosthetics, implants, and parts granted by genes.
 - **Species / genetics:** genes. A gene can grant a part (it then shows in morphology too) or a condition or action.
 
@@ -88,7 +88,7 @@ A capacity is how well the body does one thing, from 0 to 1 (a supernormal prost
 | Moving | Spine, legs, feet | Cannot move |
 | Manipulation | Arms, hands | Cannot do anything |
 | Digestion | Stomach, liver | Cannot eat |
-| Breathing | Lungs | Hypoxia builds up as in vacuum |
+| Breathing | Lungs | Suffocation builds up in vacuum or in bad air |
 | Blood filtration | Kidneys, liver | Immunity reduced (see 2.3) |
 | Eating | Neck, jaw, tongue | Cannot eat |
 | Talking | Neck, jaw, tongue | Cannot speak |
@@ -102,7 +102,7 @@ A capacity is how well the body does one thing, from 0 to 1 (a supernormal prost
 - **Pairs:** each side is half the capacity. Both lost = 0.
   Breathing = (lung L + lung R) / 2. Sight = (eye L + eye R) / 2.
 - **Moving** = 0 if the spine's efficiency is below 0.5, otherwise (leg chain L + leg chain R) / 2.
-- **Consciousness** = brain efficiency, then lowered by conditions (fever, hypoxia, pain). Below 0.1 the crew member is unconscious.
+- **Consciousness** = brain efficiency, then lowered by conditions (fever, suffocation, oxygen poisoning, pain). Below 0.1 the crew member is unconscious.
 - **Vital parts:** if a vital part is destroyed, the crew member dies.
 - **Consciousness multiplies** moving and manipulation (a half-conscious crew member moves and works at half speed), as in RimWorld.
 
@@ -139,7 +139,7 @@ Each need goes from 1 (full) to 0 (empty), and falls over time.
 |---|---|---|---|
 | Food | 1.0 | Eating | Malnourished |
 | Water | 1.5 | Drinking | Dehydrated |
-| Oxygen | — | Air where they stand | Hypoxia |
+| Oxygen | — | O₂ and CO₂ of the room they stand in | Suffocation, oxygen poisoning |
 | Rest | 1.0 while awake | Sleeping | Sleep deprived |
 
 **Conditions from needs:**
@@ -148,10 +148,11 @@ Each need goes from 1 (full) to 0 (empty), and falls over time.
 - While the need is empty, the severity rises. When the need is filled again, the severity falls.
 - **Malnourished:** rises 0.2 per day at 0 food. Death at 1 (about 6 days without food: one day for the food need to empty, then 5 days).
 - **Dehydrated:** rises 0.4 per day at 0 water. Death at 1 (about 3.5 days without water: one day for the water need to empty, then 2.5 days).
-- **Hypoxia:** rises when the air on the crew member's triangle is below 50, faster the lower the air and the lower their breathing capacity. Recovers above 50. Death at 1. In vacuum (air 0) or with no breathing capacity, death comes in about one game hour (one twenty-fourth of a day; a few seconds of real time at speed 1×).
+- **Suffocation:** rises while the O₂ in the room is below 16 kPa or the CO₂ is above 3 kPa, faster the worse the air and the lower their breathing capacity. Falls in good air. Death at 1. In vacuum (O₂ 0) or with no breathing capacity, death comes in about one game hour (one twenty-fourth of a day; a few seconds of real time at speed 1×).
+- **Oxygen poisoning:** builds slowly while the O₂ is above 24 kPa (several days to full), lowers breathing capacity by up to 40 % and consciousness by up to 30 %, and falls slowly in normal air. Death at 1.
 - **Sleep deprived:** shown once rest is below half. Above 0.2 rest there is no chance to pass out. Below it, an awake crew member has a chance per game hour that rises linearly to 1 at empty rest. Unconscious crew wake when consciousness and rest are back above their limits.
 
-Severity also lowers capacities. For example, hypoxia and sleep deprivation lower consciousness.
+Severity also lowers capacities. For example, suffocation, oxygen poisoning and sleep deprivation lower consciousness.
 
 ### 4. Daily life
 
@@ -167,7 +168,7 @@ A crew member decides what to do with simple priorities:
 | Eat | Anywhere; **3× faster in crew quarters** | 1 game hour (20 minutes in crew quarters) | Food +1, takes one meal from the ship's food |
 | Drink | Anywhere; **3× faster in crew quarters** | 15 game minutes (5 minutes in crew quarters) | Water +1, takes 3 L from the ship's water |
 | Sleep | Bunk; the floor if no bunk is free | 8 game hours from empty in a bunk; twice as long on the floor | Rest rises 3 per day in a bunk, 1.5 on the floor |
-| Breathe | Everywhere | Always | Uses air from the room they are in |
+| Breathe | Everywhere | Always | Takes O₂ from the room they are in and puts CO₂ back |
 
 One game hour is 1/24 of a game day: 2.5 real seconds at 1× speed with today's 60-second day.
 A crew member eats once, drinks about twice and sleeps once per game day.
@@ -308,7 +309,7 @@ interface Corpse { id: number; crewId: number; cell: string; age: number; buried
 
 1. Compute each part's efficiency (replacement, health, missing, missing parents).
 2. Combine per capacity with the rules from 2.2: chains, pairs, the spine rule for moving.
-3. Apply condition modifiers (hypoxia, sleep deprivation, fever, overdrive).
+3. Apply condition modifiers (suffocation, oxygen poisoning, sleep deprivation, fever, overdrive).
 4. Consciousness multiplies moving and manipulation.
 
 `immunity(member)` follows the table in 2.3.
@@ -323,11 +324,11 @@ The results are cached per crew member and recomputed only when the body or the 
 2. **Crew decisions:** each crew member without an action picks one (section 4); a path is requested if needed.
 3. **Crew actions:** walk along the path; eat, drink and sleep take from the ship's stocks (food, water) instead of the fixed `CREW` use.
 4. **Machines:** water, food, recycling (as today). Wastewater now comes from the crew's drinking.
-5. **Oxygen:** outlets release air (as today).
-6. **Breathing:** each living crew member uses air **from the room they stand in**, spread over the room's triangles, the same way outlets release it. This replaces the even use over the whole ship.
+5. **Air:** algae turn CO₂ into O₂ in their room; vents and tanks move O₂ and CO₂ on their networks.
+6. **Breathing:** each living crew member takes O₂ **from the room they stand in** and puts CO₂ back into the same room.
 7. **Breaches, spreading, doors** (as today).
 8. **Contamination** (M5c): corpses add to their triangle; it spreads like air; it fades.
-9. **Needs and conditions:** needs fall; conditions rise or fall; hypoxia reads the air on each crew member's triangle.
+9. **Needs and conditions:** needs fall; conditions rise or fall; suffocation and oxygen poisoning read the O₂ and CO₂ of each crew member's room.
 10. **Fever** (M5c): exposure and course.
 11. **Deaths:** a vital part lost, or a fatal condition at 1 → a corpse.
 12. **Report:** as today, plus crew status and warnings ("Ada is dehydrated").
@@ -369,7 +370,7 @@ The fixed constant `CREW = 9` goes away. The food countdown and the water countd
 | Test file | Checks |
 |---|---|
 | `body.test.ts` | Pairs (one lung = 50 % breathing, both = 0); chains (lost arm = no hand); spine = no moving; immunity table; a prosthetic replaces a gene part's effects; vital part lost = death |
-| `crew.test.ts` | Needs fall; conditions rise at 0 and fall again; death from dehydration within 3 days; unconscious at full sleep deprivation; a crew member in a breached room dies of hypoxia |
+| `crew.test.ts` | Needs fall; conditions rise at 0 and fall again; death from dehydration within 3 days; unconscious at full sleep deprivation; the gas tests (`gas.test.ts`) cover rooms, networks, tanks, the System Terminal, suffocation and oxygen poisoning |
 | `path.test.ts` | A path around a wall; through a door; none through a closed door; a new path when a door closes |
 | `jobs.test.ts` (M5b) | Priorities order the jobs; a relocated algae tank is rebuilt; building takes work |
 | Contamination (M5c) | Spreads through an open door, not through a wall; a corpse in a room gives fever over time; a med bed cures it |

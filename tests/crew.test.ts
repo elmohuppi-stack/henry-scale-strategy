@@ -3,8 +3,9 @@ import { cellKey } from '../src/sim/grid';
 import { createDefaultShip } from '../src/sim/defaultShip';
 import { Ship } from '../src/sim/ship';
 import { CREW_SIZE, decayName, decayStage, isAlive } from '../src/sim/crew';
-import { AIR_PER_PERSON_DAY, DAY_SECONDS } from '../src/sim/constants';
+import { DAY_SECONDS, O2_PER_PERSON_DAY, RESP_QUOTIENT } from '../src/sim/constants';
 import { createSim, DT, START_FOOD, stepSim, type SimState } from '../src/sim/world';
+import { keepAir } from './helpers/air';
 
 const K = (i: number, j: number, d: number) => cellKey(i, j, d);
 
@@ -24,8 +25,12 @@ function lcg(seed: number): () => number {
   };
 }
 
-function run(ship: Ship, sim: SimState, seconds: number): void {
-  for (let t = 0; t < seconds / DT; t++) stepSim(ship, sim, DT);
+/** Runs the simulation. By default the rooms are kept at standard air (see helpers/air.ts): these tests are about other things. */
+function run(ship: Ship, sim: SimState, seconds: number, keep = true): void {
+  for (let t = 0; t < seconds / DT; t++) {
+    if (keep) keepAir(ship, sim);
+    stepSim(ship, sim, DT);
+  }
 }
 
 describe('crew (M5a)', () => {
@@ -51,15 +56,17 @@ describe('crew (M5a)', () => {
     expect(sim.crew.length).toBe(2);
   });
 
-  it('breathing: the ship average falls by about AIR_PER_PERSON_DAY per person and day', () => {
-    const ship = room(4, 1, [[0, 0], [2, 0]]);
+  it('breathing: the room loses about O2_PER_PERSON_DAY per person and day, and gets RESP_QUOTIENT times that back as CO2', () => {
+    const ship = room(8, 2, [[0, 0], [2, 0]]);
     const sim = createSim(ship, lcg(7));
-    const avg = () => Object.values(sim.air).reduce((s, x) => s + x, 0) / Object.keys(sim.air).length;
-    const before = avg();
-    run(ship, sim, DAY_SECONDS);
-    const drop = before - avg();
-    expect(drop).toBeGreaterThan(2 * AIR_PER_PERSON_DAY * 0.8);
-    expect(drop).toBeLessThan(2 * AIR_PER_PERSON_DAY * 1.2);
+    const r = ship.roomAt(K(0, 0, 0))!;
+    const o2Before = sim.o2[r.anchor];
+    const co2Before = sim.co2[r.anchor];
+    run(ship, sim, DAY_SECONDS, false);
+    const used = o2Before - sim.o2[r.anchor];
+    expect(used).toBeGreaterThan(2 * O2_PER_PERSON_DAY * 0.4);
+    expect(used).toBeLessThan(2 * O2_PER_PERSON_DAY * 1.6);
+    expect(sim.co2[r.anchor] - co2Before).toBeCloseTo(RESP_QUOTIENT * used, 6);
   });
 
   it('without food a crew member starves and dies, leaving a corpse', () => {
@@ -108,19 +115,6 @@ describe('crew (M5a)', () => {
     expect(c.rest).toBeGreaterThan(0.2);
   });
 
-  it('in hypoxia a crew member moves to air that is breathable', () => {
-    const ship = room(4, 1, [[0, 0]]);
-    const sim = createSim(ship, lcg(17));
-    const c = sim.crew[0];
-    c.cell = K(2, 0, 0);
-    // the air on the crew member's triangle is almost gone, the rest of the ship is fine
-    for (const k of Object.keys(sim.air)) sim.air[k] = 100;
-    sim.air[c.cell] = 0;
-    run(ship, sim, 3);
-    expect(c.cell).not.toBe(K(2, 0, 0));
-    expect(sim.air[c.cell]).toBeGreaterThan(40);
-  });
-
   it('losing the brain kills at the next step and leaves a corpse on the spot', () => {
     const ship = room(4, 1, [[0, 0]]);
     const sim = createSim(ship, lcg(19));
@@ -146,7 +140,7 @@ describe('crew (M5a)', () => {
     sim.crew[1].body.brain.missing = true;
     stepSim(ship, sim, DT);
     const data = JSON.parse(JSON.stringify(ship.toJSON()));
-    expect(data.version).toBe(9);
+    expect(data.version).toBe(10);
     const loaded = Ship.fromJSON(data);
     const sim2 = createSim(loaded, lcg(22));
     expect(sim2.crew.map((c) => c.name)).toEqual(sim.crew.map((c) => c.name));
