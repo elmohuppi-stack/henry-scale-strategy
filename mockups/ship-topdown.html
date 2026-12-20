@@ -1,8 +1,8 @@
 <!DOCTYPE html>
-<html lang="de">
+<html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Mockup – Raumschiff Draufsicht (Dreiecksraster)</title>
+<title>Mockup – Spaceship top view (triangle grid)</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
   :root { --panel: rgba(14,18,24,.88); --line: rgba(140,160,180,.25); --txt: #d6dde4; --dim: #8b97a3; --acc: #4fd1ff; }
@@ -51,36 +51,36 @@
 <div id="top" class="panel"></div>
 
 <div id="build" class="panel">
-  <h3>Bauen</h3>
-  <button><span class="sw" style="background:#59616a"></span>Boden</button>
-  <button><span class="sw" style="background:#8a929a"></span>Wand</button>
-  <button><span class="sw" style="background:#e0b13a"></span>Tür / Schott</button>
+  <h3>Build</h3>
+  <button><span class="sw" style="background:#59616a"></span>Floor</button>
+  <button><span class="sw" style="background:#8a929a"></span>Wall</button>
+  <button><span class="sw" style="background:#e0b13a"></span>Door / bulkhead</button>
   <hr>
-  <h3>Systeme</h3>
-  <button><span class="sw" style="background:#4fd1ff"></span>Reaktor</button>
-  <button><span class="sw" style="background:#ff8a3d"></span>Antrieb</button>
-  <button><span class="sw" style="background:#5fe08a"></span>Lebenserhaltung</button>
-  <button><span class="sw" style="background:#b48cff"></span>Forschung</button>
-  <button><span class="sw" style="background:#ff5d5d"></span>Verteidigung</button>
+  <h3>Systems</h3>
+  <button><span class="sw" style="background:#4fd1ff"></span>Reactor</button>
+  <button><span class="sw" style="background:#ff8a3d"></span>Propulsion</button>
+  <button><span class="sw" style="background:#5fe08a"></span>Life support</button>
+  <button><span class="sw" style="background:#b48cff"></span>Research</button>
+  <button><span class="sw" style="background:#ff5d5d"></span>Defense</button>
   <hr>
-  <h3>Netze</h3>
-  <button><span class="sw" style="background:#ffd34d"></span>Energieleitung</button>
-  <button><span class="sw" style="background:#6fd6ff"></span>O₂-Rohr</button>
+  <h3>Networks</h3>
+  <button><span class="sw" style="background:#ffd34d"></span>Power line</button>
+  <button><span class="sw" style="background:#6fd6ff"></span>O₂ pipe</button>
 </div>
 
 <div id="info" class="panel"></div>
 
 <div id="log" class="panel">
-  <h3 style="margin:0 0 6px;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim)">Logbuch</h3>
-  <div><b>Tag 14, 06:20</b> – Eisbrocken im Hangar eingeholt (2,4 t).</div>
-  <div><b>Tag 14, 05:02</b> – Recycling: Filter getauscht durch Bo.</div>
-  <div><b>Tag 13, 22:41</b> – Mikrometeorit abgewehrt.</div>
+  <h3 style="margin:0 0 6px;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim)">Ship log</h3>
+  <div><b>Day 14, 06:20</b> – Ice chunk retrieved in the hangar (2.4 t).</div>
+  <div><b>Day 14, 05:02</b> – Recycling: filter replaced by Bo.</div>
+  <div><b>Day 13, 22:41</b> – Micrometeorite deflected.</div>
 </div>
 
 <div id="bottom" class="panel">
   <button data-ov="none" class="on">Normal</button>
-  <button data-ov="power">⚡ Energie</button>
-  <button data-ov="o2">O₂ Sauerstoff</button>
+  <button data-ov="power">⚡ Power</button>
+  <button data-ov="o2">O₂ Oxygen</button>
   <span class="sep"></span>
   <button data-sp="0">❚❚</button>
   <button data-sp="1" class="on">1×</button>
@@ -88,31 +88,31 @@
   <button data-sp="3">3×</button>
 </div>
 <div id="tip"></div>
-<div id="badge">Mockup – keine echte Simulation · Mausrad: Zoom · Ziehen: Verschieben · Klick: Raum</div>
+<div id="badge">Mockup – not a real simulation · Scroll wheel: zoom · Drag: pan · Click: room</div>
 
 <script>
-// ---------- Hilfen ----------
+// ---------- Helpers ----------
 function rng(seed){ return function(){ seed|=0; seed=seed+0x6D2B79F5|0; let t=Math.imul(seed^seed>>>15,1|seed); t=t+Math.imul(t^t>>>7,61|t)^t; return ((t^t>>>14)>>>0)/4294967296; }; }
 
-// ---------- Dreiecksraster ----------
-// Gleichseitige Dreiecke, abwechselnd Spitze oben / unten. Gitterlinien laufen
-// waagerecht und in ±60°: jede Wand ist eine gerade Linie in eine dieser drei Richtungen.
+// ---------- Triangle grid ----------
+// Equilateral triangles, alternating point up / point down. Grid lines run
+// horizontal and at ±60°: every wall is a straight line in one of these three directions.
 const T = 14, HT = T/2, TH = T*Math.sqrt(3)/2, MX = 100, MY = 40, COLS = 142, ROWS = 31;
 const WORLD_W = MX*2 + (COLS+1)*HT, WORLD_H = MY*2 + ROWS*TH;
-const P = (m,j)=>[MX + m*HT, MY + j*TH];               // Gitterpunkt (m, j) → Welt
+const P = (m,j)=>[MX + m*HT, MY + j*TH];               // lattice point (m, j) → world
 const isUp = (c,r)=>((c+r)&1)===0;
 function triPts(c,r){ const x0=MX+c*HT, y=MY+r*TH;
   return isUp(c,r) ? [[x0,y+TH],[x0+HT,y],[x0+T,y+TH]] : [[x0,y],[x0+T,y],[x0+HT,y+TH]]; }
 function cen(c,r){ return [MX+c*HT+HT, MY+r*TH+(isUp(c,r)?2*TH/3:TH/3)]; }
-// Kante 0 = links (schräg), 1 = rechts (schräg), 2 = waagerecht
+// Edge 0 = left (diagonal), 1 = right (diagonal), 2 = horizontal
 function edgePts(c,r,e){ const p=triPts(c,r);
   if(isUp(c,r)) return e===0?[p[0],p[1]]:e===1?[p[1],p[2]]:[p[2],p[0]];
   return e===0?[p[0],p[2]]:e===1?[p[2],p[1]]:[p[0],p[1]]; }
 function nb(c,r,e){ return e===0?[c-1,r]:e===1?[c+1,r]:(isUp(c,r)?[c,r+1]:[c,r-1]); }
 const opp = e=> e===2?2:1-e;
 
-// ---------- Schiffsplan: Räume als Polygone auf Gitterpunkten ----------
-// trap: auf Zeile ja reicht der Raum von m0 bis m1, zur Zeile jb hin wandern die Seiten um s0/s1 pro Zeile.
+// ---------- Ship plan: rooms as polygons on lattice points ----------
+// trap: on row ja the room spans from m0 to m1; toward row jb the sides shift by s0/s1 per row.
 function trap(m0,m1,ja,jb,s0,s1){ const k=Math.abs(jb-ja); return [[m0,ja],[m1,ja],[m1+s1*k,jb],[m0+s0*k,jb]]; }
 const POLY = {
   c: [[21,14],[127,14],[128,15],[127,16],[21,16],[20,15]],
@@ -132,23 +132,23 @@ for(let r=0;r<ROWS;r++) for(let c=0;c<COLS;c++){ const [x,y]=cen(c,r); for(const
 const cell=(c,r)=> (r>=0&&r<ROWS&&c>=0&&c<COLS) ? grid[r][c] : null;
 
 const ROOMS = {
-  B:{name:'Brücke', sys:'Steuerung', floor:'#28303c', acc:'#7fd8ff', base:4, act:6, state:'Aktiv', crew:'Kaya, Juno', o2:99, prio:2, txt:'Kommandokonsolen entlang der Bugfenster, Holotisch, Kapitänssitz. Ohne besetzte Brücke kein Kurswechsel.'},
-  S:{name:'Sensorraum', sys:'Navigation', floor:'#2b3443', acc:'#7fb8ff', base:3, act:8, state:'Aktiv', crew:'Mira', o2:98, prio:3, txt:'Sensorrechner + Antenne an der Außenhülle. Zeigt, was an den Zielen der Sektorkarte wartet.'},
-  R:{name:'Reaktor', sys:'Energie', floor:'#283035', acc:'#4fd1ff', base:0, act:0, gen:120, state:'Aktiv', crew:'Tarek', o2:97, prio:1, txt:'Fusionskern mit Kühlkreislauf. Radiatoren auf der Hülle geben Wärme ab.'},
-  E:{name:'Maschinenraum', sys:'Antrieb', floor:'#38332e', acc:'#ff8a3d', base:5, act:30, state:'Aktiv', crew:'Nils', o2:96, prio:3, txt:'Drei Triebwerke, Düsen müssen am Heck sitzen. Größter Einzelverbraucher.'},
-  Q:{name:'Mannschaftsquartier', sys:'Besatzung', floor:'#36333d', acc:'#d7b6ff', base:2, act:0, state:'Bereitschaft', crew:'—', o2:99, prio:2, txt:'Kojen für 8 Personen, Spinde, Messetisch. Schlaf und Stimmung der Crew.'},
-  M:{name:'Krankenstation', sys:'Heilung', floor:'#3a4045', acc:'#9df5c9', base:2, act:6, state:'Bereitschaft', crew:'Ilse', o2:99, prio:2, txt:'Med-Liegen und Scanner. Behandelt Verletzungen, Dekompression, Strahlung, Krankheiten.'},
-  L:{name:'Labor', sys:'Forschung', floor:'#333845', acc:'#b48cff', base:3, act:10, state:'Bereitschaft', crew:'Ada', o2:98, prio:4, txt:'Forschungsstationen und Probenbehälter. Schaltet Verbesserungen frei.'},
-  W:{name:'Waffensystem', sys:'Verteidigung', floor:'#3a2f2f', acc:'#ff5d5d', base:2, act:25, state:'Bereitschaft', crew:'—', o2:97, prio:3, txt:'Punktverteidigungsgeschütz an der Hülle. Hochfahren aus „Aus“ dauert 20 s.'},
-  A:{name:'Algenzentrum', sys:'Sauerstoff', floor:'#29362f', acc:'#5fe08a', base:6, act:0, state:'Aktiv', crew:'Rui', o2:100, prio:1, txt:'Algentanks wandeln CO₂ und Wasser mit Licht in O₂ und Biomasse um.'},
-  F:{name:'Nahrungsproduktion', sys:'Nahrung', floor:'#30352a', acc:'#c8f06a', base:6, act:0, state:'Aktiv', crew:'—', o2:99, prio:1, txt:'Hydroponik-Beete. Braucht Wasser, Biomasse und Nährstoffe aus dem Recycling.'},
-  H:{name:'Eisverarbeitung + Hangar', sys:'Wasser', floor:'#2a343d', acc:'#8fd3ff', base:4, act:8, state:'Aktiv', crew:'Bo', o2:71, prio:2, txt:'Greifarm holt Eisbrocken durch die Luftschleuse. Schmelzer gewinnt Wasser. O₂ niedrig: Schleuse zyklt gerade.'},
-  Y:{name:'Recycling', sys:'Kreislauf', floor:'#30332c', acc:'#e3c46a', base:5, act:0, state:'Aktiv', crew:'—', o2:94, prio:1, txt:'Gewinnt ~85 % des Wassers zurück, liefert CO₂ und Nährstoffe. Das Leck: Eis muss nachkommen.'},
-  c:{name:'Korridor', sys:'Verbindung', floor:'#25282c', acc:'#4fd1ff', base:1, act:0, state:'Aktiv', crew:'—', o2:97, prio:5, txt:'Hauptgang mit Lichtleisten. Leitungen laufen unter dem Boden.'}
+  B:{name:'Bridge', sys:'Control', floor:'#28303c', acc:'#7fd8ff', base:4, act:6, state:'Active', crew:'Kaya, Juno', o2:99, prio:2, txt:'Command consoles along the bow windows, holo table, captain\'s chair. Without a crewed bridge, no course change.'},
+  S:{name:'Sensor room', sys:'Navigation', floor:'#2b3443', acc:'#7fb8ff', base:3, act:8, state:'Active', crew:'Mira', o2:98, prio:3, txt:'Sensor computer + antenna on the outer hull. Shows what waits at the targets on the sector map.'},
+  R:{name:'Reactor', sys:'Power', floor:'#283035', acc:'#4fd1ff', base:0, act:0, gen:120, state:'Active', crew:'Tarek', o2:97, prio:1, txt:'Fusion core with cooling circuit. Radiators on the hull release the heat.'},
+  E:{name:'Engine room', sys:'Propulsion', floor:'#38332e', acc:'#ff8a3d', base:5, act:30, state:'Active', crew:'Nils', o2:96, prio:3, txt:'Three engines, nozzles must sit at the stern. Largest single consumer.'},
+  Q:{name:'Crew quarters', sys:'Crew', floor:'#36333d', acc:'#d7b6ff', base:2, act:0, state:'Standby', crew:'—', o2:99, prio:2, txt:'Bunks for 8 people, lockers, mess table. Sleep and mood of the crew.'},
+  M:{name:'Sickbay', sys:'Healing', floor:'#3a4045', acc:'#9df5c9', base:2, act:6, state:'Standby', crew:'Ilse', o2:99, prio:2, txt:'Med beds and scanners. Treats injuries, decompression, radiation, diseases.'},
+  L:{name:'Laboratory', sys:'Research', floor:'#333845', acc:'#b48cff', base:3, act:10, state:'Standby', crew:'Ada', o2:98, prio:4, txt:'Research stations and sample containers. Unlocks improvements.'},
+  W:{name:'Weapons system', sys:'Defense', floor:'#3a2f2f', acc:'#ff5d5d', base:2, act:25, state:'Standby', crew:'—', o2:97, prio:3, txt:'Point-defense gun on the hull. Powering up from "Off" takes 20 s.'},
+  A:{name:'Algae center', sys:'Oxygen', floor:'#29362f', acc:'#5fe08a', base:6, act:0, state:'Active', crew:'Rui', o2:100, prio:1, txt:'Algae tanks convert CO₂ and water into O₂ and biomass using light.'},
+  F:{name:'Food production', sys:'Food', floor:'#30352a', acc:'#c8f06a', base:6, act:0, state:'Active', crew:'—', o2:99, prio:1, txt:'Hydroponic beds. Needs water, biomass and nutrients from recycling.'},
+  H:{name:'Ice processing + hangar', sys:'Water', floor:'#2a343d', acc:'#8fd3ff', base:4, act:8, state:'Active', crew:'Bo', o2:71, prio:2, txt:'Grabber arm pulls ice chunks through the airlock. Melter yields water. O₂ low: airlock is cycling right now.'},
+  Y:{name:'Recycling', sys:'Cycle', floor:'#30332c', acc:'#e3c46a', base:5, act:0, state:'Active', crew:'—', o2:94, prio:1, txt:'Recovers ~85 % of the water, supplies CO₂ and nutrients. The leak: ice must keep coming in.'},
+  c:{name:'Corridor', sys:'Connection', floor:'#25282c', acc:'#4fd1ff', base:1, act:0, state:'Active', crew:'—', o2:97, prio:5, txt:'Main passage with light strips. Cables run under the floor.'}
 };
-function load(k){ const m=ROOMS[k]; return m.state==='Aktiv' ? m.base+m.act : m.state==='Bereitschaft' ? m.base : 0; }
+function load(k){ const m=ROOMS[k]; return m.state==='Active' ? m.base+m.act : m.state==='Standby' ? m.base : 0; }
 
-// ---------- Räume: Zellen, Mitte, Türen ----------
+// ---------- Rooms: cells, center, doors ----------
 const info={};
 for(let r=0;r<ROWS;r++) for(let c=0;c<COLS;c++){ const k=grid[r][c]; if(!k) continue; (info[k]||(info[k]={cells:[]})).cells.push([c,r]); }
 for(const k in info){ const o=info[k]; let sx=0,sy=0; for(const [c,r] of o.cells){ const [x,y]=cen(c,r); sx+=x; sy+=y; }
@@ -163,7 +163,7 @@ for(const k in info){ if(k==='c') continue;
   cand.sort((a,b)=>a[3]-b[3]);
   const picks = info[k].cells.length>150 ? [Math.floor(cand.length*0.3), Math.floor(cand.length*0.7)] : [cand.length>>1];
   for(const p of picks) if(cand[p]) addDoor(cand[p][0],cand[p][1],cand[p][2]); }
-{ let bd=1e9; const [ax]=P(51,27); // Luftschleuse unten im Hangar
+{ let bd=1e9; const [ax]=P(51,27); // airlock at the bottom of the hangar
   for(const [c,r] of info.H.cells){ if(!isUp(c,r)) continue; const [c2,r2]=nb(c,r,2); if(cell(c2,r2)!==null) continue;
     const d=Math.abs(cen(c,r)[0]-ax); if(d<bd){ bd=d; airlock=[c,r,2]; } } }
 function canMove(c,r,e){ const a=cell(c,r); const [c2,r2]=nb(c,r,e); const b=cell(c2,r2); if(!b) return null; return (a===b||doors.has(ek(c,r,e))) ? [c2,r2] : null; }
@@ -171,7 +171,7 @@ function path(from,to){ const key=p=>p[0]+','+p[1]; const prev={[key(from)]:null
   while(q.length){ const p=q.shift(); if(p[0]===to[0]&&p[1]===to[1]) break; for(let e=0;e<3;e++){ const n=canMove(p[0],p[1],e); if(n&&!(key(n) in prev)){ prev[key(n)]=p; q.push(n);} } }
   const out=[]; let p=to; while(p){ out.unshift(p); p=prev[key(p)]; } return out; }
 
-// ---------- Statische Ebene (Schiff) vorrendern ----------
+// ---------- Pre-render the static layer (ship) ----------
 const K=3;
 const ship=document.createElement('canvas'); ship.width=WORLD_W*K; ship.height=WORLD_H*K;
 const g=ship.getContext('2d'); g.scale(K,K); g.lineJoin='round'; g.lineCap='round';
@@ -187,21 +187,21 @@ function asteroid(ctx,x,y,rad,col,seed){ const rn=rng(seed); ctx.beginPath(); co
   ctx.fillStyle=gr; ctx.fill(); ctx.strokeStyle='rgba(0,0,0,.4)'; ctx.lineWidth=0.8; ctx.stroke();
   for(let i=0;i<4;i++){ ctx.beginPath(); ctx.arc(x+(rn()-0.5)*rad, y+(rn()-0.5)*rad, rad*0.12*(0.5+rn()), 0, 7); ctx.fillStyle='rgba(0,0,0,.18)'; ctx.fill(); } }
 
-const NOZZLES=[[10,9],[4,15],[10,21]]; // Gitterpunkte am Heck
-// Radiatoren über dem Reaktor
+const NOZZLES=[[10,9],[4,15],[10,21]]; // lattice points at the stern
+// Radiators above the reactor
 for(let i=0;i<4;i++){ const [x,y]=P(32.2+i*3.1,1.1); g.fillStyle='#3d4650'; g.fillRect(x+6,y+24,3,P(0,4)[1]-y-24);
   const gr=g.createLinearGradient(x,y,x+15,y); gr.addColorStop(0,'#8c96a1'); gr.addColorStop(1,'#5d6670'); g.fillStyle=gr; g.fillRect(x,y,15,26);
   g.strokeStyle='rgba(0,0,0,.35)'; g.lineWidth=0.6; for(let j=1;j<6;j++){ g.beginPath(); g.moveTo(x,y+j*4.3); g.lineTo(x+15,y+j*4.3); g.stroke(); } }
-// Triebwerksdüsen
+// Engine nozzles
 for(const [m,j] of NOZZLES){ const [bx,y]=P(m,j); const x=bx-4;
   g.beginPath(); g.moveTo(x+6,y-8); g.lineTo(x-16,y-13); g.lineTo(x-16,y+13); g.lineTo(x+6,y+8); g.closePath();
   const gr=g.createLinearGradient(0,y-13,0,y+13); gr.addColorStop(0,'#4a525b'); gr.addColorStop(0.5,'#9aa3ad'); gr.addColorStop(1,'#3a4048'); g.fillStyle=gr; g.fill();
   g.strokeStyle='#1b1f24'; g.lineWidth=1; g.stroke(); }
-// Sensorschüssel
+// Sensor dish
 { const [x,y]=P(116.5,6.2); g.fillStyle='#4a525b'; g.fillRect(x-2,y+6,4,P(0,8)[1]-y-6);
   g.beginPath(); g.arc(x,y,10,0,7); const gr=g.createRadialGradient(x-3,y-3,1,x,y,10); gr.addColorStop(0,'#e5ebf0'); gr.addColorStop(1,'#7d8792'); g.fillStyle=gr; g.fill();
   g.strokeStyle='#1b1f24'; g.lineWidth=1; g.stroke(); g.beginPath(); g.arc(x,y,2,0,7); g.fillStyle='#3a4048'; g.fill(); }
-// Geschützturm
+// Gun turret
 { const [x,y]=P(33,24.7); g.save(); g.translate(x,y); g.rotate(0.5); g.fillStyle='#585f67'; g.fillRect(0,-2.5,26,5); g.fillStyle='#2a2f35'; g.fillRect(22,-3,5,6); g.restore();
   g.beginPath(); g.arc(x,y,9,0,7); g.fillStyle='#6b737b'; g.fill(); g.strokeStyle='#1b1f24'; g.lineWidth=1.2; g.stroke(); g.beginPath(); g.arc(x,y,4,0,7); g.fillStyle='#3a1f1f'; g.fill(); }
 asteroid(g,...P(52,30.3),18,'#8c99a8',3);
@@ -209,11 +209,11 @@ asteroid(g,...P(80,29.2),8,'#7d746a',9);
 asteroid(g,...P(116,26),6,'#6e6a66',12);
 asteroid(g,...P(98,1.8),7,'#7b7670',21);
 
-// Schatten
+// Shadows
 g.save(); g.shadowColor='rgba(0,0,0,.85)'; g.shadowBlur=26; g.shadowOffsetX=8; g.shadowOffsetY=10; g.fillStyle='#111';
 for(const k in POLYW){ g.beginPath(); POLYW[k].forEach(([x,y],i)=>i?g.lineTo(x,y):g.moveTo(x,y)); g.closePath(); g.fill(); } g.restore();
 
-// Böden aus Dreiecksplatten
+// Floors made of triangular plates
 const fr=rng(42);
 for(const k in info){ const m=ROOMS[k];
   for(const [c,r] of info[k].cells){ const col=shade(m.floor,(fr()-0.5)*0.06);
@@ -221,12 +221,12 @@ for(const k in info){ const m=ROOMS[k];
     triPath(g,c,r,0.8); g.strokeStyle='rgba(255,255,255,.05)'; g.lineWidth=0.6; g.stroke();
     if(k==='c'||k==='H'||k==='E'){ triPath(g,c,r,0.42); g.strokeStyle='rgba(0,0,0,.2)'; g.lineWidth=0.5; g.stroke(); }
   } }
-// Hangar-Markierung
+// Hangar marking
 { const [x0,y0]=P(40,24), [x1,y1]=P(62,26.6); g.save(); g.beginPath(); g.rect(x0,y0,x1-x0,y1-y0); g.clip();
   g.strokeStyle='rgba(224,177,58,.22)'; g.lineWidth=3; for(let x=x0-40;x<x1+40;x+=10){ g.beginPath(); g.moveTo(x,y1); g.lineTo(x+34,y0); g.stroke(); } g.restore();
   g.strokeStyle='rgba(224,177,58,.5)'; g.lineWidth=0.8; g.strokeRect(x0,y0,x1-x0,y1-y0); }
 
-// ---------- Möbel & Maschinen ----------
+// ---------- Furniture & machines ----------
 function console_(x,y,w,h,col,rot=0){ g.save(); g.translate(x,y); g.rotate(rot); rr(g,-w/2,-h/2,w,h,1.5); g.fillStyle='#4b535c'; g.fill();
   g.strokeStyle='#1d2126'; g.lineWidth=0.7; g.stroke(); rr(g,-w/2+1.5,-h/2+1.2,w-3,h*0.45,1); g.fillStyle=col; g.globalAlpha=0.85; g.fill(); g.restore(); }
 function chair(x,y,rot=0){ g.save(); g.translate(x,y); g.rotate(rot); rr(g,-3,-3,6,6,2); g.fillStyle='#232a31'; g.fill(); rr(g,-3,2,6,1.8,1); g.fillStyle='#5a646e'; g.fill(); g.restore(); }
@@ -239,60 +239,60 @@ function tank(x,y,rad,c1,c2){ g.beginPath(); g.arc(x,y,rad+1.5,0,7); g.fillStyle
 function pipe(pts,col='#6b737b',w=1.6){ g.beginPath(); pts.forEach(([x,y],i)=>i?g.lineTo(x,y):g.moveTo(x,y)); g.strokeStyle='#1d2126'; g.lineWidth=w+1.2; g.stroke(); g.strokeStyle=col; g.lineWidth=w; g.stroke(); }
 function bench(m0,m1,j,col){ const [x0,y]=P(m0,j), [x1]=P(m1,j); rr(g,x0,y-4,x1-x0,8,1.5); g.fillStyle=col; g.fill(); g.strokeStyle='#1d2126'; g.lineWidth=0.6; g.stroke(); return [x0,x1,y]; }
 
-// Positionen der animierten Teile
+// Positions of the animated parts
 const CORE=P(38,9.6), RADAR=P(116,11.6), SPHERE=P(120,18.4), HOLO=P(131,15);
 const ALGAE=[]; for(const j of [7,11.6]) for(const m of [74.5,78.5,82.5,86.5]) ALGAE.push(P(m,j));
 
-// Reaktor
+// Reactor
 { const [x,y]=CORE; for(const [m,j] of [[31,6],[45,6],[27,12.6],[49,12.6]]){ const p=P(m,j); pipe([p,[x,y]],'#56707c',2.2); tank(...p,4.5,'#9fb4c0','#44535c'); }
   g.beginPath(); g.arc(x,y,19,0,7); g.fillStyle='#3d454d'; g.fill(); g.strokeStyle='#1d2126'; g.lineWidth=1; g.stroke();
   for(let i=0;i<12;i++){ const a=i/12*Math.PI*2; g.beginPath(); g.moveTo(x+Math.cos(a)*14,y+Math.sin(a)*14); g.lineTo(x+Math.cos(a)*18.5,y+Math.sin(a)*18.5); g.strokeStyle='#596470'; g.lineWidth=1.2; g.stroke(); }
   g.beginPath(); g.arc(x,y,13,0,7); g.fillStyle='#15202a'; g.fill();
   const [cx,cy]=P(33,13.4); console_(cx,cy,14,6,'#4fd1ff'); chair(cx,cy-7,Math.PI); }
-// Maschinenraum
+// Engine room
 { for(const [m,j] of NOZZLES){ const [x0,y]=P(m-1,j), [x1]=P(m+11,j); rr(g,x0,y-7,x1-x0,14,6);
     const gr=g.createLinearGradient(0,y-7,0,y+7); gr.addColorStop(0,'#5d666f'); gr.addColorStop(0.5,'#a3acb5'); gr.addColorStop(1,'#4a525a'); g.fillStyle=gr; g.fill(); g.strokeStyle='#1d2126'; g.lineWidth=0.8; g.stroke();
     for(let i=1;i<5;i++){ const xx=x0+(x1-x0)*i/5; g.beginPath(); g.moveTo(xx,y-7); g.lineTo(xx,y+7); g.strokeStyle='rgba(0,0,0,.3)'; g.lineWidth=0.7; g.stroke(); } }
   console_(...P(22.5,10.2),6,12,'#ff8a3d'); console_(...P(22.5,19.8),6,12,'#ff8a3d');
   crate(...P(19,12.4),6,'#6b5a3a'); crate(...P(19,17.6),6,'#6b5a3a'); }
-// Brücke: Konsolen folgen den schrägen Bugfenstern
+// Bridge: consoles follow the slanted bow windows
 { for(const j of [10,12,18,20]){ const top=j<15; const m = top ? 131+(j-8)-2.6 : 138-(j-15)-2.6; const a = top ? Math.PI/6 : -Math.PI/6;
     const [x,y]=P(m,j); console_(x,y,6,12,'#7fd8ff',a); chair(x-7,y,-Math.PI/2); }
   const [hx,hy]=HOLO; g.beginPath(); g.arc(hx,hy,8,0,7); g.fillStyle='#3a434d'; g.fill(); g.strokeStyle='#1d2126'; g.lineWidth=0.7; g.stroke();
   g.beginPath(); g.arc(hx,hy,5.5,0,7); g.fillStyle='rgba(127,216,255,.25)'; g.fill(); chair(...P(134.6,15),Math.PI/2); }
-// Sensorraum
+// Sensor room
 { for(let i=0;i<4;i++){ const [x,y]=P(112+i*2.6,9.2); rr(g,x-4,y-3,8,7,1); g.fillStyle='#2a3038'; g.fill(); g.strokeStyle='#1d2126'; g.lineWidth=0.6; g.stroke();
     for(let j=0;j<3;j++){ g.fillStyle=j%2?'#7fb8ff':'#5fe08a'; g.fillRect(x-2.5+j*2.2,y-1.5,1.2,1.2);} }
   const [x,y]=RADAR; g.beginPath(); g.arc(x,y,12,0,7); g.fillStyle='#16202b'; g.fill(); g.strokeStyle='#4c6276'; g.lineWidth=1; g.stroke();
   for(const rad of [4,8]){ g.beginPath(); g.arc(x,y,rad,0,7); g.strokeStyle='rgba(127,184,255,.3)'; g.lineWidth=0.5; g.stroke(); }
   const [cx,cy]=P(109,13.3); console_(cx,cy,12,6,'#7fb8ff'); chair(cx,cy-7,Math.PI); }
-// Quartier
+// Crew quarters
 { const cols=['#55688a','#6a5588','#55887a','#886a55','#6a7a55'];
   for(let i=0;i<5;i++) bed(...P(92+i*4,6.8),cols[i]);
   const [tx,ty]=P(101,10); rr(g,tx-12,ty-4,24,9,2); g.fillStyle='#5a4b3d'; g.fill(); g.strokeStyle='#1d2126'; g.lineWidth=0.6; g.stroke();
   for(let i=-1;i<=1;i++){ chair(tx+i*8,ty-8,0); chair(tx+i*8,ty+9,Math.PI); }
   for(let i=0;i<4;i++){ const [x,y]=P(98.2+i*1.2,13.2); g.fillStyle='#4a525b'; g.fillRect(x-2.5,y-2.5,5,5); g.strokeStyle='#1d2126'; g.strokeRect(x-2.5,y-2.5,5,5); } }
-// Krankenstation
+// Sickbay
 { for(let i=0;i<3;i++){ const [x,y]=P(91+i*4,21); bed(x,y,'#9cc7d8'); g.fillStyle='#ff5d5d'; g.fillRect(x-1,y+2,2,6); g.fillRect(x-3,y+4,6,2); }
   const [x,y]=P(95,18); g.beginPath(); g.arc(x,y,8,0,7); g.strokeStyle='rgba(157,245,201,.6)'; g.lineWidth=2; g.stroke();
   rr(g,x-3,y-6,6,12,2); g.fillStyle='#dfe4ea'; g.fill(); }
-// Labor
+// Laboratory
 { for(const [m0,m1,j] of [[102,116,17.3],[104,116,19.8]]){ const [x0,x1,y]=bench(m0,m1,j,'#d5dbe1');
     for(let i=0;i*9.5<x1-x0-6;i++){ g.beginPath(); g.arc(x0+5+i*9.5,y,1.8,0,7); g.fillStyle=['#b48cff','#5fe08a','#7fd8ff','#ffd34d'][i%4]; g.fill(); } }
   const [sx,sy]=SPHERE; g.beginPath(); g.arc(sx,sy,10,0,7); g.fillStyle='#3a3550'; g.fill(); g.strokeStyle='#1d2126'; g.stroke();
   console_(...P(113,21.3),12,5,'#b48cff'); }
-// Waffen
+// Weapons
 { crate(...P(25.5,17.4),7,'#5b3a3a'); crate(...P(25.5,18.6),7,'#5b3a3a'); crate(...P(27.6,17.4),7,'#5b3a3a');
   const [cx,cy]=P(37,19.5); console_(cx,cy,12,6,'#ff5d5d'); chair(cx,cy-7,0);
   const [x,y]=P(33,22.3); g.beginPath(); g.arc(x,y,7,0,7); g.fillStyle='#4a5058'; g.fill(); g.strokeStyle='#1d2126'; g.stroke(); }
-// Algenzentrum
+// Algae center
 { pipe([P(67,9.3),P(93,9.3)],'#56707c',2);
   for(const m of [74.5,78.5,82.5,86.5]) pipe([P(m,7),P(m,11.6)],'#56707c',1.4);
   for(const [x,y] of ALGAE) tank(x,y,8,'#7dff9e','#145a2c'); }
-// Nahrung (Hydroponik): Beete werden zum schmalen Ende hin kürzer
+// Food (hydroponics): beds get shorter toward the narrow end
 { const fr2=rng(5); for(const [m0,m1,j] of [[60,88,17.2],[62,86,19.2],[64,84,21.2],[66,82,23.2]]){ const [x0,x1,y]=bench(m0,m1,j,'#3b2f26');
     for(let x=x0+3;x<x1-2;x+=4.2){ g.beginPath(); g.arc(x+fr2()*0.8,y+(fr2()-0.5)*2,1.7+fr2()*0.8,0,7); g.fillStyle=fr2()<0.15?'#e8d36a':shade('#4fae4a',(fr2()-0.5)*0.4); g.fill(); } } }
-// Eisverarbeitung / Hangar
+// Ice processing / hangar
 { tank(...P(48.5,17.6),6.5,'#c8ecff','#2b6c94'); tank(...P(52.5,17.6),6.5,'#c8ecff','#2b6c94');
   const [mx,my]=P(56,20.4); rr(g,mx-12,my-7,24,14,2); g.fillStyle='#5a6670'; g.fill(); g.strokeStyle='#1d2126'; g.lineWidth=0.7; g.stroke();
   g.fillStyle='rgba(255,138,61,.6)'; g.fillRect(mx-8,my-3,16,3);
@@ -305,10 +305,10 @@ const ALGAE=[]; for(const j of [7,11.6]) for(const m of [74.5,78.5,82.5,86.5]) A
   const [x0,y]=P(54,11), [x1]=P(64,11); rr(g,x0,y-3.5,x1-x0,7,1); g.fillStyle='#2b2f34'; g.fill();
   g.save(); g.clip(); g.strokeStyle='rgba(255,255,255,.12)'; g.lineWidth=1; for(let x=x0;x<x1;x+=4){ g.beginPath(); g.moveTo(x,y-3.5); g.lineTo(x+3,y+3.5); g.stroke(); } g.restore();
   for(const m of [56.5,59,61.5]) crate(...P(m,13.1),6,'#5a5a44'); }
-// Lichtleisten im Korridor
+// Light strips in the corridor
 for(let m=24;m<126;m+=4){ for(const j of [14.25,15.75]){ const [x,y]=P(m,j); g.fillStyle='rgba(79,209,255,.35)'; g.fillRect(x-2,y-0.6,4,1.2); } }
 
-// ---------- Wände, Hülle, Türen ----------
+// ---------- Walls, hull, doors ----------
 const hullEdges=[];
 for(const k in info) for(const [c,r] of info[k].cells) for(let e=0;e<3;e++){
   const [c2,r2]=nb(c,r,e), n=cell(c2,r2), [a,b]=edgePts(c,r,e);
@@ -324,7 +324,7 @@ function drawDoor(c,r,e,col){ const [a,b]=edgePts(c,r,e); const mx=(a[0]+b[0])/2
 for(const d of doors){ const [c,r,e]=d.split(',').map(Number); if(cell(c,r)==='c') continue; drawDoor(c,r,e,'#e0b13a'); }
 if(airlock) drawDoor(...airlock,'#ff6a3d');
 
-// ---------- Hintergrund ----------
+// ---------- Background ----------
 const bg=document.createElement('canvas'); let bgx;
 function makeBg(W,H){ bg.width=W*1.3; bg.height=H*1.3; bgx=bg.getContext('2d'); const BW=bg.width, BH=bg.height;
   const gr=bgx.createLinearGradient(0,0,BW,BH); gr.addColorStop(0,'#04060b'); gr.addColorStop(1,'#070a12'); bgx.fillStyle=gr; bgx.fillRect(0,0,BW,BH);
@@ -356,13 +356,13 @@ function tickCrew(m){
   const opts=[]; for(let e=0;e<3;e++){ const n=canMove(m.c,m.r,e); if(n && cell(...n)===cell(m.c,m.r)) opts.push(n); }
   if(opts.length){ const n=opts[Math.floor(cr()*opts.length)]; m.c=n[0]; m.r=n[1]; } }
 
-// ---------- Overlay-Leitungen ----------
+// ---------- Overlay lines ----------
 function smooth(route){ const p=route.map(([c,r])=>cen(c,r)); for(let it=0;it<3;it++) for(let i=1;i<p.length-1;i++) p[i]=[(p[i-1][0]+p[i][0]*2+p[i+1][0])/4,(p[i-1][1]+p[i][1]*2+p[i+1][1])/4]; return p; }
 const powerRoutes={}, o2Routes={};
 for(const k in info){ if(k==='c'||k==='R') continue; powerRoutes[k]=smooth(path(info.R.mid,info[k].mid)); }
 for(const k in info){ if(k==='c'||k==='A') continue; o2Routes[k]=smooth(path(info.A.mid,info[k].mid)); }
 
-// ---------- Darstellung ----------
+// ---------- Rendering ----------
 const cv=document.getElementById('c'), ctx=cv.getContext('2d');
 let W,H,DPR, view={s:1,x:0,y:0}, overlay='none', speed=1, hover=null, sel='A', time=0;
 function resize(){ DPR=window.devicePixelRatio||1; W=innerWidth; H=innerHeight; cv.width=W*DPR; cv.height=H*DPR; cv.style.width=W+'px'; cv.style.height=H+'px';
@@ -399,7 +399,7 @@ function frame(ts){
     ctx.fillStyle='rgba(4,8,14,.62)'; for(const k in info) for(const [c,r] of info[k].cells){ triPath(ctx,c,r,1.04); ctx.fill(); }
     ctx.lineJoin='round'; ctx.lineCap='round';
     if(overlay==='power'){
-      for(const k in info){ const m=ROOMS[k]; ctx.fillStyle = k==='R'?'rgba(79,209,255,.28)': m.state==='Aktiv'?'rgba(255,211,77,.20)':'rgba(140,150,160,.14)';
+      for(const k in info){ const m=ROOMS[k]; ctx.fillStyle = k==='R'?'rgba(79,209,255,.28)': m.state==='Active'?'rgba(255,211,77,.20)':'rgba(140,150,160,.14)';
         for(const [c,r] of info[k].cells){ triPath(ctx,c,r,0.92); ctx.fill(); } }
       for(const k in powerRoutes){ const l=load(k); line(powerRoutes[k]); ctx.setLineDash([]); ctx.strokeStyle='rgba(0,0,0,.6)'; ctx.lineWidth=3.5+l*0.09; ctx.stroke();
         ctx.strokeStyle=l>0?'#ffd34d':'#77808a'; ctx.lineWidth=1.5+l*0.09; ctx.setLineDash([5,4]); ctx.lineDashOffset=-time*20; ctx.stroke(); }
@@ -433,15 +433,15 @@ function frame(ts){
 
 // ---------- UI ----------
 function renderTop(){ const used=Object.keys(ROOMS).reduce((s,k)=>s+load(k),0); const day=14+Math.floor((time/60+6.3)/24), hr=(time/60+6.3)%24;
-  const res=[['⚡ Energie',`${used} / 120 MW`,used/120,'#ffd34d'],['O₂','96.4 %',0.96,'#6fd6ff'],['💧 Wasser','2 340 L',0.58,'#8fd3ff'],['🌱 Nahrung','18 Tage',0.62,'#c8f06a'],['👥 Crew','9 / 9',1,'#e8eef4']];
+  const res=[['⚡ Power',`${used} / 120 MW`,used/120,'#ffd34d'],['O₂','96.4 %',0.96,'#6fd6ff'],['💧 Water','2,340 L',0.58,'#8fd3ff'],['🌱 Food','18 days',0.62,'#c8f06a'],['👥 Crew','9 / 9',1,'#e8eef4']];
   document.getElementById('top').innerHTML = res.map(([n,v,p,c])=>`<div class="res"><small>${n}</small><b>${v}</b><span class="bar"><i style="width:${p*100}%;background:${c}"></i></span></div>`).join('')
-    + `<div class="res"><small>Tag</small><b>${day}, ${String(Math.floor(hr)).padStart(2,'0')}:${String(Math.floor(hr%1*60)).padStart(2,'0')}</b></div>`; }
+    + `<div class="res"><small>Day</small><b>${day}, ${String(Math.floor(hr)).padStart(2,'0')}:${String(Math.floor(hr%1*60)).padStart(2,'0')}</b></div>`; }
 function renderInfo(){ const m=ROOMS[sel]; const n=info[sel].cells.length;
-  const rows = sel==='R' ? [['Leistung','120 MW'],['Auslastung',`${Object.keys(ROOMS).reduce((s,k)=>s+load(k),0)} MW`],['Batterie','164 / 200 MWs']]
-                         : [['Grundlast',`${m.base} MW`],['Aktivlast',m.act?`+${m.act} MW`:'–'],['Verbrauch jetzt',`${load(sel)} MW`],['Priorität',m.prio]];
-  rows.push(['Größe',`${n} Felder`],['Sauerstoff',`${m.o2} %`],['Crew',m.crew]);
-  const states = sel==='c' ? '' : `<div class="state">${['Aus','Bereitschaft','Aktiv'].map(s=>`<span class="${s===m.state?'on':''}" style="${s===m.state?`background:${m.acc};border-color:${m.acc}`:''}">${s}</span>`).join('')}</div>`;
-  document.getElementById('info').innerHTML = `<h3>Raum</h3><div class="name" style="color:${m.acc}">${m.name}</div><div class="sys">System: ${m.sys}</div>
+  const rows = sel==='R' ? [['Output','120 MW'],['Load',`${Object.keys(ROOMS).reduce((s,k)=>s+load(k),0)} MW`],['Battery','164 / 200 MWs']]
+                         : [['Base load',`${m.base} MW`],['Active load',m.act?`+${m.act} MW`:'–'],['Current draw',`${load(sel)} MW`],['Priority',m.prio]];
+  rows.push(['Size',`${n} cells`],['Oxygen',`${m.o2} %`],['Crew',m.crew]);
+  const states = sel==='c' ? '' : `<div class="state">${['Off','Standby','Active'].map(s=>`<span class="${s===m.state?'on':''}" style="${s===m.state?`background:${m.acc};border-color:${m.acc}`:''}">${s}</span>`).join('')}</div>`;
+  document.getElementById('info').innerHTML = `<h3>Room</h3><div class="name" style="color:${m.acc}">${m.name}</div><div class="sys">System: ${m.sys}</div>
     <table>${rows.map(([a,b])=>`<tr><td>${a}</td><td>${b}</td></tr>`).join('')}</table>${states}<p>${m.txt}</p>`; }
 renderInfo();
 
@@ -459,7 +459,7 @@ addEventListener('mouseup',()=>{ cv.classList.remove('drag'); if(drag && !drag.m
 addEventListener('mousemove',e=>{
   if(drag){ const dx=e.clientX-drag.x, dy=e.clientY-drag.y; if(Math.abs(dx)+Math.abs(dy)>4) drag.moved=true; view.x=drag.vx+dx; view.y=drag.vy+dy; }
   hover=pixToTri((e.clientX-view.x)/view.s,(e.clientY-view.y)/view.s); const k=cell(...hover);
-  if(k && e.target===cv){ tip.style.display='block'; tip.style.left=(e.clientX+14)+'px'; tip.style.top=(e.clientY+12)+'px'; tip.textContent=`${ROOMS[k].name} · Feld (${hover[0]}, ${hover[1]})`; } else tip.style.display='none'; });
+  if(k && e.target===cv){ tip.style.display='block'; tip.style.left=(e.clientX+14)+'px'; tip.style.top=(e.clientY+12)+'px'; tip.textContent=`${ROOMS[k].name} · Cell (${hover[0]}, ${hover[1]})`; } else tip.style.display='none'; });
 cv.addEventListener('wheel',e=>{ e.preventDefault(); const f=Math.exp(-e.deltaY*0.0015), ns=Math.max(0.5,Math.min(5,view.s*f));
   view.x=e.clientX-(e.clientX-view.x)*ns/view.s; view.y=e.clientY-(e.clientY-view.y)*ns/view.s; view.s=ns; },{passive:false});
 

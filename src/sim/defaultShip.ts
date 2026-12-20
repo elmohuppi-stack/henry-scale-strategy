@@ -1,4 +1,4 @@
-// Beispielschiff aus dem Mockup: Räume als Polygone auf Gitterpunkten (m, j).
+// Example ship from the mockup: rooms as polygons on lattice points (m, j).
 
 import { cellKey, cellsInPolygon, centroid, EDGE_INDICES, edgeKey, edgeWorld, type Lattice, neighbor, parseCell } from './grid';
 import { Ship } from './ship';
@@ -8,7 +8,7 @@ function trap(m0: number, m1: number, ja: number, jb: number, s0: number, s1: nu
   return [[m0, ja], [m1, ja], [m1 + s1 * k, jb], [m0 + s0 * k, jb]];
 }
 
-/** Raumname → Polygon. Der Korridor heißt "c". */
+/** Room name → polygon. The corridor is called "c". */
 export const DEFAULT_LAYOUT: Record<string, Lattice[]> = {
   c: [[21, 14], [127, 14], [128, 15], [127, 16], [21, 16], [20, 15]],
   E: [[13, 6], [29, 6], [21, 14], [20, 15], [21, 16], [28, 23], [12, 23], [4, 15]],
@@ -25,7 +25,7 @@ export const DEFAULT_LAYOUT: Record<string, Lattice[]> = {
   B: [[121, 8], [131, 8], [138, 15], [131, 22], [121, 22], [127, 16], [128, 15], [127, 14]],
 };
 
-/** Raum, Maschinentyp, Anzahl: was im Beispielschiff platziert wird. */
+/** Room, machine type, count: what gets placed in the example ship. */
 const ROOM_MACHINES: [string, string, number][] = [
   ['B', 'konsole', 2],
   ['S', 'sensor', 2],
@@ -49,13 +49,13 @@ export function createDefaultShip(): Ship {
   }
   const ship = new Ship();
   for (const k of label.keys()) ship.setFloor(...parseCell(k), true);
-  // Start: ein durchgehendes Kabel- und Rohrnetz über alle Felder
+  // Start: one continuous cable and pipe network across all cells
   for (const k of label.keys()) {
     ship.setCable(k, true);
     ship.setPipe(k, true);
   }
 
-  // Wände zwischen verschiedenen Räumen, Türen zum Korridor
+  // Walls between different rooms, doors to the corridor
   const toCorridor = new Map<string, { edge: string; x: number }[]>();
   for (const [k, name] of label) {
     const [c, r] = parseCell(k);
@@ -79,7 +79,7 @@ export function createDefaultShip(): Ship {
     for (const i of picks) ship.setDoor(list[i].edge, true);
   }
 
-  // Maschinen: pro Raum die Felder nach Abstand zur Raummitte, bis die Anzahl erreicht ist
+  // Machines: per room, cells sorted by distance from the room center, until the count is reached
   for (const [name, type, count] of ROOM_MACHINES) {
     const cells = [...label].filter(([, n]) => n === name).map(([k]) => k);
     let sx = 0, sy = 0;
@@ -97,7 +97,7 @@ export function createDefaultShip(): Ship {
   return ship;
 }
 
-/** Mittelpunkt des Beispielschiffs (für die Kamera). */
+/** Center of the example ship (for the camera). */
 export function defaultShipCenter(): [number, number] {
   const [x1] = centroid(4, 15), [x2] = centroid(136, 15);
   return [(x1 + x2) / 2, centroid(70, 15)[1]];

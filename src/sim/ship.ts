@@ -1,19 +1,19 @@
-// Schiffsmodell: Bodenfelder, Wände, Türen, Maschinen, Leitungen und Rohre auf dem Dreiecksraster.
-// Regeln:
-//  - Hülle = jede Kante mit Boden auf genau einer Seite (automatisch, nicht gespeichert).
-//  - Wände und Türen gibt es nur auf Innenkanten (Boden auf beiden Seiten),
-//    und nie zwischen zwei Feldern derselben Maschine.
-//  - Räume = zusammenhängende Bodenfelder, getrennt durch Wände und Türen.
-//  - Maschinen liegen vollständig auf Boden, im selben Raum, ohne Überlappung.
-//  - Raumtyp = Typ der häufigsten Maschine im Raum ("Leer", wenn keine da ist).
-//  - Leitungen (Energie) und Rohre (Sauerstoff) liegen auf Bodenfeldern.
+// Ship model: floor cells, walls, doors, machines, cables and pipes on the triangle grid.
+// Rules:
+//  - Hull = every edge with floor on exactly one side (automatic, not stored).
+//  - Walls and doors only exist on interior edges (floor on both sides),
+//    and never between two cells of the same machine.
+//  - Rooms = connected floor cells, separated by walls and doors.
+//  - Machines lie entirely on floor, in the same room, without overlap.
+//  - Room type = type of the most common machine in the room ("Empty" if there is none).
+//  - Cables (power) and pipes (oxygen) lie on floor cells.
 
 import { cellEdges, cellKey, EDGE_INDICES, edgeCells, edgeKey, neighbor, parseCell } from './grid';
 import { MACHINES, machineCells, type MachineState } from './machines';
 
 export const SHIP_FORMAT = 'raumschiff-dreieck';
 
-/** Maschine im Speicherformat: [Anker, Typ, Blickrichtung 0–5, Zustand] */
+/** Machine in the save format: [anchor, type, facing 0–5, state] */
 export type MachineRecord = [string, string, number, MachineState];
 
 export interface ShipData {
@@ -31,11 +31,11 @@ export interface Room {
   id: number;
   cells: string[];
   doors: string[];
-  /** Stabiler Schlüssel (kleinstes Feld) */
+  /** Stable key (smallest cell) */
   anchor: string;
-  /** Ankerfelder der Maschinen in diesem Raum */
+  /** Anchor cells of the machines in this room */
   machines: string[];
-  /** Raumtyp aus den Maschinen, "Leer" ohne Maschine */
+  /** Room type from the machines, "Empty" without a machine */
   type: string;
 }
 
@@ -44,11 +44,11 @@ export interface MachineInst {
   type: string;
   cells: string[];
   state: MachineState;
-  /** Blickrichtung 0–5, entspricht den sechs Gitterrichtungen */
+  /** Facing 0–5, matches the six lattice directions */
   facing: number;
 }
 
-export type EdgeKind = 'leer' | 'hülle' | 'offen' | 'wand' | 'tür';
+export type EdgeKind = 'empty' | 'hull' | 'open' | 'wall' | 'door';
 
 interface Derived {
   rooms: Room[];
@@ -61,11 +61,11 @@ export class Ship {
   readonly floor = new Set<string>();
   readonly walls = new Set<string>();
   readonly doors = new Set<string>();
-  /** Ankerfeld → Maschinentyp */
+  /** Anchor cell → machine type */
   readonly machines = new Map<string, string>();
-  /** Ankerfeld → Zustand (Standard: Typ-Standard) */
+  /** Anchor cell → state (default: type default) */
   readonly states = new Map<string, MachineState>();
-  /** Ankerfeld → Blickrichtung */
+  /** Anchor cell → facing */
   readonly facing = new Map<string, number>();
   readonly cables = new Set<string>();
   readonly pipes = new Set<string>();
@@ -93,11 +93,11 @@ export class Ship {
   edgeKind(edge: string): EdgeKind {
     const [a, b] = edgeCells(edge);
     const fa = this.hasFloor(...a), fb = this.hasFloor(...b);
-    if (!fa && !fb) return 'leer';
-    if (fa !== fb) return 'hülle';
-    if (this.doors.has(edge)) return 'tür';
-    if (this.walls.has(edge)) return 'wand';
-    return 'offen';
+    if (!fa && !fb) return 'empty';
+    if (fa !== fb) return 'hull';
+    if (this.doors.has(edge)) return 'door';
+    if (this.walls.has(edge)) return 'wall';
+    return 'open';
   }
 
   private sharesMachine(edge: string): boolean {
@@ -143,12 +143,12 @@ export class Ship {
     return true;
   }
 
-  /** Leitung (Energie) auf ein Feld legen oder entfernen. */
+  /** Place or remove a cable (power) on a cell. */
   setCable(cell: string, on: boolean): boolean {
     return this.setLayer(this.cables, cell, on);
   }
 
-  /** Rohr (Sauerstoff) auf ein Feld legen oder entfernen. */
+  /** Place or remove a pipe (oxygen) on a cell. */
   setPipe(cell: string, on: boolean): boolean {
     return this.setLayer(this.pipes, cell, on);
   }
@@ -168,7 +168,7 @@ export class Ship {
     return true;
   }
 
-  /** Blickrichtung 0–5 (je 60°). Die Fläche bleibt gleich, nur die Ausrichtung ändert sich. */
+  /** Facing 0–5 (60° each). The footprint stays the same; only the orientation changes. */
   setFacing(anchor: string, dir: number): boolean {
     const d = ((dir % 6) + 6) % 6;
     if (!this.machines.has(anchor) || this.facing.get(anchor) === d) return false;
@@ -177,15 +177,15 @@ export class Ship {
     return true;
   }
 
-  /** Grund, warum eine Maschine hier nicht passt, sonst null. */
+  /** Reason why a machine does not fit here, otherwise null. */
   machineProblem(anchor: string, typeId: string): string | null {
-    if (!MACHINES[typeId]) return 'Unbekannter Maschinentyp.';
+    if (!MACHINES[typeId]) return 'Unknown machine type.';
     const cells = machineCells(typeId, anchor);
     const d = this.derive();
-    for (const k of cells) if (!this.floor.has(k)) return 'Unter der Maschine fehlt Boden.';
-    for (const k of cells) if (d.occ.has(k)) return 'Hier steht schon eine Maschine.';
+    for (const k of cells) if (!this.floor.has(k)) return 'The machine has no floor underneath.';
+    for (const k of cells) if (d.occ.has(k)) return 'A machine already stands here.';
     const roomOf = d.byCell.get(anchor);
-    for (const k of cells) if (d.byCell.get(k) !== roomOf) return 'Die Maschine liegt über eine Wand oder Tür.';
+    for (const k of cells) if (d.byCell.get(k) !== roomOf) return 'The machine would cross a wall or door.';
     return null;
   }
 
@@ -222,7 +222,7 @@ export class Ship {
     return this.derive().list;
   }
 
-  /** Alle Hüllenkanten. */
+  /** All hull edges. */
   hullEdges(): string[] {
     const out: string[] = [];
     for (const k of this.floor) {
@@ -256,7 +256,7 @@ export class Ship {
           stack.push(n);
         }
       }
-      rooms.push({ id, cells, doors: [...doors], anchor: start, machines: [], type: 'Leer' });
+      rooms.push({ id, cells, doors: [...doors], anchor: start, machines: [], type: 'Empty' });
     }
 
     const occ = new Map<string, string>();
@@ -314,7 +314,7 @@ export class Ship {
   static fromJSON(data: unknown): Ship {
     const d = data as Partial<ShipData> | null;
     if (!d || d.format !== SHIP_FORMAT || ![1, 2, 3].includes(d.version as number)) {
-      throw new Error('Keine gültige Schiffsdatei (Format oder Version passt nicht).');
+      throw new Error('Not a valid ship file (format or version does not match).');
     }
     const ship = new Ship();
     for (const k of d.floor ?? []) ship.floor.add(String(k));

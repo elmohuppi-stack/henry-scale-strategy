@@ -1,112 +1,112 @@
-# 01 · Review der Ideen
+# 01 · Review of the ideas
 
-Ehrliche Prüfung der ersten Ideensammlung: was stark ist, was unklar ist, wo es kritisch wird und was man verbessern kann.
+Honest review of the first brainstorm: what is strong, what is unclear, where it gets critical, and what could be improved.
 
-## Entscheidungen (Stand 19.12.2026)
+## Decisions (as of Dec 19, 2026)
 
-Die Fragen unten sind inzwischen so beantwortet. Wo der Review-Text davon abweicht, gilt diese Tabelle.
+The questions below have since been answered. Where the review text differs from this table, the table applies.
 
-| Frage | Entscheidung |
+| Question | Decision |
 |---|---|
-| Raster | **Dreiecksraster** statt Hexagone, damit alle Wände gerade Linien sind. **Ein Dreieck = ein Bodenfeld.** |
-| System oder Raum? | **System = Maschine im Raum.** Umziehen heißt abbauen, tragen, aufbauen. |
-| Systemliste | Kein Problem: Die Liste war *Systemname → Funktion in einem Wort* (z. B. Sensoren → Navigation). |
-| Lebenserhaltung | **Vier Teile:** Algenzentrum, Nahrungsproduktion, Wassergewinnung, Recycling. |
-| Woher kommt das Eis? | Langfristig wie vorgeschlagen (Schiff fliegt zum Asteroidenfeld, Greifarm, Hangar, Crew trägt). Braucht aber ein interaktives Sternsystem → **kommt erst, wenn das Schiff gut funktioniert.** Bis dahin ein einfacher Platzhalter (siehe Spieldesign). |
-| Luft | **Wie vorgeschlagen:** Rohre zu Lüftungen, Luftwert pro Raum, Türen trennen, Hüllenbruch, Schotts. |
-| Crew | **Indirekt steuern** (Aufträge + Prioritäten). |
-| Ziel, Waffen, Labor, Krankenstation | **Bewusst zurückgestellt.** Hängt an Mechaniken außerhalb des Schiffs. Ideen gibt es, zuerst kommt ein funktionierendes Schiff. |
-| Engine | **Erst Browser** (TypeScript), **später Wechsel auf Godot** möglich. |
+| Grid | **Triangle grid** instead of hexagons, so that all walls are straight lines. **One triangle = one floor cell.** |
+| System or room? | **System = machine in a room.** Moving means dismantling, carrying, reassembling. |
+| System list | No problem: the list was *system name → function in one word* (e.g. sensors → navigation). |
+| Life support | **Four parts:** algae center, food production, water extraction, recycling. |
+| Where does the ice come from? | Long term as proposed (ship flies to the asteroid field, grabber arm, hangar, crew carries). But that needs an interactive star system → **comes only once the ship works well.** Until then a simple placeholder (see game design). |
+| Air | **As proposed:** pipes to vents, air value per room, doors separate rooms, hull breach, bulkheads. |
+| Crew | **Control indirectly** (orders + priorities). |
+| Goal, weapons, lab, sickbay | **Deliberately postponed.** They depend on mechanics outside the ship. Ideas exist, but a working ship comes first. |
+| Engine | **Browser first** (TypeScript), **later a switch to Godot** is possible. |
 
-**Leitlinie: Zuerst ein Schiff, das als System funktioniert.** Alles außerhalb der Hülle kommt später.
+**Guideline: a ship that works as a system first.** Everything outside the hull comes later.
 
 ---
 
-## Was richtig gut ist
+## What is really good
 
-| Idee | Warum sie trägt |
+| Idea | Why it works |
 |---|---|
-| **Systeme sind physische Räume** | Das Schiff wird zum Spielbrett. Wo der Reaktor steht, ist eine echte Entscheidung (geschützt in der Mitte? nah am Maschinenraum?). FTL hat Räume, aber keine echte Bauplanung. RimWorld hat Bauplanung, aber kein Schiff. Ihr kombiniert beides. |
-| **Systeme dürfen umziehen** | Das ist der eigentliche Kern: Das Schiff ist nicht fertig, man **baut es um**, wenn sich die Lage ändert. Daraus entsteht Langzeitmotivation. |
-| **Geschlossener Lebenserhaltungs-Kreislauf** | Wasser → Algen → Sauerstoff, Wasser → Nahrung, alles über Recycling. Das ist eine kleine, verständliche Wirtschaft mit einem eingebauten „Leck“ (Wasser geht verloren, also muss Eis nachkommen). Genau so etwas trägt ein Survival-Spiel. |
-| **Grundlast + Aktivlast** | Zwingt zum Energiemanagement: Waffen und Antrieb gleichzeitig voll laufen lassen geht nicht. Das sind die guten, schweren Entscheidungen. |
-| **Energie- und Sauerstoffnetz als Leitungen** | Netze machen das Layout wichtig. Ein Treffer auf die falsche Leitung legt drei Räume lahm. |
-| **Hexagone statt Quadrate** | Sofort erkennbar und anders als RimWorld/Prison Architect. Sechs gleichwertige Nachbarn → organischere Schiffsformen, bessere Wege. |
-| **Klare Anti-Vorbilder** („nicht 7–8 Hexe breit, keine einfarbigen Blöcke“) | Sehr hilfreich. Daraus folgt direkt der Maßstab: Ein Hex ist ein *Bodenfeld*, kein *Modul*. |
+| **Systems are physical rooms** | The ship becomes the game board. Where the reactor stands is a real decision (protected in the middle? close to the engine room?). FTL has rooms but no real build planning. RimWorld has build planning but no ship. You combine both. |
+| **Systems can be moved** | This is the real core: the ship is never finished; you **rebuild it** when the situation changes. That creates long-term motivation. |
+| **Closed life-support cycle** | Water → algae → oxygen, water → food, everything via recycling. It is a small, understandable economy with a built-in "leak" (water is lost, so ice must come in). Exactly the kind of thing that carries a survival game. |
+| **Base load + active load** | Forces energy management: running weapons and drive at full power at the same time is not possible. These are the good, hard decisions. |
+| **Energy and oxygen networks as lines** | Networks make the layout important. One hit on the wrong line cuts off three rooms. |
+| **Hexagons instead of squares** | Instantly recognizable and different from RimWorld/Prison Architect. Six equal neighbors → more organic ship shapes, better paths. |
+| **Clear anti-references** ("not 7–8 hexes wide, no single-colored blocks") | Very helpful. It directly sets the scale: one hex is a *floor cell*, not a *module*. |
 
 ---
 
-## Was unklar ist (bitte entscheiden)
+## What is unclear (please decide)
 
-### 1. Was ist ein Hex? (wichtigste Frage)
-Zwei Lesarten sind im Text gemischt:
-- **A) Ein Hex ist ein Bodenfeld** (~1,5 m, ein Crewmitglied steht darauf). Räume bestehen aus 20–60 Hexen, Maschinen aus 1–7 Hexen. → *RimWorld-Maßstab.*
-- **B) Ein Hex ist ein ganzes Modul/System.** → genau das „7–8 Hexe breit, große einfarbige Blöcke“, das ihr *nicht* wollt.
+### 1. What is a hex? (most important question)
+Two readings are mixed in the text:
+- **A) One hex is a floor cell** (~1.5 m, one crew member stands on it). Rooms consist of 20–60 hexes, machines of 1–7 hexes. → *RimWorld scale.*
+- **B) One hex is a whole module/system.** → exactly the "7–8 hexes wide, large single-colored blocks" that you *do not* want.
 
-**Empfehlung: A.** Das Mockup ist so gebaut: Schiff ca. 52 × 26 Hexe, rund 900 Bodenfelder.
+**Recommendation: A.** The mockup is built this way: ship about 52 × 26 hexes, roughly 900 floor cells.
 
-### 2. Ist das System der Raum oder die Maschine im Raum?
-„Systeme müssen nicht in ihren Räumen bleiben“ geht nur sauber, wenn man trennt:
-- **Raum** = von Wänden umschlossene Hexfläche (wird automatisch erkannt, wie in Prison Architect).
-- **System** = Maschine (Mehr-Hex-Objekt), die in einem Raum steht: Reaktorkern, Algentank, Navigationskonsole …
-- **Raumtyp** ergibt sich aus dem Inhalt: Ein Raum mit Reaktorkern + Mindestgröße + Kühlung *ist* ein Reaktorraum.
+### 2. Is the system the room or the machine in the room?
+"Systems do not have to stay in their rooms" only works cleanly if you separate:
+- **Room** = hex area enclosed by walls (detected automatically, as in Prison Architect).
+- **System** = machine (multi-hex object) that stands in a room: reactor core, algae tank, navigation console …
+- **Room type** comes from its contents: a room with a reactor core + minimum size + cooling *is* a reactor room.
 
-Umziehen heißt dann: Crew baut die Maschine ab, trägt sie, baut sie woanders auf. Währenddessen ist das System offline. **Das ist spielerisch viel interessanter** als ein Knopf „System verschieben“.
+Moving then means: the crew dismantles the machine, carries it, and reassembles it elsewhere. Meanwhile the system is offline. **That is far more interesting as gameplay** than a "move system" button.
 
-### 3. Doppelte Begriffe in der Systemliste
-Die Liste besteht offenbar aus Paaren *Raum → Funktion* (Brücke → Steuerung, Reaktor → Energie …). Bei „Sensoren → Navigation“ ist unklar: Ist *Sensoren* ein Raum innen, oder ein Sensorarray an der Außenhülle? Vorschlag: **Sensorraum innen + Antennen/Schüssel außen an der Hülle**, die nur funktionieren, wenn sie an der Außenwand sitzen. Das gleiche Prinzip für Waffen (Geschützturm muss an der Hülle sitzen) und den Antrieb (Düsen hinten).
+### 3. Double terms in the system list
+The list apparently consists of pairs *room → function* (bridge → control, reactor → energy …). For "sensors → navigation" it is unclear: is *sensors* a room inside, or a sensor array on the outer hull? Proposal: **sensor room inside + antennas/dish outside on the hull**, which only work when mounted on the outer wall. The same principle for weapons (gun turret must sit on the hull) and the drive (nozzles at the back).
 
-### 4. „Insgesamt noch drei Systeme“ – es sind vier
-Algenzentrum, Nahrungsproduktion, Wassergewinnung **und Recycling**. Recycling fehlt in der Aufzählung, ist aber laut Text Voraussetzung für alles andere. Vorschlag: Lebenserhaltung = 4 Räume (siehe Kreislauf im Spieldesign).
+### 4. "Still three systems" – it is four
+Algae center, food production, water extraction **and recycling**. Recycling is missing from the enumeration but, according to the text, is a prerequisite for everything else. Proposal: life support = 4 rooms (see cycle in the game design).
 
-### 5. Woher kommt das Asteroideneis konkret?
-„Mechanismus, der Wasser aus Asteroiden gewinnt“ – aber wie kommt der Asteroid ans Schiff?
-- Schiff fliegt zum Asteroidenfeld (braucht Navigation + Antrieb + Zeit),
-- Drohne/Greifarm holt Eisbrocken in einen **Hangar mit Luftschleuse**,
-- Crew trägt Eis zur Verarbeitung.
+### 5. Where does the asteroid ice come from, concretely?
+"Mechanism that extracts water from asteroids" – but how does the asteroid get to the ship?
+- The ship flies to the asteroid field (needs navigation + drive + time),
+- A drone/grabber arm pulls ice chunks into a **hangar with an airlock**,
+- The crew carries the ice to processing.
 
-Damit hängen plötzlich Navigation, Antrieb, Hangar und Crew-Arbeit am Wasser. Gut so – genau das soll verknüpft sein.
+This suddenly ties navigation, drive, hangar and crew work to water. Good – that is exactly what should be linked.
 
-### 6. Rohre oder Raumluft?
-„Sauerstoff-Pipenetzwerk, das überall den Druck erhält“ – reicht ein Rohrnetz, oder hat jeder Raum eigene Luft? Vorschlag: **beides, einfach gehalten**: Rohre bringen O₂ zu Lüftungsauslässen, jeder Raum hat einen Luftwert, Türen trennen Räume. Hüllenbruch → Raum verliert Luft, Schotts schließen. Das ergibt die besten Krisenmomente (Dekompression!).
+### 6. Pipes or room air?
+"Oxygen pipe network that maintains pressure everywhere" – is a pipe network enough, or does each room have its own air? Proposal: **both, kept simple**: pipes bring O₂ to vent outlets, each room has an air value, doors separate rooms. Hull breach → room loses air, bulkheads close. That produces the best crisis moments (decompression!).
 
-### 7. Was ist das Ziel des Spiels?
-Fehlt komplett. Überleben? Eine Reise ans Ziel? Erkundung? Kampf? Davon hängt ab, wofür Waffen, Labor und Sensoren überhaupt da sind. → Vorschlag in der Vision: **Expedition durch einen Sektor, Überleben als Kern.**
+### 7. What is the goal of the game?
+Completely missing. Survival? A journey to a destination? Exploration? Combat? This determines what weapons, lab and sensors are actually for. → Proposal in the vision: **expedition through a sector, survival as the core.**
 
-### 8. Gegen wen verteidigen die Waffen? Was erforscht das Labor? Was heilt die Krankenstation?
-Jedes System braucht mindestens **einen klaren Grund**, warum man es benutzt:
-- Waffen: Mikrometeoriten abschießen (Punktverteidigung), später Piraten/Drohnen.
-- Labor: Forschungsbaum (besseres Recycling, größere Reaktoren, Bergbaudrohnen), Proben aus Anomalien analysieren.
-- Krankenstation: Verletzungen durch Unfälle, Dekompression, Feuer, Strahlung; Krankheiten.
+### 8. Who do the weapons defend against? What does the lab research? What does the sickbay heal?
+Every system needs at least **one clear reason** for being used:
+- Weapons: shoot down micrometeorites (point defense), later pirates/drones.
+- Lab: research tree (better recycling, larger reactors, mining drones), analyze samples from anomalies.
+- Sickbay: injuries from accidents, decompression, fire, radiation; diseases.
 
-### 9. Steuert man die Crew direkt?
-RimWorld/Prison Architect sind *indirekt* (Aufträge + Prioritäten, die Leute handeln selbst). Vorschlag: **indirekt** für Crew-Arbeit, **direkt** für Kapitänsbefehle (Kurs, Alarmstufe, Energieverteilung).
-
----
-
-## Kritische Punkte / Risiken
-
-1. **Umfang.** RimWorld-Simulation + Bauen + zwei Netze + Crew-KI + Raumfahrt + Kampf ist sehr viel. RimWorld hat Jahre gebraucht. → Ein kleines, spielbares Ziel zuerst (siehe Umsetzungsplan, Meilenstein „Überleben im Asteroidengürtel“).
-2. **Wände auf Hexagonen sehen schnell falsch aus.** Bei „spitzen“ Hexen (Spitze oben) sind waagerechte Wände gerade, senkrechte Wände werden zickzackig. Lösung: Wände liegen auf den **Kanten** der Hexe (dünne Wände wie in Prison Architect), nicht als ganze Wand-Hexe wie in RimWorld. Das Mockup zeigt, wie das aussieht – der Zickzack wirkt eher wie Schiffspanzerung als wie ein Fehler.
-3. **Möbel auf Hexen.** Rechteckige Betten, Tische, Konsolen passen nicht perfekt in Hexe. Lösung: Objekte belegen Hex-Gruppen, werden aber frei (nicht hexgenau) gezeichnet. Siehe Mockup.
-4. **Lesbarkeit.** Viele Netze + viele Räume = Informationsflut. Ohne gute **Überlagerungen (Overlays)** für Energie/Sauerstoff/Wasser wird das Schiff „unbedienbar“. Overlays sind Pflicht, nicht Extra.
-5. **Grundlast für „nicht benutzte“ Systeme.** Wenn man Systeme nie ausschalten kann, ist Grundlast nur eine Konstante – keine Entscheidung. Vorschlag: Systeme können **aus / Bereitschaft / aktiv** sein; Hochfahren aus „aus“ dauert. Dann wird es spannend (Waffen ausschalten, um Energie zu sparen – aber was, wenn Piraten kommen?).
-6. **Was passiert bei Energiemangel?** Muss definiert werden: **Prioritätenliste**. Bei Mangel gehen zuerst die niedrigsten Prioritäten aus. Plus ein **Batteriepuffer**, damit nicht alles sofort ausfällt.
+### 9. Do you control the crew directly?
+RimWorld/Prison Architect are *indirect* (orders + priorities; people act on their own). Proposal: **indirect** for crew work, **direct** for captain's commands (course, alert level, power distribution).
 
 ---
 
-## Verbesserungen & kreative Ideen
+## Critical points / risks
 
-- **Crew als Transportband.** Eis, Nahrung, Ersatzteile werden *getragen*. Lange Wege = langsames Schiff. Dadurch ist das Layout wirklich wichtig.
-- **Wärme als drittes Netz (später).** Reaktor und Antrieb erzeugen Hitze, Radiatoren an der Außenhülle geben sie ab. Realistisch und gibt der Außenhülle eine Funktion. Erst *nach* dem ersten spielbaren Stand.
-- **Schott-Türen.** Türen schließen automatisch bei Druckverlust. Spieler kann Räume versiegeln oder absichtlich entlüften (Feuer löschen!).
-- **Schiff wächst.** Aus Asteroiden gewinnt man neben Eis auch Erz → neue Hüllen-Hexe → das Schiff wird größer. Der Anfangsrumpf ist klein, das Endschiff gehört dem Spieler.
-- **Ereignisse, die die Systeme testen:** Mikrometeoritenschauer (Waffen, Hülle), Reaktorschwankung (Energie), Algensterben (O₂), Krankheit (Krankenstation), Anomalie (Labor, Sensoren).
-- **Logbuch des Schiffs.** Automatisch geschriebene Ereignisse („Tag 14: Hüllenbruch im Labor, Ada verletzt“). Macht aus Simulation Geschichten – das ist RimWorlds Geheimnis.
-- **Realistische Hintergründe** passen gut: dunkler Weltraum, Planet, Nebel, Asteroidenbrocken – das Schiff selbst bleibt klar und gut lesbar im Vordergrund.
+1. **Scope.** A RimWorld-style simulation + building + two networks + crew AI + spaceflight + combat is a lot. RimWorld took years. → A small, playable goal first (see implementation plan, milestone "Survival in the asteroid belt").
+2. **Walls on hexagons quickly look wrong.** With "pointed" hexes (point at the top), horizontal walls are straight, vertical walls become zigzag. Solution: walls lie on the **edges** of the hex (thin walls as in Prison Architect), not as whole wall hexes as in RimWorld. The mockup shows how this looks – the zigzag reads more like ship armor than like an error.
+3. **Furniture on hexes.** Rectangular beds, tables, consoles do not fit hexes perfectly. Solution: objects occupy hex groups but are drawn freely (not hex-exact). See mockup.
+4. **Readability.** Many networks + many rooms = flood of information. Without good **overlays** for energy/oxygen/water the ship becomes "unmanageable". Overlays are mandatory, not an extra.
+5. **Base load for "unused" systems.** If systems can never be switched off, base load is just a constant – not a decision. Proposal: systems can be **off / standby / active**; spinning up from "off" takes time. Then it gets interesting (switch off weapons to save energy – but what if pirates come?).
+6. **What happens when power runs short?** Must be defined: a **priority list**. When short, the lowest priorities drop first. Plus a **battery buffer** so that not everything fails at once.
 
 ---
 
-## Noch offen
+## Improvements and creative ideas
 
-Die ursprünglichen Fragen sind entschieden (siehe Tabelle oben). Offen bleibt bewusst alles außerhalb des Schiffs: Spielziel, Sternsystem, Gegner, Forschungsbaum, Krankheiten. Diese Punkte werden angegangen, sobald das Schiff funktioniert.
+- **Crew as conveyor belt.** Ice, food, spare parts are *carried*. Long paths = slow ship. That makes the layout truly important.
+- **Heat as a third network (later).** Reactor and drive generate heat; radiators on the outer hull dump it. Realistic and gives the outer hull a function. Only *after* the first playable version.
+- **Bulkhead doors.** Doors close automatically on pressure loss. The player can seal rooms or deliberately vent them (put out fires!).
+- **The ship grows.** From asteroids you get ore besides ice → new hull hex → the ship gets bigger. The starting hull is small, the final ship belongs to the player.
+- **Events that test the systems:** micrometeorite showers (weapons, hull), reactor fluctuation (energy), algae die-off (O₂), disease (sickbay), anomaly (lab, sensors).
+- **Ship log.** Automatically written events ("Day 14: hull breach in the lab, Ada injured"). Turns simulation into stories – that is RimWorld's secret.
+- **Realistic backgrounds** fit well: dark space, planet, nebula, asteroid chunks – the ship itself stays clear and readable in the foreground.
+
+---
+
+## Still open
+
+The original questions are decided (see table above). Everything outside the ship is deliberately left open: game goal, star system, enemies, research tree, diseases. These points will be tackled once the ship works.

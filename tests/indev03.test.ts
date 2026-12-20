@@ -6,7 +6,7 @@ import { breachRandom, createSim, DT, type SimState, stepSim, syncSim } from '..
 
 const K = (c: number, r: number) => cellKey(c, r);
 
-/** Ein Streifen aus Boden, Kabeln und Rohren über alle Felder. Keine Wände. */
+/** A strip of floor, cables and pipes over all cells. No walls. */
 function patch(cols = 60, rows = 5): Ship {
   const s = new Ship();
   for (let r = 0; r < rows; r++) {
@@ -25,20 +25,20 @@ function run(ship: Ship, sim: SimState, n: number) {
   return rep;
 }
 
-describe('M2: drehen und Zustände', () => {
-  it('Drehen ändert die Blickrichtung, aber nicht die Fläche', () => {
+describe('M2: rotation and states', () => {
+  it('rotation changes the facing but not the footprint', () => {
     const s = patch();
     expect(s.placeMachine(K(30, 2), 'triebwerk')).toBe(true);
     const m = s.machineAt(K(30, 2))!;
     const cellsBefore = [...m.cells].sort();
     expect(s.setFacing(m.anchor, 1)).toBe(true);
-    expect(s.setFacing(m.anchor, 7)).toBe(false); // 7 mod 6 = 1, schon gesetzt
+    expect(s.setFacing(m.anchor, 7)).toBe(false); // 7 mod 6 = 1, already set
     expect(s.setFacing(m.anchor, 6)).toBe(true); // 6 mod 6 = 0
     expect(s.machineAt(K(30, 2))!.facing).toBe(0);
     expect([...s.machineAt(K(30, 2))!.cells].sort()).toEqual(cellsBefore);
   });
 
-  it('jeder Maschinentyp hat eine Fläche mit Anker und passt auf Boden', () => {
+  it('every machine type has a footprint with its anchor', () => {
     for (const type of Object.keys(MACHINES)) {
       const cells = machineCells(type, K(30, 2));
       expect(cells, type).toContain(K(30, 2));
@@ -47,7 +47,7 @@ describe('M2: drehen und Zustände', () => {
     }
   });
 
-  it('Zustand und Blickrichtung bleiben im Format v3 erhalten', () => {
+  it('state and facing are kept in format v3', () => {
     const s = patch();
     s.placeMachine(K(30, 2), 'reaktor');
     s.setState(K(30, 2), 'aus');
@@ -60,7 +60,7 @@ describe('M2: drehen und Zustände', () => {
     expect(back.cables.size).toBe(s.cables.size);
   });
 
-  it('Speicherdateien in Version 2 laden weiter', () => {
+  it('version 2 save files still load', () => {
     const floor: string[] = [];
     for (let r = 0; r < 4; r++) for (let c = 0; c < 8; c++) floor.push(K(c, r));
     const v2 = {
@@ -75,7 +75,7 @@ describe('M2: drehen und Zustände', () => {
   });
 });
 
-describe('M3: Energie', () => {
+describe('M3: power', () => {
   function reactorSetup(withCooler: boolean): Ship {
     const s = patch();
     expect(s.placeMachine(K(10, 2), 'reaktor')).toBe(true);
@@ -84,7 +84,7 @@ describe('M3: Energie', () => {
     return s;
   }
 
-  it('Reaktor mit Kühlung versorgt die Verbraucher', () => {
+  it('reactor with cooling powers the consumers', () => {
     const s = reactorSetup(true);
     const sim = createSim(s);
     const rep = run(s, sim, 5);
@@ -93,33 +93,33 @@ describe('M3: Energie', () => {
     expect(rep.unpowered.size).toBe(0);
   });
 
-  it('Reaktor ohne Kühlung im Raum liefert keinen Strom', () => {
+  it('reactor without cooling in its room supplies no power', () => {
     const s = reactorSetup(false);
     const sim = createSim(s);
     const rep = run(s, sim, 5);
     expect(rep.supplyMW).toBe(0);
     expect(rep.unpowered.has(K(40, 2))).toBe(true);
-    expect(rep.warnings.some((w) => w.includes('Kühlschleife'))).toBe(true);
+    expect(rep.warnings.some((w) => w.includes('cooling loop'))).toBe(true);
   });
 
-  it('durchtrennte Leitung: die Räume dahinter fallen aus', () => {
+  it('cut cable: the rooms behind it lose power', () => {
     const s = reactorSetup(true);
     for (let r = 0; r < 5; r++) s.setCable(K(30, r), false);
     const sim = createSim(s);
     const rep = run(s, sim, 5);
     expect(rep.unpowered.has(K(40, 2))).toBe(true);
     expect(rep.powered.has(K(40, 2))).toBe(false);
-    // Nach dem Flicken ist der Stromkreis wieder geschlossen
+    // After repair the circuit is closed again
     for (let r = 0; r < 5; r++) s.setCable(K(30, r), true);
     const rep2 = run(s, sim, 5);
     expect(rep2.powered.has(K(40, 2))).toBe(true);
   });
 
-  it('bei Mangel wird zuerst die Maschine mit der höchsten Prioritätszahl abgeschaltet', () => {
+  it('when power is short, the machine with the highest priority number is shut off first', () => {
     const s = patch();
     expect(s.placeMachine(K(10, 2), 'reaktor')).toBe(true);
     expect(s.placeMachine(K(18, 2), 'kuehler')).toBe(true);
-    // Vier Triebwerke (je 35 MW aktiv) machen den Bedarf größer als 120 MW.
+    // Three engines (35 MW each when active) push demand above 120 MW.
     for (const c of [3, 46, 52]) expect(s.placeMachine(K(c, 2), 'triebwerk')).toBe(true);
     for (const c of [3, 46, 52]) s.setState(K(c, 2), 'aktiv');
     expect(s.placeMachine(K(33, 2), 'labor')).toBe(true);
@@ -128,11 +128,11 @@ describe('M3: Energie', () => {
     s.setState(K(24, 2), 'aktiv');
     const rep = run(s, createSim(s), 3);
     expect(rep.demandMW).toBeLessThanOrEqual(120 + 1e-6);
-    expect(rep.unpowered.has(K(33, 2))).toBe(true); // Labor (Priorität 4) fällt zuerst aus
-    expect(rep.powered.has(K(24, 2))).toBe(true); // Konsole (Priorität 2) bleibt
+    expect(rep.unpowered.has(K(33, 2))).toBe(true); // Lab (priority 4) drops first
+    expect(rep.powered.has(K(24, 2))).toBe(true); // Console (priority 2) stays
   });
 
-  it('ein Akku überbrückt den Mangel, bis er leer ist', () => {
+  it('a battery bridges the shortfall until it is empty', () => {
     const s = patch();
     expect(s.placeMachine(K(40, 2), 'konsole')).toBe(true);
     s.setState(K(40, 2), 'aktiv');
@@ -140,19 +140,19 @@ describe('M3: Energie', () => {
     const sim = createSim(s);
     sim.charge[K(20, 2)] = 200;
     expect(run(s, sim, 1).powered.has(K(40, 2))).toBe(true);
-    // Konsole aktiv: 16 MW über 25 s bei 0,1 s Takt. Danach ist der Akku leer.
+    // Console active: 16 MW for 25 s at 0.1 s steps. Afterwards the battery is empty.
     const rep = run(s, sim, 260);
     expect(rep.unpowered.has(K(40, 2))).toBe(true);
     expect(sim.charge[K(20, 2)]).toBeLessThan(1e-6);
   });
 });
 
-describe('M4: Luft, Wasser, Nahrung', () => {
-  it('Algen mit Strom bringen Sauerstoff, ohne Algen sinkt die Luft', () => {
+describe('M4: air, water, food', () => {
+  it('algae with power produce oxygen; without algae the air drops', () => {
     const none = patch();
     const simNone = createSim(none);
     for (const k of Object.keys(simNone.air)) simNone.air[k] = 50;
-    run(none, simNone, 600); // ein Tag
+    run(none, simNone, 600); // one day
     const avgNone = Object.values(simNone.air).reduce((a, b) => a + b, 0) / Object.keys(simNone.air).length;
 
     const some = patch();
@@ -169,7 +169,7 @@ describe('M4: Luft, Wasser, Nahrung', () => {
     expect(avgSome).toBeGreaterThan(50);
   });
 
-  it('Wasser-Recycling spart Wasser', () => {
+  it('water recycling saves water', () => {
     const scenario = (withRecycler: boolean) => {
       const s = patch();
       expect(s.placeMachine(K(10, 2), 'reaktor')).toBe(true);
@@ -185,11 +185,11 @@ describe('M4: Luft, Wasser, Nahrung', () => {
     expect(scenario(true)).toBeGreaterThan(scenario(false));
   });
 
-  it('eine Tür schließt bei großem Druckunterschied', () => {
+  it('a door closes under a large pressure difference', () => {
     const s = patch(20, 5);
     for (let r = 0; r < 5; r++) {
       if (r === 2) continue;
-      // Wand zwischen Spalte 10 und 11
+      // wall between column 10 and 11
       s.setWall(edgeKey(10, r, 1), true);
     }
     s.setDoor(edgeKey(10, 2, 1), true);
@@ -203,9 +203,9 @@ describe('M4: Luft, Wasser, Nahrung', () => {
     expect(sim.air[K(11, 2)]).toBeLessThan(1);
   });
 
-  it('ein Leck senkt die Luft im Schiff', () => {
+  it('a breach lowers the air in the ship', () => {
     const base = patch(20, 5);
-    // Ohne Algen, Start bei 100 %: nur Verbrauch
+    // No algae, start at 100 %: consumption only
     const a = createSim(base);
     run(base, a, 300);
     const avgA = Object.values(a.air).reduce((x, y) => x + y, 0) / Object.keys(a.air).length;

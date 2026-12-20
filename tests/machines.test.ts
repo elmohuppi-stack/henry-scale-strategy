@@ -10,8 +10,8 @@ function block(): Ship {
   return s;
 }
 
-describe('Maschinen', () => {
-  it('Footprint enthält den Anker und ist zusammenhängend', () => {
+describe('Machines', () => {
+  it('footprint contains the anchor and is connected', () => {
     for (const t of Object.keys(MACHINES)) {
       const cells = machineCells(t, cellKey(6, 1));
       expect(cells).toContain(cellKey(6, 1));
@@ -19,15 +19,15 @@ describe('Maschinen', () => {
     }
   });
 
-  it('setzt Maschinen nur auf Boden, und keine zwei überlappen', () => {
+  it('places machines only on floor, and no two overlap', () => {
     const s = block();
     expect(s.placeMachine(cellKey(6, 1), 'koje')).toBe(true);
-    expect(s.machineProblem(cellKey(6, 1), 'koje')).toMatch(/schon eine Maschine/);
+    expect(s.machineProblem(cellKey(6, 1), 'koje')).toMatch(/already stands here/);
     expect(s.placeMachine(cellKey(100, 100), 'koje')).toBe(false);
-    expect(s.machineProblem(cellKey(100, 100), 'koje')).toMatch(/Boden/);
+    expect(s.machineProblem(cellKey(100, 100), 'koje')).toMatch(/floor/);
   });
 
-  it('blockt Wände und Türen zwischen Teilen einer Maschine', () => {
+  it('blocks walls and doors between parts of a machine', () => {
     const s = block();
     s.placeMachine(cellKey(6, 1), 'koje');
     const cells = new Set(machineCells('koje', cellKey(6, 1)));
@@ -44,14 +44,14 @@ describe('Maschinen', () => {
     expect(s.setDoor(found!, true)).toBe(false);
   });
 
-  it('bestimmt den Raumtyp aus der Maschine', () => {
+  it('determines the room type from the machine', () => {
     const s = block();
-    expect(s.rooms()[0].type).toBe('Leer');
+    expect(s.rooms()[0].type).toBe('Empty');
     s.placeMachine(cellKey(6, 1), 'konsole');
-    expect(s.rooms()[0].type).toBe('Brücke');
+    expect(s.rooms()[0].type).toBe('Bridge');
   });
 
-  it('entfernt Maschinen, wenn ihr Boden verschwindet', () => {
+  it('removes machines when their floor disappears', () => {
     const s = block();
     s.placeMachine(cellKey(6, 1), 'koje');
     s.setFloor(6, 1, false);
@@ -59,14 +59,14 @@ describe('Maschinen', () => {
     expect(s.machineList()).toHaveLength(0);
   });
 
-  it('entfernt eine Maschine per Klick auf eines ihrer Felder', () => {
+  it('removes a machine by clicking one of its cells', () => {
     const s = block();
     s.placeMachine(cellKey(6, 1), 'koje');
     expect(s.removeMachineAt(cellKey(6, 1))).toBe(true);
     expect(s.removeMachineAt(cellKey(6, 1))).toBe(false);
   });
 
-  it('speichert Maschinen (Format 2) und lädt alte Dateien (Format 1)', () => {
+  it('saves machines (format 2) and loads old files (format 1)', () => {
     const s = block();
     s.placeMachine(cellKey(6, 1), 'koje');
     const copy = Ship.fromJSON(JSON.parse(JSON.stringify(s.toJSON())));
@@ -76,9 +76,9 @@ describe('Maschinen', () => {
     expect(old.machines.size).toBe(0);
   });
 
-  it('Beispielschiff: 12 Räume mit Typ, nur der Korridor bleibt "Leer"', () => {
+  it('Example ship: 12 rooms with a type, only the corridor stays "Empty"', () => {
     const rooms = createDefaultShip().rooms();
-    expect(rooms.filter((r) => r.type !== 'Leer')).toHaveLength(12);
-    expect(rooms.filter((r) => r.type === 'Leer')).toHaveLength(1);
+    expect(rooms.filter((r) => r.type !== 'Empty')).toHaveLength(12);
+    expect(rooms.filter((r) => r.type === 'Empty')).toHaveLength(1);
   });
 });

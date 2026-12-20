@@ -1,17 +1,17 @@
-// Dreiecksraster: Mathe ohne Browser-Abhängigkeiten.
+// Triangle grid: math without browser dependencies.
 //
-// Weltkoordinaten: Kantenlänge eines Dreiecks = 1.
-// Feld (c, r): Zeile r, Spalte c in Halbschritten. (c + r) gerade → Spitze oben.
-// Gitterpunkt (m, j): Eckpunkt, Welt = (m / 2, j * TH). Gültig, wenn m + j ungerade.
-// Kante: Strecke zwischen zwei benachbarten Gitterpunkten, Schlüssel "m1,j1;m2,j2" (sortiert).
+// World coordinates: edge length of a triangle = 1.
+// Cell (c, r): row r, column c in half steps. (c + r) even → point up.
+// Lattice point (m, j): corner, world = (m / 2, j * TH). Valid when m + j is odd.
+// Edge: segment between two adjacent lattice points, key "m1,j1;m2,j2" (sorted).
 
-export const TH = Math.sqrt(3) / 2; // Zeilenhöhe
-export const FIELD_AREA_M2 = (Math.sqrt(3) / 4) * 1.4 * 1.4; // bei 1,4 m Kantenlänge
+export const TH = Math.sqrt(3) / 2; // row height
+export const FIELD_AREA_M2 = (Math.sqrt(3) / 4) * 1.4 * 1.4; // for 1.4 m edge length
 
 export type Cell = readonly [c: number, r: number];
 export type Pt = readonly [x: number, y: number];
 export type Lattice = readonly [m: number, j: number];
-/** Kantenindex: 0 = links (schräg), 1 = rechts (schräg), 2 = waagerecht */
+/** Edge index: 0 = left (diagonal), 1 = right (diagonal), 2 = horizontal */
 export type EdgeIndex = 0 | 1 | 2;
 export const EDGE_INDICES: readonly EdgeIndex[] = [0, 1, 2];
 
@@ -70,7 +70,7 @@ export function parseEdge(key: string): [Lattice, Lattice] {
   return [[a[0], a[1]], [b[0], b[1]]];
 }
 
-/** Die beiden Felder links/rechts bzw. oberhalb/unterhalb einer Kante. */
+/** The two cells on either side of an edge (left/right or above/below). */
 export function edgeCells(key: string): [Cell, Cell] {
   const [[m1, j1], [m2, j2]] = parseEdge(key);
   if (j1 === j2) return [[m1, j1 - 1], [m1, j1]];
@@ -139,12 +139,12 @@ export function nearestLattice(x: number, y: number): Lattice {
   return best;
 }
 
-/** Die sechs Gitterrichtungen, je ein Schritt = eine Kante der Länge 1. */
+/** The six lattice directions; one step = one edge of length 1. */
 export const LATTICE_DIRS: readonly Lattice[] = [[2, 0], [1, 1], [-1, 1], [-2, 0], [-1, -1], [1, -1]];
 
 /**
- * Gerade Linie vom Gitterpunkt `start` in Richtung des Zielpunkts (Welt),
- * eingerastet auf die nächste der sechs Gitterrichtungen. Liefert die Kantenschlüssel.
+ * Straight line from lattice point `start` toward the target point (world),
+ * snapped to the nearest of the six lattice directions. Returns the edge keys.
  */
 export function straightLine(start: Lattice, toX: number, toY: number): { edges: string[]; end: Lattice } {
   const [sx, sy] = latticeToWorld(start);
@@ -152,7 +152,7 @@ export function straightLine(start: Lattice, toX: number, toY: number): { edges:
   let bestDir: Lattice = LATTICE_DIRS[0];
   let bestProj = -Infinity;
   for (const d of LATTICE_DIRS) {
-    const [dx, dy] = latticeToWorld(d); // Länge 1
+    const [dx, dy] = latticeToWorld(d); // length 1
     const proj = vx * dx + vy * dy;
     if (proj > bestProj) { bestProj = proj; bestDir = d; }
   }
@@ -167,7 +167,7 @@ export function straightLine(start: Lattice, toX: number, toY: number): { edges:
   return { edges, end: p };
 }
 
-/** Alle Felder, deren Mittelpunkt im Polygon (Gitterpunkte) liegt. */
+/** All cells whose center lies inside the polygon (lattice points). */
 export function cellsInPolygon(poly: readonly Lattice[]): Cell[] {
   const pts = poly.map(latticeToWorld);
   const ms = poly.map((p) => p[0]);

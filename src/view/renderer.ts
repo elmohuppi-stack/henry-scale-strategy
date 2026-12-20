@@ -1,4 +1,4 @@
-// Zeichnet Schiff, Maschinen, Raster, Ansichten (Energie, Luft) und Vorschauen auf ein Canvas (Canvas 2D).
+// Draws the ship, machines, grid, views (power, air) and previews on a canvas (Canvas 2D).
 
 import { cellCorners, cellKey, centroid, EDGE_INDICES, edgeKey, edgeWorld, LATTICE_DIRS, latticeToWorld, neighbor, parseCell, type Lattice, type Pt, TH } from '../sim/grid';
 import { MACHINES } from '../sim/machines';
@@ -6,10 +6,10 @@ import type { Room, Ship } from '../sim/ship';
 import { makeBackground } from './background';
 
 export interface Camera {
-  /** Weltpunkt in der Bildschirmmitte */
+  /** World point at the center of the screen */
   x: number;
   y: number;
-  /** Pixel pro Welteinheit (Kantenlänge eines Dreiecks) */
+  /** Pixels per world unit (edge length of a triangle) */
   scale: number;
 }
 
@@ -26,12 +26,12 @@ export interface Overlay {
   machinePreview: { cells: string[]; ok: boolean } | null;
   area: [Pt, Pt] | null;
   areaRemove: boolean;
-  /** Ansicht: normal, Energie oder Luft */
+  /** View: normal, power or air */
   mode: ViewMode;
-  /** Maschinen mit Strom bzw. ohne Strom (nur in der Energie-Ansicht) */
+  /** Machines with / without power (power view only) */
   powered: Set<string>;
   unpowered: Set<string>;
-  /** Luftdruck je Feld in Prozent (nur in der Luft-Ansicht) */
+  /** Air pressure per cell in percent (air view only) */
   air: (cell: string) => number;
 }
 
@@ -76,13 +76,13 @@ export class Renderer {
     ctx.setTransform(dpr * s, 0, 0, dpr * s, dpr * (this.w / 2 - cam.x * s), dpr * (this.h / 2 - cam.y * s));
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
-    const px = 1 / s; // eine Bildschirm-Pixelbreite in Welteinheiten
+    const px = 1 / s; // one screen pixel width in world units
 
     const [x0, y0] = this.screenToWorld(cam, 0, 0);
     const [x1, y1] = this.screenToWorld(cam, this.w, this.h);
     if (s >= 9) this.drawGrid(x0, y0, x1, y1, px);
 
-    // Boden, eingefärbt nach Raum (Normal) oder nach Luftdruck (Luft-Ansicht)
+    // Floor, colored by room (normal) or by air pressure (air view)
     if (ov.mode === 'luft') {
       for (const k of ship.floor) {
         const a = ov.air(k);
@@ -111,22 +111,22 @@ export class Renderer {
       ctx.stroke();
     }
 
-    // Innenwände
+    // Interior walls
     this.strokeEdges(ship.walls, '#1d2126', 0.2 + px);
     this.strokeEdges(ship.walls, '#737c85', 0.13);
-    // Hülle
+    // Hull
     const hull = ship.hullEdges();
     this.strokeEdges(hull, '#14181d', 0.36 + px * 2);
     this.strokeEdges(hull, '#7d8690', 0.24);
     this.strokeEdges(hull, '#a8b1ba', 0.07);
-    // Türen
+    // Doors
     for (const d of ship.doors) this.door(d, '#e0b13a');
 
-    // Leitungen und Rohre in ihren Ansichten
+    // Cables and pipes in their views
     if (ov.mode === 'energie') this.drawNet(ship.cables, '#ffd24d', px, 0.07);
     if (ov.mode === 'luft') this.drawNet(ship.pipes, '#7fe6ff', px, 0.06);
 
-    // Maschinen
+    // Machines
     const machines = ship.machineList();
     for (const m of machines) {
       let col = MACHINES[m.type].color;
@@ -145,7 +145,7 @@ export class Renderer {
       ctx.fill();
     }
     if (s >= 14) {
-      // Blickrichtung: Strich vom Schwerpunkt in die Richtung der Maschine
+      // Facing: line from the centroid in the direction the machine faces
       ctx.strokeStyle = 'rgba(255,255,255,.85)';
       ctx.fillStyle = 'rgba(255,255,255,.85)';
       ctx.lineWidth = px * 2.2;
@@ -178,25 +178,25 @@ export class Renderer {
       }
     }
 
-    // Auswahl / Hover
+    // Selection / hover
     if (ov.hoverRoom && ov.hoverRoom !== ov.selectedRoom) this.outlineRoom(ov.hoverRoom, 'rgba(255,255,255,.35)', px * 1.5);
     if (ov.selectedRoom) this.outlineRoom(ov.selectedRoom, 'rgba(120,220,255,.95)', px * 2.5);
 
-    // Maschinen-Vorschau
+    // Machine preview
     if (ov.machinePreview) {
       ctx.fillStyle = ov.machinePreview.ok ? 'rgba(95,224,138,.45)' : 'rgba(255,93,93,.45)';
       ctx.beginPath();
       for (const k of ov.machinePreview.cells) this.tri(k, 0.92);
       ctx.fill();
     }
-    // Pinsel-Vorschau
+    // Brush preview
     if (ov.brushCells.length) {
       ctx.fillStyle = ov.brushMode === 'add' ? 'rgba(95,224,138,.35)' : 'rgba(255,93,93,.35)';
       ctx.beginPath();
       for (const k of ov.brushCells) this.tri(k, 0.94);
       ctx.fill();
     }
-    // Kanten-Vorschau
+    // Edge preview
     if (ov.edgePreview.length) {
       const col = ov.edgeMode === 'wall' ? 'rgba(160,220,255,.9)' : ov.edgeMode === 'door' ? 'rgba(255,211,77,.95)' : 'rgba(255,93,93,.9)';
       this.strokeEdges(ov.edgePreview, col, 0.18);
@@ -208,7 +208,7 @@ export class Renderer {
       ctx.fillStyle = 'rgba(160,220,255,.95)';
       ctx.fill();
     }
-    // Rechteck beim Füllen
+    // Rectangle while filling
     if (ov.area) {
       const [a, b] = ov.area;
       ctx.setLineDash([px * 6, px * 4]);
@@ -230,7 +230,7 @@ export class Renderer {
     this.ctx.closePath();
   }
 
-  /** Leitungen oder Rohre: Punkt je Feld, Verbindung zu Nachbarn, die auch dazugehören. */
+  /** Cables or pipes: a dot per cell, connected to neighbors that also belong to the set. */
   private drawNet(cells: Set<string>, color: string, px: number, dot: number): void {
     const { ctx } = this;
     ctx.strokeStyle = color;
@@ -308,7 +308,7 @@ export class Renderer {
       ctx.lineTo(x1, j * TH);
     }
     const k = 1 / Math.sqrt(3);
-    // Schräge Linien x = n/2 ± y/√3 (n ungerade)
+    // Diagonal lines x = n/2 ± y/√3 (n odd)
     const ym = Math.max(Math.abs(y0), Math.abs(y1));
     const nMin = Math.floor(2 * (x0 - ym * k)) - 2, nMax = Math.ceil(2 * (x1 + ym * k)) + 2;
     for (let n = nMin; n <= nMax; n++) {
@@ -322,7 +322,7 @@ export class Renderer {
   }
 }
 
-/** Farbe für Luftdruck: rot (leer) über gelb nach grün-blau (voll). */
+/** Color for air pressure: red (empty) through yellow to green-blue (full). */
 function airColor(a: number): string {
   const t = Math.max(0, Math.min(1, a / 100));
   const hue = 4 + t * 150;

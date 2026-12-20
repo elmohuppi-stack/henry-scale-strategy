@@ -1,41 +1,41 @@
 <!DOCTYPE html>
-<html lang="de">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Raumschiff · Indev 0.3</title>
+  <title>Spaceship · Indev 0.3</title>
   <link rel="stylesheet" href="/src/style.css">
 </head>
 <body>
   <canvas id="view"></canvas>
 
   <header class="panel" id="topbar">
-    <strong>Raumschiff</strong><span class="ver">Indev 0.3</span>
+    <strong>Spaceship</strong><span class="ver">Indev 0.3</span>
     <span class="sep"></span>
-    <button id="undo" title="Rückgängig (Strg/⌘+Z)">↶ Rückgängig</button>
-    <button id="redo" title="Wiederholen (Strg/⌘+Umschalt+Z)">↷ Wiederholen</button>
+    <button id="undo" title="Undo (Ctrl/⌘+Z)">↶ Undo</button>
+    <button id="redo" title="Redo (Ctrl/⌘+Shift+Z)">↷ Redo</button>
     <span class="sep"></span>
-    <button id="new" title="Leeres Schiff">Neu</button>
-    <button id="example" title="Beispielschiff laden">Beispielschiff</button>
-    <button id="export" title="Schiff als JSON-Datei speichern">Exportieren</button>
-    <button id="import" title="Schiff aus JSON-Datei laden">Importieren</button>
+    <button id="new" title="Empty ship">New</button>
+    <button id="example" title="Load example ship">Example ship</button>
+    <button id="export" title="Save ship as JSON file">Export</button>
+    <button id="import" title="Load ship from JSON file">Import</button>
     <input type="file" id="file" accept=".json,application/json" hidden>
     <span class="sep"></span>
-    <button id="sim-btn" title="Simulation starten oder anhalten (P)">▶ Starten</button>
-    <button id="speed-btn" title="Geschwindigkeit (T)">1×</button>
-    <button id="view-btn" title="Ansicht wechseln (V)">Ansicht: Normal</button>
-    <button id="breach-btn" title="Leck an einer Hüllenkante (X)">Leck</button>
-    <button id="seal-btn" title="Alle Lecks schließen (C)">Lecks zu</button>
+    <button id="sim-btn" title="Start or pause the simulation (P)">▶ Start</button>
+    <button id="speed-btn" title="Speed (T)">1×</button>
+    <button id="view-btn" title="Switch view (V)">View: Normal</button>
+    <button id="breach-btn" title="Breach at a hull edge (X)">Breach</button>
+    <button id="seal-btn" title="Seal all breaches (C)">Seal breaches</button>
     <span class="sep"></span>
-    <button id="help-btn" title="Steuerung (?)">?</button>
+    <button id="help-btn" title="Controls (?)">?</button>
   </header>
 
   <aside class="panel" id="tools">
-    <h3>Werkzeuge</h3>
+    <h3>Tools</h3>
     <div id="tool-list"></div>
-    <h3>Pinselgröße</h3>
+    <h3>Brush size</h3>
     <div id="brush-list" class="row"></div>
-    <h3>Maschine</h3>
+    <h3>Machine</h3>
     <select id="machine-select"></select>
   </aside>
 
@@ -44,31 +44,31 @@
   <footer class="panel" id="status"></footer>
 
   <div id="help" class="panel" hidden>
-    <h3>Steuerung</h3>
+    <h3>Controls</h3>
     <table>
-      <tr><td>Linke Maustaste</td><td>Werkzeug benutzen (ziehen zum Malen)</td></tr>
-      <tr><td>Rechte/mittlere Maustaste, Leertaste + Ziehen</td><td>Ansicht verschieben</td></tr>
-      <tr><td>Mausrad</td><td>Zoomen</td></tr>
-      <tr><td>1 – 9</td><td>Werkzeug wählen (8 = Maschine setzen, 9 = Maschine entfernen)</td></tr>
-      <tr><td>B</td><td>Fläche füllen: ziehen. Mit Umschalt entfernen</td></tr>
-      <tr><td>K / L</td><td>Kabel legen / Rohr legen: ziehen. Mit Umschalt entfernen</td></tr>
-      <tr><td>R</td><td>Maschine unter dem Zeiger drehen (60° pro Tastendruck)</td></tr>
-      <tr><td>E</td><td>Zustand der Maschine unter dem Zeiger: Aus → Bereitschaft → Aktiv</td></tr>
-      <tr><td>V</td><td>Ansicht wechseln: Normal, Energie, Luft</td></tr>
-      <tr><td>P / T</td><td>Simulation starten oder anhalten / Geschwindigkeit 1×, 4×, 10×</td></tr>
-      <tr><td>X / C</td><td>Leck an einer Hüllenkante erzeugen / alle Lecks schließen</td></tr>
-      <tr><td>[ und ]</td><td>Pinsel kleiner / größer</td></tr>
-      <tr><td>F</td><td>Schiff zentrieren</td></tr>
-      <tr><td>Strg/⌘ + Z, Strg/⌘ + Umschalt + Z</td><td>Rückgängig / Wiederholen</td></tr>
-      <tr><td>Esc</td><td>Auswahl aufheben, Linie abbrechen</td></tr>
+      <tr><td>Left mouse button</td><td>Use tool (drag to paint)</td></tr>
+      <tr><td>Right/middle mouse button, Space + drag</td><td>Pan the view</td></tr>
+      <tr><td>Mouse wheel</td><td>Zoom</td></tr>
+      <tr><td>1 – 9</td><td>Select tool (8 = place machine, 9 = remove machine)</td></tr>
+      <tr><td>B</td><td>Fill area: drag. Hold Shift to remove</td></tr>
+      <tr><td>K / L</td><td>Lay cable / lay pipe: drag. Hold Shift to remove</td></tr>
+      <tr><td>R</td><td>Rotate the machine under the pointer (60° per press)</td></tr>
+      <tr><td>E</td><td>State of the machine under the pointer: Off → Standby → Active</td></tr>
+      <tr><td>V</td><td>Switch view: Normal, Power, Air</td></tr>
+      <tr><td>P / T</td><td>Start or pause the simulation / speed 1×, 4×, 10×</td></tr>
+      <tr><td>X / C</td><td>Create a breach at a hull edge / seal all breaches</td></tr>
+      <tr><td>[ and ]</td><td>Smaller / larger brush</td></tr>
+      <tr><td>F</td><td>Center the ship</td></tr>
+      <tr><td>Ctrl/⌘ + Z, Ctrl/⌘ + Shift + Z</td><td>Undo / redo</td></tr>
+      <tr><td>Esc</td><td>Clear selection, cancel line</td></tr>
     </table>
-    <p><b>Wände</b> sind gerade Linien: am Gitterpunkt anfangen und ziehen. Sie rasten auf die drei Richtungen ein (waagerecht und ±60°). Ein einfacher Klick setzt eine einzelne Kante.</p>
-    <p><b>Wände und Türen</b> gibt es nur zwischen zwei Bodenfeldern. Die Außenhülle entsteht automatisch.</p>
-    <p><b>Maschinen</b> belegen Felder um einen Klickpunkt. Sie müssen ganz auf Boden stehen, im selben Raum, und dürfen sich nicht überlappen. Der Raumtyp ergibt sich aus der häufigsten Maschine im Raum.</p>
-    <p><b>Kabel</b> leiten den Strom. Ein Kabel darf durch Wände laufen, aber eine Maschine ohne Kabelverbindung zum Reaktor bekommt keinen Strom. Der Reaktor braucht eine Kühlschleife im selben Raum.</p>
-    <p><b>Rohre</b> bringen den Sauerstoff aus den Algentanks in die Räume. Die Luft gleicht sich zwischen Feldern aus; Schotts schließen bei großem Druckunterschied.</p>
-    <p>Das Schiff wird automatisch im Browser gespeichert.</p>
-    <button id="help-close">Schließen</button>
+    <p><b>Walls</b> are straight lines: start at a lattice point and drag. They snap to the three directions (horizontal and ±60°). A single click sets one edge.</p>
+    <p><b>Walls and doors</b> can only exist between two floor cells. The outer hull forms automatically.</p>
+    <p><b>Machines</b> cover the cells around the click point. They must sit entirely on floor, in the same room, and must not overlap. The room type comes from the most common machine in the room.</p>
+    <p><b>Cables</b> carry power. A cable may run through walls, but a machine without a cable connection to the reactor gets no power. The reactor needs a cooling loop in the same room.</p>
+    <p><b>Pipes</b> bring oxygen from the algae tanks into the rooms. Air equalizes between cells; bulkheads close when the pressure difference is large.</p>
+    <p>The ship is saved automatically in the browser.</p>
+    <button id="help-close">Close</button>
   </div>
 
   <script type="module" src="/src/main.ts"></script>

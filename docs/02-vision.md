@@ -1,49 +1,49 @@
 # 02 · Vision
 
-## In einem Satz
-**Du bist Kapitän eines Raumschiffs, baust es Raum für Raum um und hältst deine Crew am Leben.**
+## In one sentence
+**You are the captain of a spaceship, you rebuild it room by room, and you keep your crew alive.**
 
-Zuerst geht es nur um das Schiff selbst. Reisen durch ein Sternsystem, Gegner und ein Spielziel kommen später dazu.
+First, the focus is only on the ship itself. Travel through a star system, enemies and a game goal come later.
 
-Arbeitstitel: offen. Ideen: *Letzte Luft*, *Kreislauf*, *Trigon*, *Prisma*.
+Working title: open. Ideas: *Last Air*, *Cycle*, *Trigon*, *Prism*.
 
-## Die Spielerfantasie
-Du schaust von oben auf dein Schiff. Du siehst jeden Gang, jede Koje, den pulsierenden Reaktorkern, die blubbernden Algentanks. Deine Crew läuft durch die Korridore, trägt Eisbrocken aus dem Hangar zur Wasseraufbereitung, repariert eine Leitung. Ein Meteoritenschauer kommt. Du schaltest das Labor ab, gibst den Geschützen Energie, versiegelst die Schotts – und hoffst, dass der Sauerstoff reicht.
+## The player fantasy
+You look at your ship from above. You see every corridor, every bunk, the pulsing reactor core, the bubbling algae tanks. Your crew walks through the corridors, carries ice chunks from the hangar to water processing, repairs a pipe. A meteorite shower comes. You switch off the lab, give the guns power, seal the bulkheads – and hope that the oxygen lasts.
 
-## Die vier Säulen
+## The four pillars
 
-1. **Das Schiff ist das Spielbrett.**
-   Jeder Raum, jede Leitung, jede Tür hat einen Ort, und der Ort ist wichtig. Umbauen ist ein Kernmechanismus, nicht ein Menü.
+1. **The ship is the game board.**
+   Every room, every line, every door has a place, and the place matters. Rebuilding is a core mechanic, not a menu.
 
-2. **Alles hängt zusammen.**
-   Energie → Systeme. Eis → Wasser → Sauerstoff + Nahrung → Crew → Arbeit → Eis. Wenn eine Sache ausfällt, merkt man es zwei Schritte später woanders.
+2. **Everything is connected.**
+   Energy → systems. Ice → water → oxygen + food → crew → work → ice. When one thing fails, you notice it two steps later somewhere else.
 
-3. **Schwere, faire Entscheidungen.**
-   Nie genug Energie für alles. Nie genug Crew für alles. Der Spieler priorisiert – und versteht immer, *warum* etwas schiefging.
+3. **Hard, fair decisions.**
+   Never enough energy for everything. Never enough crew for everything. The player sets priorities – and always understands *why* something went wrong.
 
-4. **Geschichten aus Simulation.**
-   Keine vorgeschriebene Handlung, sondern Ereignisse + Systeme + Crew = eigene Geschichten. Das Logbuch erzählt sie nach.
+4. **Stories from simulation.**
+   No scripted plot, but events + systems + crew = your own stories. The ship log retells them.
 
-## Wie es aussieht
-- **Draufsicht**, im Stil von RimWorld / Prison Architect, aber mit **Dreiecksraster**: Alle Wände sind gerade Linien in drei Richtungen, die Räume sind Trapeze, Rauten und Sechsecke.
-- **Feiner Maßstab:** Ein Dreieck ist ein Bodenfeld mit ca. 1,4 m Kantenlänge. Ein Raum hat 100–250 Felder, das Startschiff ist rund 130 Felder lang.
-- **Echte Räume:** Böden mit Plattenmuster, Wände auf den Dreieckskanten, Türen, Möbel und Maschinen. Räume unterscheiden sich durch **Inhalt**, nicht nur durch Farbe.
-- **Akzentlicht pro System:** Reaktor cyan, Antrieb orange, Algen grün, Labor violett – dezent, damit das Schiff lesbar bleibt.
-- **Halbrealistischer Hintergrund:** Sternfeld, Nebel, ein Gasriese, Asteroiden. Ruhig, damit das Schiff im Vordergrund steht.
-- **Overlays** für Energie, Sauerstoff und (später) Wasser/Wärme – auf Knopfdruck.
+## What it looks like
+- **Top-down view**, in the style of RimWorld / Prison Architect, but with a **triangle grid**: all walls are straight lines in three directions, rooms are trapezoids, rhombuses and hexagons.
+- **Fine scale:** one triangle is a floor cell with an edge length of about 1.4 m. A room has 100–250 cells; the starting ship is about 130 cells long.
+- **Real rooms:** floors with plate patterns, walls on the triangle edges, doors, furniture and machines. Rooms differ by **content**, not just by color.
+- **Accent light per system:** reactor cyan, drive orange, algae green, lab violet – subtle, so the ship stays readable.
+- **Semi-realistic background:** starfield, nebula, a gas giant, asteroids. Calm, so the ship stays in the foreground.
+- **Overlays** for energy, oxygen and (later) water/heat – at the press of a button.
 
-→ Siehe [Mockup](../mockups/schiff-draufsicht.html).
+→ See [mockup](../mockups/ship-topdown.html).
 
-## Was das Spiel **nicht** ist
-- Kein Echtzeit-Weltraumkampf mit direktem Steuern des Schiffs (kein Shooter).
-- Kein riesiges MMO oder Handelsspiel.
-- Kein Spiel mit großen, einfarbigen Modul-Blöcken.
+## What the game is **not**
+- Not a real-time space combat game with direct steering of the ship (not a shooter).
+- Not a huge MMO or trading game.
+- Not a game with large single-colored module blocks.
 
-## Vorbilder (und was wir davon nehmen)
-| Spiel | Was wir übernehmen |
+## References (and what we take from them)
+| Game | What we take |
 |---|---|
-| RimWorld | Crew-Simulation, Bedürfnisse, Geschichten, Ereignisse |
-| Prison Architect | Räume werden durch Inhalt definiert, dünne Wände, klare Draufsicht |
-| FTL | Schiffsysteme, Energieverteilung, Reise durch einen Sektor |
-| Oxygen Not Included | Sauerstoff/Netz-Overlays, Ressourcenkreisläufe |
-| Barotrauma | Druckverlust, Schotts, Krisen im Inneren |
+| RimWorld | Crew simulation, needs, stories, events |
+| Prison Architect | Rooms defined by content, thin walls, clear top-down view |
+| FTL | Ship systems, power distribution, travel through a sector |
+| Oxygen Not Included | Oxygen/network overlays, resource cycles |
+| Barotrauma | Pressure loss, bulkheads, crises inside the ship |

@@ -1,4 +1,4 @@
-// Halbrealistischer Weltraum-Hintergrund (Bildschirmkoordinaten, gecacht pro Größe).
+// Semi-realistic space background (screen coordinates, cached per size).
 
 export function rng(seed: number): () => number {
   return () => {
@@ -30,7 +30,7 @@ export function makeBackground(w: number, h: number, dpr: number): HTMLCanvasEle
     g.fillStyle = t < 0.1 ? `rgba(255,210,170,${a})` : t < 0.2 ? `rgba(170,200,255,${a})` : `rgba(255,255,255,${a})`;
     g.fillRect(x, y, s, s);
   }
-  // Gasriese unten rechts
+  // Gas giant, bottom right
   const px = w * 0.9, py = h * 1.02, pr = Math.min(w, h) * 0.38;
   const atm = g.createRadialGradient(px, py, pr * 0.95, px, py, pr * 1.12);
   atm.addColorStop(0, 'rgba(255,190,130,.22)'); atm.addColorStop(1, 'rgba(255,190,130,0)');

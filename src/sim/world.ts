@@ -1,16 +1,16 @@
-// Simulation: Energienetz, Sauerstoff, Wasser- und Nahrungskreislauf, Luftdruck.
-// Ohne Darstellung. Zeit in Sekunden. Ein Spieltag sind DAY_SECONDS Sekunden.
-// Alle Zahlen hier sind Platzhalter zum Ausprobieren, nicht Werte aus einer Quelle.
+// Simulation: power grid, oxygen, water and food cycle, air pressure.
+// No rendering. Time in seconds. One game day is DAY_SECONDS seconds.
+// All numbers here are placeholders for trying things out, not values from a source.
 //
-// Regeln:
-//  - Energie und Sauerstoff laufen nur über Leitungen bzw. Rohre und die Maschinen selbst.
-//    Wände stoppen sie nicht: Ein Kabel darf durch eine Wand gehen. Wer ein Kabel entfernt,
-//    trennt den Stromkreis.
-//  - Der Reaktor liefert nur, wenn im selben Raum eine Kühlschleife steht.
-//  - Bei Mangel wird nach Priorität abgeschaltet (Priorität 4 zuerst, 1 zuletzt).
-//    Akkus füllen die Lücke, bis sie leer sind.
-//  - Luft gleicht sich zwischen Nachbarfeldern aus. Türen schließen sich bei großem Druckunterschied.
-//  - Lecks an der Hülle lassen die Luft am Feld entweichen.
+// Rules:
+//  - Power and oxygen only flow through cables / pipes and the machines themselves.
+//    Walls do not stop them: a cable may pass through a wall. Removing a cable
+//    breaks the circuit.
+//  - The reactor only delivers power if a cooling loop stands in the same room.
+//  - When power is short, machines are switched off by priority (priority 4 first, 1 last).
+//    Batteries fill the gap until they are empty.
+//  - Air equalizes between neighboring cells. Doors close when the pressure difference is large.
+//  - Breaches in the hull let air escape from the adjacent cell.
 
 import { cellKey, EDGE_INDICES, edgeCells, edgeKey, neighbor, parseCell } from './grid';
 import { MACHINES, machineLoad, type MachineState } from './machines';
@@ -21,11 +21,11 @@ export const DT = 0.1;
 /** Besatzung (fest, bis M5) */
 export const CREW = 9;
 export const REACTOR_MW = 120;
-/** Speicherkapazität eines Akkus in MWs (Megawattsekunden) */
+/** Storage capacity of one battery in MWs (megawatt-seconds) */
 export const BATTERY_MWS = 200;
-/** Platzhalter: Sauerstoffverbrauch je Person und Tag, in Prozent pro Feld */
+/** Placeholder: oxygen consumption per person and day, in percent per cell */
 export const AIR_PER_PERSON_DAY = 0.5;
-/** Platzhalter: Sauerstoffproduktion je laufendem Algentank und Tag, in Prozent pro Rohrfeld */
+/** Placeholder: oxygen production per running algae tank and day, in percent per pipe cell */
 export const ALGAE_O2_PER_DAY = 3;
 export const ALGAE_WATER_PER_DAY = 0.5;
 export const HYDRO_FOOD_PER_DAY = 3;
@@ -33,11 +33,11 @@ export const HYDRO_WATER_PER_DAY = 1;
 export const SMELT_L_PER_DAY = 40;
 export const WATER_PER_PERSON_DAY = 3;
 export const FOOD_PER_PERSON_DAY = 1;
-/** Anteil des Wassers, der im Recycling zurückkommt */
+/** Share of water returned by recycling */
 export const RECYCLE_RATE = 0.85;
-/** Luftverlust an einem Leck in Prozent pro Sekunde */
+/** Air loss at a breach in percent per second */
 export const BREACH_LOSS = 20;
-/** Tür schließt, wenn der Druckunterschied größer ist (in Prozentpunkten) */
+/** A door closes when the pressure difference is larger than this (in percentage points) */
 export const DOOR_CLOSE_DIFF = 30;
 /** Ausgleich zwischen Nachbarfeldern pro Sekunde */
 const DIFF_K = 0.5;
@@ -46,26 +46,26 @@ const START_ICE = 1200;
 const START_FOOD = CREW * 60;
 
 export interface SimState {
-  /** Spielzeit in Sekunden */
+  /** Game time in seconds */
   time: number;
   water: number;
   ice: number;
   food: number;
-  /** Luftdruck in Prozent je Bodenfeld */
+  /** Air pressure in percent per floor cell */
   air: Record<string, number>;
-  /** Ladung der Akkus in MWs je Ankerfeld */
+  /** Battery charge in MWs per anchor cell */
   charge: Record<string, number>;
-  /** Lecks: Hüllenkanten, durch die Luft entweicht */
+  /** Breaches: hull edges through which air escapes */
   breaches: string[];
-  /** Geglätteter Wasser-Nettoverbrauch in Litern pro Tag (negativ = Verlust) */
+  /** Smoothed net water consumption in liters per day (negative = loss) */
   waterRate: number;
 }
 
 export interface Report {
   day: number;
-  /** Maschinen mit Strom, die laufen sollen */
+  /** Powered machines that should be running */
   powered: Set<string>;
-  /** Maschinen, die laufen sollen, aber ohne Strom sind */
+  /** Machines that should be running but have no power */
   unpowered: Set<string>;
   supplyMW: number;
   demandMW: number;
@@ -85,7 +85,7 @@ export function createSim(ship: Ship): SimState {
   return sim;
 }
 
-/** Gleicht Luft, Akkus und Lecks mit dem Schiff ab (nach Änderungen am Bau). */
+/** Syncs air, batteries and breaches with the ship (after changes to the build). */
 export function syncSim(ship: Ship, sim: SimState): void {
   for (const k of ship.floor) if (sim.air[k] === undefined) sim.air[k] = 100;
   for (const k of Object.keys(sim.air)) if (!ship.floor.has(k)) delete sim.air[k];
@@ -96,7 +96,7 @@ export function syncSim(ship: Ship, sim: SimState): void {
   sim.breaches = sim.breaches.filter((e) => hull.has(e));
 }
 
-/** Legt ein Leck an einer zufälligen Hüllenkante an. Liefert die Kante oder null. */
+/** Creates a breach on a random hull edge. Returns the edge or null. */
 export function breachRandom(ship: Ship, sim: SimState, rng: () => number = Math.random): string | null {
   const hull = ship.hullEdges().filter((e) => !sim.breaches.includes(e));
   if (!hull.length) return null;
@@ -110,8 +110,8 @@ export function sealBreaches(sim: SimState): void {
 }
 
 /**
- * Zusammenhängende Gruppen von Feldern aus `cond`. Verbunden wird über Kanten,
- * unabhängig von Wänden (siehe Kopfkommentar).
+ * Connected groups of cells from `cond`. Cells connect across edges,
+ * regardless of walls (see header comment).
  */
 function groups(cond: Set<string>): Map<string, number> {
   const comp = new Map<string, number>();
@@ -135,7 +135,7 @@ function groups(cond: Set<string>): Map<string, number> {
   return comp;
 }
 
-/** Eine Kühlschleife im selben Raum, die nicht aus ist. */
+/** A cooling loop in the same room that is not off. */
 function hasCooler(ship: Ship, m: MachineInst): boolean {
   const room = ship.roomAt(...parseCell(m.anchor));
   return !!room && room.machines.some((a) => {
@@ -144,7 +144,7 @@ function hasCooler(ship: Ship, m: MachineInst): boolean {
   });
 }
 
-/** Ein Simulationsschritt der Länge dt (Sekunden). */
+/** One simulation step of length dt (seconds). */
 export function stepSim(ship: Ship, sim: SimState, dt = DT): Report {
   syncSim(ship, sim);
   const warnings: string[] = [];
@@ -171,7 +171,7 @@ export function stepSim(ship: Ship, sim: SimState, dt = DT): Report {
       if (m.type === 'reaktor') {
         if (m.state === 'aus') continue;
         if (hasCooler(ship, m)) supply += REACTOR_MW;
-        else warnings.push('Reaktor ohne Kühlschleife im Raum liefert keinen Strom.');
+        else warnings.push('Reactor without a cooling loop in its room supplies no power.');
       } else if (m.type === 'batterie') {
         bats.push(m);
       } else if (machineLoad(m.type, m.state) > 0) {
@@ -181,7 +181,7 @@ export function stepSim(ship: Ship, sim: SimState, dt = DT): Report {
     const stored = bats.reduce((s, b) => s + (sim.charge[b.anchor] ?? 0), 0);
     let demand = consumers.reduce((s, m) => s + machineLoad(m.type, m.state), 0);
     const available = supply + stored / dt;
-    // Abschalten: hohe Prioritätszahl zuerst, dann nach Ankerfeld für Stabilität
+    // Shut down: high priority number first, then by anchor cell for stability
     const order = [...consumers].sort((a, b) => MACHINES[b.type].prio - MACHINES[a.type].prio || (a.anchor < b.anchor ? -1 : 1));
     const shed = new Set<string>();
     for (const m of order) {
@@ -193,7 +193,7 @@ export function stepSim(ship: Ship, sim: SimState, dt = DT): Report {
     supplyTotal += supply;
     demandTotal += demand;
 
-    // Energiefluss: erst Erzeugung, Rest aus Akkus; Überschuss lädt Akkus
+    // Power flow: generation first, the rest from batteries; surplus charges batteries
     const net = demand - supply;
     if (net > 0) {
       let need = net * dt;
@@ -212,7 +212,7 @@ export function stepSim(ship: Ship, sim: SimState, dt = DT): Report {
     }
   }
 
-  // ---------- Wasser, Nahrung, Eis ----------
+  // ---------- Water, food, ice ----------
   const crewWater = (CREW * WATER_PER_PERSON_DAY * dt) / DAY_SECONDS;
   const crewFood = (CREW * FOOD_PER_PERSON_DAY * dt) / DAY_SECONDS;
   const waterBefore = sim.water;
@@ -240,7 +240,7 @@ export function stepSim(ship: Ship, sim: SimState, dt = DT): Report {
   const instantRate = ((sim.water - waterBefore) / dt) * DAY_SECONDS;
   sim.waterRate = sim.waterRate * 0.95 + instantRate * 0.05;
 
-  // ---------- Sauerstoff: Rohre, Verbrauch, Lecks, Ausgleich, Schotts ----------
+  // ---------- Oxygen: pipes, consumption, breaches, equalization, bulkheads ----------
   const condO = new Set<string>(ship.pipes);
   for (const m of insts) if (m.type === 'algentank') for (const k of m.cells) condO.add(k);
   const compO = groups(condO);
@@ -289,19 +289,19 @@ export function stepSim(ship: Ship, sim: SimState, dt = DT): Report {
   for (const [k, d] of delta) air[k] = Math.min(100, Math.max(0, air[k] + d));
   const avgAir = keys.length ? keys.reduce((s, k) => s + air[k], 0) / keys.length : 0;
 
-  // ---------- Zeit und Berichte ----------
+  // ---------- Time and reports ----------
   sim.time += dt;
   const waterDays = sim.waterRate < -0.01 ? sim.water / -sim.waterRate : Infinity;
   const foodDays = sim.food / (CREW * FOOD_PER_PERSON_DAY);
 
-  if (sim.breaches.length) warnings.push(`${sim.breaches.length} Leck(s) an der Hülle.`);
-  if (closedDoors) warnings.push(`${closedDoors} Schott(e) geschlossen (Druckunterschied).`);
+  if (sim.breaches.length) warnings.push(`${sim.breaches.length} breach(es) in the hull.`);
+  if (closedDoors) warnings.push(`${closedDoors} bulkhead(s) closed (pressure difference).`);
   for (const a of unpowered) {
     const t = ship.machines.get(a);
-    if (t) warnings.push(`${MACHINES[t].name} ohne Strom.`);
+    if (t) warnings.push(`${MACHINES[t].name} has no power.`);
   }
-  if (avgAir < 40) warnings.push('Luft unter 40 %.');
-  if (waterDays < 10) warnings.push('Wasser reicht unter 10 Tage.');
+  if (avgAir < 40) warnings.push('Air below 40 %.');
+  if (waterDays < 10) warnings.push('Water lasts less than 10 days.');
 
   return {
     day: Math.floor(sim.time / DAY_SECONDS) + 1,
@@ -321,5 +321,5 @@ export function stepSim(ship: Ship, sim: SimState, dt = DT): Report {
 }
 
 export function stateLabel(s: MachineState): string {
-  return s === 'aus' ? 'Aus' : s === 'bereit' ? 'Bereitschaft' : 'Aktiv';
+  return s === 'aus' ? 'Off' : s === 'bereit' ? 'Standby' : 'Active';
 }

@@ -1,5 +1,5 @@
-// Indev 0.3: Schiff bauen (Boden, Wände, Türen, Maschinen, Kabel, Rohre), Maschinen drehen und schalten,
-// Simulation mit Energie, Sauerstoff, Wasser und Nahrung, Ansichten Energie und Luft.
+// Indev 0.3: build the ship (floor, walls, doors, machines, cables, pipes), rotate and switch machines,
+// simulation with power, oxygen, water and food, power and air views.
 
 import { createDefaultShip, defaultShipCenter } from './sim/defaultShip';
 import { cellKey, centroid, FIELD_AREA_M2, type Lattice, nearestEdge, nearestLattice, parseCell, pointToCell, type Pt, straightLine, TH } from './sim/grid';
@@ -9,30 +9,30 @@ import { breachRandom, createSim, DT, type Report, sealBreaches, type SimState, 
 import { type Camera, type Overlay, Renderer, type ViewMode } from './view/renderer';
 import './style.css';
 
-type ToolId = 'auswahl' | 'boden' | 'boden-weg' | 'flaeche' | 'wand' | 'wand-weg' | 'tür' | 'tür-weg' | 'maschine' | 'maschine-weg' | 'kabel' | 'rohr';
+type ToolId = 'select' | 'floor' | 'floor-remove' | 'area' | 'wall' | 'wall-remove' | 'door' | 'door-remove' | 'machine' | 'machine-remove' | 'cable' | 'pipe';
 interface Tool { id: ToolId; name: string; key: string; color: string; hint: string }
 
 const TOOLS: Tool[] = [
-  { id: 'auswahl', name: 'Auswählen', key: '1', color: '#4fd1ff', hint: 'Klick auf einen Raum zeigt seine Daten.' },
-  { id: 'boden', name: 'Boden legen', key: '2', color: '#5fe08a', hint: 'Ziehen malt Bodenfelder. Die Hülle entsteht automatisch.' },
-  { id: 'boden-weg', name: 'Boden entfernen', key: '3', color: '#ff5d5d', hint: 'Ziehen entfernt Bodenfelder samt Wänden, Türen, Maschinen, Kabeln und Rohren daran.' },
-  { id: 'wand', name: 'Wand ziehen', key: '4', color: '#a0dcff', hint: 'Am Gitterpunkt anfangen und ziehen: gerade Wand in 3 Richtungen. Klick = eine Kante.' },
-  { id: 'wand-weg', name: 'Wand entfernen', key: '5', color: '#ff8a6d', hint: 'Wie Wand ziehen, entfernt aber Wände und Türen entlang der Linie.' },
-  { id: 'tür', name: 'Tür setzen', key: '6', color: '#e0b13a', hint: 'Klick auf eine Innenkante setzt eine Tür (ersetzt die Wand).' },
-  { id: 'tür-weg', name: 'Tür entfernen', key: '7', color: '#ff8a6d', hint: 'Klick auf eine Tür entfernt sie. Es bleibt eine offene Kante.' },
-  { id: 'flaeche', name: 'Fläche füllen', key: 'b', color: '#5fe08a', hint: 'Ziehen füllt ein Rechteck mit Boden. Umschalt+Ziehen entfernt es.' },
-  { id: 'maschine', name: 'Maschine setzen', key: '8', color: '#ffb86b', hint: 'Klick setzt die Maschine aus dem Auswahlfeld. Grün = passt, rot = geht nicht.' },
-  { id: 'maschine-weg', name: 'Maschine entfernen', key: '9', color: '#ff8a6d', hint: 'Klick entfernt die Maschine unter dem Zeiger.' },
-  { id: 'kabel', name: 'Kabel legen', key: 'k', color: '#ffd24d', hint: 'Malt Kabel auf Bodenfelder. Strom fließt nur über Kabel. Umschalt entfernt.' },
-  { id: 'rohr', name: 'Rohr legen', key: 'l', color: '#7fe6ff', hint: 'Malt Rohre für Sauerstoff von Algentanks aus. Umschalt entfernt.' },
+  { id: 'select', name: 'Select', key: '1', color: '#4fd1ff', hint: 'Click a room to show its data.' },
+  { id: 'floor', name: 'Place floor', key: '2', color: '#5fe08a', hint: 'Drag to paint floor cells. The hull forms automatically.' },
+  { id: 'floor-remove', name: 'Remove floor', key: '3', color: '#ff5d5d', hint: 'Drag to remove floor cells together with the walls, doors, machines, cables and pipes on them.' },
+  { id: 'wall', name: 'Draw wall', key: '4', color: '#a0dcff', hint: 'Start at a lattice point and drag: straight wall in 3 directions. Click = one edge.' },
+  { id: 'wall-remove', name: 'Remove wall', key: '5', color: '#ff8a6d', hint: 'Like Draw wall, but removes walls and doors along the line.' },
+  { id: 'door', name: 'Place door', key: '6', color: '#e0b13a', hint: 'Click an interior edge to place a door (replaces the wall).' },
+  { id: 'door-remove', name: 'Remove door', key: '7', color: '#ff8a6d', hint: 'Click a door to remove it. An open edge remains.' },
+  { id: 'area', name: 'Fill area', key: 'b', color: '#5fe08a', hint: 'Drag to fill a rectangle with floor. Shift+drag removes it.' },
+  { id: 'machine', name: 'Place machine', key: '8', color: '#ffb86b', hint: 'Click to place the machine selected below. Green = fits, red = not possible.' },
+  { id: 'machine-remove', name: 'Remove machine', key: '9', color: '#ff8a6d', hint: 'Click to remove the machine under the pointer.' },
+  { id: 'cable', name: 'Lay cable', key: 'k', color: '#ffd24d', hint: 'Paints cables on floor cells. Power only flows through cables. Shift removes.' },
+  { id: 'pipe', name: 'Lay pipe', key: 'l', color: '#7fe6ff', hint: 'Paints pipes that carry oxygen from the algae tanks. Shift removes.' },
 ];
 const BRUSHES = [{ label: '1', r: 0 }, { label: 'S', r: 1 }, { label: 'M', r: 2.2 }, { label: 'L', r: 4 }];
 const SPEEDS = [1, 4, 10];
-const VIEWS: { id: ViewMode; name: string }[] = [{ id: 'normal', name: 'Normal' }, { id: 'energie', name: 'Energie' }, { id: 'luft', name: 'Luft' }];
+const VIEWS: { id: ViewMode; name: string }[] = [{ id: 'normal', name: 'Normal' }, { id: 'energie', name: 'Power' }, { id: 'luft', name: 'Air' }];
 const STORAGE_KEY = 'raumschiff-dreieck:schiff';
 const NO_SET = new Set<string>();
 
-// ---------- Zustand ----------
+// ---------- State ----------
 let ship: Ship = loadStored() ?? createDefaultShip();
 let sim: SimState = createSim(ship);
 let lastReport: Report | null = null;
@@ -43,7 +43,7 @@ let lastTick = performance.now();
 let lastInfo = 0;
 let reportRev = -1;
 let viewMode: ViewMode = 'normal';
-let tool: ToolId = 'auswahl';
+let tool: ToolId = 'select';
 let brush = 1;
 let layerRemove = false;
 let machineId = 'koje';
@@ -52,7 +52,7 @@ const cam: Camera = { x: cx0, y: cy0, scale: 12 };
 const undoStack: ShipData[] = [];
 const redoStack: ShipData[] = [];
 let selectedCell: string | null = null;
-let mouse: Pt | null = null; // Weltkoordinaten
+let mouse: Pt | null = null; // world coordinates
 let spaceDown = false;
 let pan: { sx: number; sy: number; cx: number; cy: number } | null = null;
 let stroke: { before: ShipData; rev: number; last: Pt; area?: { start: Pt; end: Pt; remove: boolean } } | null = null;
@@ -64,7 +64,7 @@ const canvas = document.getElementById('view') as HTMLCanvasElement;
 const renderer = new Renderer(canvas);
 const $ = (id: string) => document.getElementById(id)!;
 
-// ---------- Speicher ----------
+// ---------- Storage ----------
 function loadStored(): Ship | null {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
@@ -72,7 +72,7 @@ function loadStored(): Ship | null {
   } catch { return null; }
 }
 function store(): void {
-  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(ship.toJSON())); } catch { /* voll oder gesperrt */ }
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(ship.toJSON())); } catch { /* full or blocked */ }
 }
 function commit(before: ShipData): void {
   undoStack.push(before);
@@ -81,7 +81,7 @@ function commit(before: ShipData): void {
   store();
   refreshUi();
 }
-/** Ersetzt das ganze Schiff (Neu, Beispiel, Import): die Simulation startet neu. */
+/** Replaces the whole ship (New, Example, Import): the simulation restarts. */
 function replaceShip(next: Ship): void {
   commit(ship.toJSON());
   ship = next;
@@ -109,7 +109,7 @@ function redo(): void {
 }
 
 // ---------- Simulation ----------
-/** Bericht für den aktuellen Stand, ohne die Simulation vorzuspulen (nur bei Pause). */
+/** Report for the current state without fast-forwarding the simulation (only when paused). */
 function previewReport(): Report {
   return stepSim(ship, { ...sim, air: { ...sim.air }, charge: { ...sim.charge }, breaches: [...sim.breaches] }, DT);
 }
@@ -120,10 +120,10 @@ function togglePause(): void {
   refreshUi();
 }
 
-// ---------- Werkzeuge ----------
-const isLineTool = () => tool === 'wand' || tool === 'wand-weg';
-const isBrushTool = () => tool === 'boden' || tool === 'boden-weg';
-const isLayerTool = () => tool === 'kabel' || tool === 'rohr';
+// ---------- Tools ----------
+const isLineTool = () => tool === 'wall' || tool === 'wall-remove';
+const isBrushTool = () => tool === 'floor' || tool === 'floor-remove';
+const isLayerTool = () => tool === 'cable' || tool === 'pipe';
 
 function brushCells(p: Pt): string[] {
   const radius = BRUSHES[brush].r;
@@ -143,12 +143,12 @@ function paintAt(p: Pt): void {
   if (isLayerTool()) {
     for (const k of brushCells(p)) {
       if (!ship.floor.has(k)) continue;
-      if (tool === 'kabel') ship.setCable(k, !layerRemove);
+      if (tool === 'cable') ship.setCable(k, !layerRemove);
       else ship.setPipe(k, !layerRemove);
     }
     return;
   }
-  const on = tool === 'boden';
+  const on = tool === 'floor';
   for (const k of brushCells(p)) ship.setFloor(...parseCell(k), on);
 }
 function paintAlong(a: Pt, b: Pt): void {
@@ -157,7 +157,7 @@ function paintAlong(a: Pt, b: Pt): void {
 }
 function applyEdges(edges: string[]): void {
   for (const e of edges) {
-    if (tool === 'wand') ship.setWall(e, true);
+    if (tool === 'wall') ship.setWall(e, true);
     else { ship.setWall(e, false); ship.setDoor(e, false); }
   }
 }
@@ -174,12 +174,12 @@ function fillArea(a: { start: Pt; end: Pt; remove: boolean }): void {
 function machineAction(p: Pt): void {
   const cell = cellKey(...pointToCell(p[0], p[1]));
   const before = ship.toJSON();
-  if (tool === 'maschine') {
+  if (tool === 'machine') {
     const problem = ship.machineProblem(cell, machineId);
     if (problem) { flashMsg(problem); return; }
     ship.placeMachine(cell, machineId);
   } else if (!ship.removeMachineAt(cell)) {
-    flashMsg('Dort steht keine Maschine.');
+    flashMsg('There is no machine here.');
     return;
   }
   commit(before);
@@ -198,18 +198,18 @@ function hoveredMachine(): MachineInst | undefined {
   return ship.machineAt(cellKey(...pointToCell(mouse[0], mouse[1])));
 }
 
-/** Maschine unter dem Zeiger drehen oder ihren Zustand weiterschalten. */
+/** Rotate the machine under the pointer, or cycle its state. */
 function rotateHovered(): void {
   const m = hoveredMachine();
-  if (!m) { flashMsg('Zeiger über eine Maschine halten, dann R.'); return; }
+  if (!m) { flashMsg('Hold the pointer over a machine, then press R.'); return; }
   const before = ship.toJSON();
   ship.setFacing(m.anchor, m.facing + 1);
   commit(before);
-  flashMsg(`${MACHINES[m.type].name} gedreht.`);
+  flashMsg(`${MACHINES[m.type].name} rotated.`);
 }
 function cycleHovered(): void {
   const m = hoveredMachine();
-  if (!m) { flashMsg('Zeiger über eine Maschine halten, dann E.'); return; }
+  if (!m) { flashMsg('Hold the pointer over a machine, then press E.'); return; }
   const next = MACHINE_STATES[(MACHINE_STATES.indexOf(m.state) + 1) % MACHINE_STATES.length];
   const before = ship.toJSON();
   ship.setState(m.anchor, next);
@@ -217,7 +217,7 @@ function cycleHovered(): void {
   flashMsg(`${MACHINES[m.type].name}: ${stateLabel(next)}.`);
 }
 
-// ---------- Eingabe ----------
+// ---------- Input ----------
 function worldFromEvent(e: MouseEvent): Pt {
   const rect = canvas.getBoundingClientRect();
   return renderer.screenToWorld(cam, e.clientX - rect.left, e.clientY - rect.top);
@@ -234,13 +234,13 @@ canvas.addEventListener('pointerdown', (e) => {
     return;
   }
   if (e.button !== 0) return;
-  if (tool === 'auswahl') {
+  if (tool === 'select') {
     const room = roomAtPoint(p);
     selectedCell = room ? cellKey(...pointToCell(p[0], p[1])) : null;
     refreshUi();
     return;
   }
-  if (tool === 'maschine' || tool === 'maschine-weg') {
+  if (tool === 'machine' || tool === 'machine-remove') {
     machineAction(p);
     dirty = true;
     return;
@@ -250,12 +250,12 @@ canvas.addEventListener('pointerdown', (e) => {
     before: ship.toJSON(),
     rev: ship.revision,
     last: p,
-    area: tool === 'flaeche' ? { start: p, end: p, remove: e.shiftKey } : undefined,
+    area: tool === 'area' ? { start: p, end: p, remove: e.shiftKey } : undefined,
   };
   if (isBrushTool() || isLayerTool()) paintAt(p);
   else if (isLineTool()) line = { start: nearestLattice(p[0], p[1]), edges: [] };
-  else if (tool === 'tür') ship.setDoor(nearestEdge(p[0], p[1]), true);
-  else if (tool === 'tür-weg') ship.setDoor(nearestEdge(p[0], p[1]), false);
+  else if (tool === 'door') ship.setDoor(nearestEdge(p[0], p[1]), true);
+  else if (tool === 'door-remove') ship.setDoor(nearestEdge(p[0], p[1]), false);
   dirty = true;
 });
 canvas.addEventListener('pointermove', (e) => {
@@ -330,13 +330,13 @@ window.addEventListener('keyup', (e) => { if (e.key === ' ') spaceDown = false; 
 function breakHull(): void {
   const e = breachRandom(ship, sim);
   if (paused) lastReport = previewReport();
-  flashMsg(e ? 'Leck an der Hülle: Luft entweicht.' : 'Keine Hülle zum Lecken.');
+  flashMsg(e ? 'Breach in the hull: air is escaping.' : 'No hull to breach.');
   dirty = true;
 }
 function sealHull(): void {
   sealBreaches(sim);
   if (paused) lastReport = previewReport();
-  flashMsg('Lecks geschlossen.');
+  flashMsg('Breaches sealed.');
   dirty = true;
 }
 function cycleView(): void {
@@ -362,7 +362,7 @@ function centerShip(): void {
   dirty = true;
 }
 
-// ---------- Oberfläche ----------
+// ---------- Interface ----------
 function setTool(id: ToolId): void { tool = id; line = null; refreshUi(); }
 function setBrush(i: number): void { brush = Math.max(0, Math.min(BRUSHES.length - 1, i)); refreshUi(); }
 function toggleHelp(): void { $('help').hidden = !$('help').hidden; }
@@ -379,7 +379,7 @@ machineSelect.onchange = () => { machineId = machineSelect.value; refreshUi(); }
 
 $('undo').onclick = undo;
 $('redo').onclick = redo;
-$('new').onclick = () => { if (ship.floor.size === 0 || confirm('Leeres Schiff anfangen? (Rückgängig ist möglich.)')) replaceShip(new Ship()); };
+$('new').onclick = () => { if (ship.floor.size === 0 || confirm('Start with an empty ship? (Undo is possible.)')) replaceShip(new Ship()); };
 $('example').onclick = () => { replaceShip(createDefaultShip()); centerShip(); };
 $('export').onclick = () => {
   const blob = new Blob([JSON.stringify(ship.toJSON(), null, 1)], { type: 'application/json' });
@@ -399,7 +399,7 @@ $('import').onclick = () => $('file').click();
     replaceShip(Ship.fromJSON(JSON.parse(await file.text())));
     centerShip();
   } catch (err) {
-    alert(`Import fehlgeschlagen: ${(err as Error).message}`);
+    alert(`Import failed: ${(err as Error).message}`);
   }
 };
 $('sim-btn').onclick = togglePause;
@@ -418,10 +418,10 @@ function refreshUi(): void {
   });
   ($('undo') as HTMLButtonElement).disabled = undoStack.length === 0;
   ($('redo') as HTMLButtonElement).disabled = redoStack.length === 0;
-  machineSelect.disabled = tool !== 'maschine';
-  $('sim-btn').textContent = paused ? '▶ Starten' : '❚❚ Pause';
+  machineSelect.disabled = tool !== 'machine';
+  $('sim-btn').textContent = paused ? '▶ Start' : '❚❚ Pause';
   $('speed-btn').textContent = `${SPEEDS[speedIdx]}×`;
-  $('view-btn').textContent = `Ansicht: ${VIEWS.find((v) => v.id === viewMode)!.name}`;
+  $('view-btn').textContent = `View: ${VIEWS.find((v) => v.id === viewMode)!.name}`;
   renderInfo();
   updateStatus();
   dirty = true;
@@ -430,17 +430,17 @@ function refreshUi(): void {
 function simHtml(): string {
   const r = lastReport;
   if (!r) return '';
-  const days = (d: number) => (Number.isFinite(d) ? `${d.toFixed(0)} Tage` : 'unbegrenzt');
+  const days = (d: number) => (Number.isFinite(d) ? `${d.toFixed(0)} days` : 'unlimited');
   const shown = r.warnings.slice(0, 6).map((w) => `<div class="warn">⚠ ${w}</div>`).join('');
-  const more = r.warnings.length > 6 ? `<div class="warn">… ${r.warnings.length - 6} weitere</div>` : '';
+  const more = r.warnings.length > 6 ? `<div class="warn">… ${r.warnings.length - 6} more</div>` : '';
   return `<hr style="border:0;border-top:1px solid var(--line);margin:12px 0">
-    <h3>Simulation · Tag ${r.day}</h3>
+    <h3>Simulation · Day ${r.day}</h3>
     <table>
-      <tr><td>Strom</td><td>${r.supplyMW.toFixed(0)} / ${r.demandMW.toFixed(0)} MW</td></tr>
-      <tr><td>Luft Ø</td><td>${r.avgAir.toFixed(0)} %</td></tr>
-      <tr><td>Wasser</td><td>${r.water.toFixed(0)} L · ${days(r.waterDays)}</td></tr>
-      <tr><td>Eis</td><td>${r.ice.toFixed(0)} L</td></tr>
-      <tr><td>Nahrung</td><td>${r.food.toFixed(0)} · ${days(r.foodDays)}</td></tr>
+      <tr><td>Power</td><td>${r.supplyMW.toFixed(0)} / ${r.demandMW.toFixed(0)} MW</td></tr>
+      <tr><td>Air avg</td><td>${r.avgAir.toFixed(0)} %</td></tr>
+      <tr><td>Water</td><td>${r.water.toFixed(0)} L · ${days(r.waterDays)}</td></tr>
+      <tr><td>Ice</td><td>${r.ice.toFixed(0)} L</td></tr>
+      <tr><td>Food</td><td>${r.food.toFixed(0)} · ${days(r.foodDays)}</td></tr>
     </table>${shown}${more}`;
 }
 
@@ -453,34 +453,34 @@ function renderInfo(): void {
     const idx = rooms.indexOf(sel) + 1;
     const machineRows = sel.machines.map((a) => {
       const m = ship.machineAt(a)!;
-      const power = m.state !== 'aus' && !(lastReport?.powered.has(a)) ? ' · kein Strom' : '';
+      const power = m.state !== 'aus' && !(lastReport?.powered.has(a)) ? ' · no power' : '';
       return `<tr><td>${MACHINES[m.type].name}</td><td>${stateLabel(m.state)}${power}</td></tr>`;
     }).join('');
-    html += `<h3>Raum ${idx}</h3>
+    html += `<h3>Room ${idx}</h3>
       <div class="name">${sel.type}</div>
       <table>
-        <tr><td>Bodenfelder</td><td>${sel.cells.length}</td></tr>
-        <tr><td>Fläche</td><td>${(sel.cells.length * FIELD_AREA_M2).toFixed(0)} m²</td></tr>
-        <tr><td>Türen</td><td>${sel.doors.length}</td></tr>
-        ${machineRows || '<tr><td>Maschinen</td><td>keine</td></tr>'}
+        <tr><td>Floor cells</td><td>${sel.cells.length}</td></tr>
+        <tr><td>Area</td><td>${(sel.cells.length * FIELD_AREA_M2).toFixed(0)} m²</td></tr>
+        <tr><td>Doors</td><td>${sel.doors.length}</td></tr>
+        ${machineRows || '<tr><td>Machines</td><td>none</td></tr>'}
       </table>`;
-    if (sel.type === 'Leer') html += '<div class="warn">⚠ Keine Maschine: Der Raum hat noch keinen Typ (Werkzeug „Maschine setzen“, Taste 8).</div>';
-    if (sel.doors.length === 0) html += '<div class="warn">⚠ Kein Zugang: Der Raum hat keine Tür.</div>';
+    if (sel.type === 'Empty') html += '<div class="warn">⚠ No machine: the room has no type yet (tool "Place machine", key 8).</div>';
+    if (sel.doors.length === 0) html += '<div class="warn">⚠ No access: the room has no door.</div>';
     html += '<hr style="border:0;border-top:1px solid var(--line);margin:12px 0">';
   }
-  html += `<h3>Schiff</h3><table>
-    <tr><td>Bodenfelder</td><td>${ship.floor.size}</td></tr>
-    <tr><td>Fläche</td><td>${(ship.floor.size * FIELD_AREA_M2).toFixed(0)} m²</td></tr>
-    <tr><td>Räume</td><td>${rooms.length}</td></tr>
-    <tr><td>Maschinen</td><td>${ship.machines.size}</td></tr>
-    <tr><td>Kabelfelder</td><td>${ship.cables.size}</td></tr>
-    <tr><td>Rohrfelder</td><td>${ship.pipes.size}</td></tr>
-    <tr><td>Wandkanten</td><td>${ship.walls.size}</td></tr>
-    <tr><td>Türen</td><td>${ship.doors.size}</td></tr>
-    <tr><td>Hüllenkanten</td><td>${ship.hullEdges().length}</td></tr></table>`;
-  if (rooms.length > 1 && noDoor.length) html += `<div class="warn">⚠ ${noDoor.length} Raum/Räume ohne Tür</div>`;
-  else if (rooms.length) html += '<div class="ok">✓ Alle Räume erreichbar über Türen</div>';
-  if (!ship.floor.size) html += '<p>Wähle „Boden legen“ (2) und male los.</p>';
+  html += `<h3>Ship</h3><table>
+    <tr><td>Floor cells</td><td>${ship.floor.size}</td></tr>
+    <tr><td>Area</td><td>${(ship.floor.size * FIELD_AREA_M2).toFixed(0)} m²</td></tr>
+    <tr><td>Rooms</td><td>${rooms.length}</td></tr>
+    <tr><td>Machines</td><td>${ship.machines.size}</td></tr>
+    <tr><td>Cable cells</td><td>${ship.cables.size}</td></tr>
+    <tr><td>Pipe cells</td><td>${ship.pipes.size}</td></tr>
+    <tr><td>Wall edges</td><td>${ship.walls.size}</td></tr>
+    <tr><td>Doors</td><td>${ship.doors.size}</td></tr>
+    <tr><td>Hull edges</td><td>${ship.hullEdges().length}</td></tr></table>`;
+  if (rooms.length > 1 && noDoor.length) html += `<div class="warn">⚠ ${noDoor.length} room(s) without a door</div>`;
+  else if (rooms.length) html += '<div class="ok">✓ All rooms reachable through doors</div>';
+  if (!ship.floor.size) html += '<p>Choose "Place floor" (2) and start painting.</p>';
   html += simHtml();
   $('info').innerHTML = html;
 }
@@ -491,20 +491,20 @@ function updateStatus(): void {
   let extra = '';
   if (mouse) {
     const [c, r] = pointToCell(mouse[0], mouse[1]);
-    pos = ` · Feld <b>(${c}, ${r})</b>`;
+    pos = ` · Cell <b>(${c}, ${r})</b>`;
     const m = ship.machineAt(cellKey(c, r));
-    if (m) pos += ` · ${MACHINES[m.type].name}: ${stateLabel(m.state)}, Blick ${m.facing * 60}°`;
-    if (tool === 'maschine') {
+    if (m) pos += ` · ${MACHINES[m.type].name}: ${stateLabel(m.state)}, facing ${m.facing * 60}°`;
+    if (tool === 'machine') {
       const problem = ship.machineProblem(cellKey(c, r), machineId);
-      extra = problem ? ` · <span style="color:#ff8a6d">${problem}</span>` : ' · <span style="color:#7fe0a0">passt</span>';
+      extra = problem ? ` · <span style="color:#ff8a6d">${problem}</span>` : ' · <span style="color:#7fe0a0">fits</span>';
     }
   }
   if (flash && Date.now() < flash.until) extra = ` · <span style="color:#ffb86b">${flash.text}</span>`;
-  const lineInfo = line && line.edges.length ? ` · Linie <b>${line.edges.length}</b> Kanten (${(line.edges.length * 1.4).toFixed(1)} m)` : '';
+  const lineInfo = line && line.edges.length ? ` · Line <b>${line.edges.length}</b> edges (${(line.edges.length * 1.4).toFixed(1)} m)` : '';
   $('status').innerHTML = `<b>${t.name}</b> – ${t.hint}${pos}${extra}${lineInfo} · Zoom ${cam.scale.toFixed(0)}`;
 }
 
-// ---------- Zeichnen ----------
+// ---------- Drawing ----------
 const emptyPowered = NO_SET;
 function overlay(): Overlay {
   const ov: Overlay = {
@@ -521,16 +521,16 @@ function overlay(): Overlay {
     ov.areaRemove = stroke.area.remove;
   }
   if (!mouse || pan) return ov;
-  if (tool === 'auswahl') {
+  if (tool === 'select') {
     ov.hoverRoom = roomAtPoint(mouse);
-  } else if (tool === 'maschine') {
+  } else if (tool === 'machine') {
     const anchor = cellKey(...pointToCell(mouse[0], mouse[1]));
     ov.machinePreview = { cells: machineCells(machineId, anchor), ok: ship.machineProblem(anchor, machineId) === null };
   } else if (isBrushTool() || isLayerTool()) {
     ov.brushCells = brushCells(mouse);
-    ov.brushMode = tool === 'boden-weg' ? 'remove' : 'add';
+    ov.brushMode = tool === 'floor-remove' ? 'remove' : 'add';
   } else if (isLineTool()) {
-    ov.edgeMode = tool === 'wand' ? 'wall' : 'remove';
+    ov.edgeMode = tool === 'wall' ? 'wall' : 'remove';
     if (line) {
       ov.edgePreview = line.edges;
       ov.latticeMarker = line.start;
@@ -538,8 +538,8 @@ function overlay(): Overlay {
       ov.latticeMarker = nearestLattice(mouse[0], mouse[1]);
       ov.edgePreview = [nearestEdge(mouse[0], mouse[1])];
     }
-  } else if (tool === 'tür' || tool === 'tür-weg') {
-    ov.edgeMode = tool === 'tür' ? 'door' : 'remove';
+  } else if (tool === 'door' || tool === 'door-remove') {
+    ov.edgeMode = tool === 'door' ? 'door' : 'remove';
     ov.edgePreview = [nearestEdge(mouse[0], mouse[1])];
   }
   return ov;

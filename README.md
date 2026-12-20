@@ -1,60 +1,62 @@
-# Raumschiff-Spiel auf Dreiecksraster (Arbeitstitel offen)
+# Spaceship game on a triangle grid (working title open)
 
-Ein Aufbau- und Überlebensspiel in der Draufsicht. Du baust ein Raumschiff aus **dreieckigen Bodenfeldern**, verteilst Energie, hältst den Lebenserhaltungs-Kreislauf am Laufen und lässt deine Crew das Schiff betreiben. Der Stil orientiert sich an *RimWorld* und *Prison Architect*: gerade Wände in drei Richtungen und ein halbrealistischer Weltraum-Hintergrund.
+A build-and-survival game seen from above. You build a spaceship out of **triangular floor cells**, distribute energy, keep the life-support cycle running, and let your crew operate the ship. The style is inspired by *RimWorld* and *Prison Architect*: straight walls in three directions and a semi-realistic space background.
 
-![Mockup](mockups/schiff-draufsicht.png)
+![Mockup](mockups/ship-topdown.png)
 
-## Kernideen
-- **Dreiecksraster:** Ein Dreieck ist ein Bodenfeld. Alle Wände sind gerade Linien, die Räume sind Trapeze, Rauten und Sechsecke.
-- **System = Maschine im Raum.** Brücke, Sensoren, Reaktor, Maschinenraum, Quartiere, Krankenstation, Labor und Waffen kommen dazu, außerdem vier Teile der Lebenserhaltung.
-- **Systeme können umziehen:** Die Crew baut ab, trägt und baut wieder auf, solange alles mit dem Schiff verbunden ist (Energie, Luft, Wege).
-- **Energie:** Grundlast für alles, Extralast bei Benutzung, Prioritäten bei Mangel.
-- **Lebenserhaltung als Kreislauf:** Eis → Wasser → Algen (O₂) und Nahrung → Crew → Recycling → zurück. Recycling gewinnt nicht alles zurück, deshalb muss regelmäßig Eis nachkommen.
-- **Luft:** Rohre bringen O₂ zu Lüftungen, jeder Raum hat einen Luftwert, Schotts schließen bei einem Hüllenbruch.
-- **Crew indirekt steuern:** über Aufträge und Prioritäten.
+> The mockup PNG still contains German text; the translated HTML version is [mockups/ship-topdown.html](mockups/ship-topdown.html).
 
-## Erst das Schiff
-Die erste Phase dreht sich **nur um das Schiff**. Sternsystem, Asteroidenabbau, Gegner, Forschung und Spielziel kommen erst, wenn das Schiff als System gut funktioniert. Bis dahin kommt das Eis aus einem einfachen Platzhalter: einem Startvorrat und gelegentlichen Eisbrocken in Reichweite.
+## Core ideas
+- **Triangle grid:** One triangle is one floor cell. All walls are straight lines; rooms are trapezoids, rhombuses and hexagons.
+- **System = machine in a room.** Bridge, sensors, reactor, engine room, quarters, sickbay, lab and weapons are added, plus four parts of life support.
+- **Systems can be moved:** The crew dismantles, carries and reassembles them, as long as everything stays connected to the ship (power, air, paths).
+- **Energy:** Base load for everything, extra load when in use, priorities when power is short.
+- **Life support as a cycle:** Ice → water → algae (O₂) and food → crew → recycling → back. Recycling does not recover everything, so ice must keep coming in regularly.
+- **Air:** Pipes bring O₂ to vents, every room has an air value, bulkheads close when the hull is breached.
+- **Control the crew indirectly:** through orders and priorities.
+
+## Ship first
+The first phase is **only about the ship**. Star system, asteroid mining, enemies, research and a game goal come once the ship works well as a system. Until then, ice comes from a simple placeholder: a starting supply and occasional ice chunks within reach.
 
 ## Status
-**Indev 0.3:** Schiff bauen (Boden, Wände, Türen, Räume), Maschinen mit Drehung und Zustand (Aus, Bereitschaft, Aktiv), Kabel und Rohre. Simulation mit Energienetz (Reaktor mit Kühlschleife, Akku, Abschaltung nach Priorität), Sauerstoff über Algentanks, Luft mit Schotts und Lecks, Wasser und Nahrung. Noch keine Besatzung, keine Krankenstation, keine Ereignisse.
+**Indev 0.3:** Build the ship (floor, walls, doors, rooms), machines with rotation and state (Off, Standby, Active), cables and pipes. Simulation with a power grid (reactor with cooling loop, battery, shutdown by priority), oxygen via algae tanks, air with bulkheads and leaks, water and food. No crew yet, no sickbay, no events.
 
-Die Zahlen (Leistung, Verbrauch, Luftproduktion) sind Platzhalter zum Ausprobieren.
+The numbers (output, consumption, air production) are placeholders for trying things out.
 
-### Änderungsprotokoll
-- **Indev 0.3:** Maschinen drehen (`R`, nur Blickrichtung) und schalten (`E`). Kabel (`K`) und Rohre (`L`). Simulation mit Start/Pause (`P`), Tempo (`T`), Ansichten Normal/Energie/Luft (`V`), Lecks erzeugen (`X`) und schließen (`C`). Reaktor braucht eine Kühlschleife im Raum. Abschaltung nach Priorität, Akku, Sauerstoff, Schotts, Wasser- und Nahrungskreislauf. Das Beispielschiff hat Kabel und Rohre. Speicherstände aus 0.2 haben keine Kabel und liefern daher 0 MW, bis Kabel gelegt werden. 36 Tests.
-- **Indev 0.2:** Flächenwerkzeug (`B`), Maschinen mit Raumtypen, Speicherformat v2.
-- **Indev 0.1:** Raster, Boden, Wände, Türen, Speichern als JSON.
+### Change log
+- **Indev 0.3:** Rotate machines (`R`, only the facing changes) and switch them (`E`). Cables (`K`) and pipes (`L`). Simulation with start/pause (`P`), speed (`T`), views Normal/Power/Air (`V`), create leaks (`X`) and seal them (`C`). The reactor needs a cooling loop in its room. Shutdown by priority, battery, oxygen, bulkheads, water and food cycle. The example ship has cables and pipes. Save files from 0.2 have no cables and therefore deliver 0 MW until cables are laid. 36 tests.
+- **Indev 0.2:** Area tool (`B`), machines with room types, save format v2.
+- **Indev 0.1:** Grid, floor, walls, doors, saving as JSON.
 
-Offene Punkte stehen in [docs/04-umsetzungsplan.md](docs/04-umsetzungsplan.md) unter „Stand“.
+Open items are listed under "Status" in [docs/04-implementation-plan.md](docs/04-implementation-plan.md).
 
-## Starten
+## Getting started
 ```bash
 npm install
-npm run dev      # Entwicklungsserver, dann http://localhost:5173 öffnen
-npm test         # Tests für Raster, Schiffsmodell, Maschinen und Simulation
-npm run build    # Typprüfung und Produktions-Build
+npm run dev      # development server, then open http://localhost:5173
+npm test         # tests for grid, ship model, machines and simulation
+npm run build    # type check and production build
 ```
 
-## Dokumente
-| Datei | Inhalt |
+## Documents
+| File | Contents |
 |---|---|
-| [docs/01-review.md](docs/01-review.md) | Review der Ideen und **getroffene Entscheidungen** |
-| [docs/02-vision.md](docs/02-vision.md) | Vision, Säulen, Look, Vorbilder |
-| [docs/03-spieldesign.md](docs/03-spieldesign.md) | Dreiecksraster, Räume, Energie, Kreislauf, Luft, Crew, Bedienung |
-| [docs/04-umsetzungsplan.md](docs/04-umsetzungsplan.md) | Technik (Browser, später Godot), Meilensteine M0–M6, erste Aufgaben |
+| [docs/01-review.md](docs/01-review.md) | Review of the ideas and **decisions made** |
+| [docs/02-vision.md](docs/02-vision.md) | Vision, pillars, look, references |
+| [docs/03-game-design.md](docs/03-game-design.md) | Triangle grid, rooms, energy, cycle, air, crew, controls |
+| [docs/04-implementation-plan.md](docs/04-implementation-plan.md) | Technology (browser, later Godot), milestones M0–M6, first tasks |
 
-## Mockup ansehen (Konzeptstand)
-`mockups/schiff-draufsicht.html` im Browser öffnen, eine Installation ist nicht nötig.
+## Viewing the mockup (concept stage)
+Open `mockups/ship-topdown.html` in a browser; no installation is needed.
 
-- **Mausrad:** zoomen · **Ziehen:** verschieben · **Klick auf einen Raum:** Infos
-- Unten: Overlays **Energie** und **Sauerstoff**, Geschwindigkeit
+- **Scroll wheel:** zoom · **Drag:** pan · **Click on a room:** info
+- At the bottom: **Power** and **Oxygen** overlays, speed
 
-Das Mockup ist keine Simulation, die Werte sind Beispiele.
+The mockup is not a simulation; the values are examples.
 
-## Technik
-- **Jetzt:** Browser mit TypeScript, Vite und Canvas 2D (bei Bedarf PixiJS), Tests mit Vitest.
-- **Später:** Ein Wechsel auf Godot 4 ist möglich. Darum bleibt die Simulation frei von Browser-Code, und Daten und Spielstände liegen als JSON vor.
+## Technology
+- **Now:** Browser with TypeScript, Vite and Canvas 2D (PixiJS if needed), tests with Vitest.
+- **Later:** A switch to Godot 4 is possible. That is why the simulation stays free of browser code, and data and save games are stored as JSON.
 
-## Nächste Schritte
-Siehe [Sprint 1](docs/04-umsetzungsplan.md#erste-aufgaben-sprint-1): Projekt aufsetzen, Dreiecks-Mathe mit Tests, Raster mit Kamera, Bodenfelder setzen.
+## Next steps
+See [Sprint 1](docs/04-implementation-plan.md#first-tasks-sprint-1): set up the project, triangle math with tests, grid with camera, place floor cells.

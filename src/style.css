@@ -48,7 +48,7 @@ select { background: #0d1116; color: var(--txt); border: 1px solid var(--line); 
 select:disabled { opacity: .45; }
 #info .warn { color: #ffb86b; margin: 6px 0; }
 
-/* Bei schmalen Fenstern bricht die Kopfleiste um; Seitenfenster rutschen darunter. */
+/* On narrow windows the top bar wraps; side panels move below it. */
 @media (max-width: 1100px) {
   #tools, #info { top: 150px; }
 }
