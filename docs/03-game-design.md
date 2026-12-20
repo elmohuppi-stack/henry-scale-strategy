@@ -5,22 +5,21 @@ First draft. Numbers are starting values for trying things out, not final.
 **Scope of this phase: only the ship.** Everything outside the hull (star system, travel, enemies, game goal) is collected in section 9 as "later".
 
 ## 1. Grid and scale
-- **Triangle grid:** equilateral triangles, alternating with the point up and down.
-- **One triangle = one floor cell.** Edge length ≈ 1.4 m.
-- **Grid lines** run in three directions: horizontal and twice diagonal (±60°). Every wall is a **straight line** in one of these directions. Vertical walls do not exist.
-- **Walls and doors lie on triangle edges.** The hull consists of all edges between the ship and space.
-- **Room shapes:** trapezoids, rhombuses, hexagons, triangles. Typical are trapezoids that lie alternately wide and narrow along the central corridor and share a diagonal wall (see mockup).
-- **Size:** the starting ship is about 130 cells long and about 23 cells high, with roughly 2,500 floor cells. An average room has 100–250 cells.
+- **Square grid:** each square is split into **four right isosceles triangles** by its two diagonals.
+- **One triangle = one floor cell.** Side of a square ≈ 1.4 m. Four triangles make one square.
+- **Grid lines** run horizontally, vertically and on both diagonals (0°, 45°, 90°, 135°). Every wall is a **straight line** in one of these directions.
+- **Walls and doors lie on triangle edges** (square sides or half-diagonals). The hull consists of all edges between the ship and space.
+- **Room shapes:** rectangles and any unions of squares. Rooms are made of whole squares, so walls stay on the square grid.
+- **Size:** the example ship is about 66 squares wide and 24 high, with roughly 976 squares, i.e. about 3,900 triangles (floor cells). A room has 40–500 triangles.
 
 ### Coordinates in the code
-- A cell is `(c, r)`: `r` is the row, `c` is the column (half steps).
-- `(c + r)` even → point up, odd → point down.
-- Each cell has **3 neighbors**: left `(c-1, r)`, right `(c+1, r)`, and vertical `(c, r+1)` (point up) or `(c, r-1)` (point down).
-- Lattice points are `(m, j)` with `m + j` odd. Rooms can be described as polygons on lattice points.
+- A triangle is `(i, j, d)`: square `(i, j)` and side index `d` = 0 bottom, 1 right, 2 top, 3 left.
+- Each triangle has **3 neighbors**: two siblings in the same square (across the half-diagonals) and one triangle across the square side (`src/sim/grid.ts`).
+- Lattice points: square corners at whole coordinates, square centers at half coordinates. Rooms can be described as polygons on square corners (`src/sim/defaultShip.ts`).
 
 ### Consequences
-- **Paths:** only 3 neighbors per cell → raw paths are zigzag. Pathfinding on the triangle graph, then smooth the paths (line-of-sight shortcut, "string pulling").
-- **Furniture and machines** cover groups of triangles. Typical shapes: rhombus (2), trapezoid (3), hexagon (6), large triangle (4 or 9). They are drawn freely, not cell-exact.
+- **Paths:** triangles have 3 neighbors each; diagonal steps inside a square are short. Pathfinding on the triangle graph, then smooth the paths (line-of-sight shortcut, "string pulling").
+- **Machines** cover whole squares (four triangles each): 1 square (radius 0), a plus of 5 squares (radius 1) or a 3 × 3 block (radius 1.5). They must sit entirely on floor, in one room.
 
 ## 2. Rooms and systems
 **Room** = area enclosed by walls (automatic detection via flood fill).

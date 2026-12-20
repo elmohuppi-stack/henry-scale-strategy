@@ -1,13 +1,13 @@
-# Spaceship game on a triangle grid (working title open)
+# Spaceship game on a square grid (working title open)
 
-A build-and-survival game seen from above. You build a spaceship out of **triangular floor cells**, distribute energy, keep the life-support cycle running, and let your crew operate the ship. The style is inspired by *RimWorld* and *Prison Architect*: straight walls in three directions and a semi-realistic space background.
+A build-and-survival game seen from above. You build a spaceship out of **square cells, each split into four triangular floor cells**, distribute energy, keep the life-support cycle running, and let your crew operate the ship. The style is inspired by *RimWorld* and *Prison Architect*: straight walls at 0°, 45°, 90° and 135° and a semi-realistic space background.
 
 ![Mockup](mockups/ship-topdown.png)
 
 > The mockup PNG still contains German text; the translated HTML version is [mockups/ship-topdown.html](mockups/ship-topdown.html).
 
 ## Core ideas
-- **Triangle grid:** One triangle is one floor cell. All walls are straight lines; rooms are trapezoids, rhombuses and hexagons.
+- **Square grid:** Each square is split into four right isosceles triangles by its diagonals. One triangle is one floor cell; a square is the unit for sprites and machines. All walls are straight lines at 0°, 45°, 90° or 135°.
 - **System = machine in a room.** Bridge, sensors, reactor, engine room, quarters, sickbay, lab and weapons are added, plus four parts of life support.
 - **Systems can be moved:** The crew dismantles, carries and reassembles them, as long as everything stays connected to the ship (power, air, paths).
 - **Energy:** Base load for everything, extra load when in use, priorities when power is short.
@@ -24,7 +24,7 @@ The first phase is **only about the ship**. Star system, asteroid mining, enemie
 The numbers (output, consumption, air production) are placeholders for trying things out.
 
 ### Change log
-- **Indev 0.3:** Rotate machines (`R`, only the facing changes) and switch them (`E`). Cables (`K`) and pipes (`L`). Simulation with start/pause (`P`), speed (`T`), views Normal/Power/Air (`V`), create leaks (`X`) and seal them (`C`). The reactor needs a cooling loop in its room. Shutdown by priority, battery, oxygen, bulkheads, water and food cycle. The example ship has cables and pipes. Save files from 0.2 have no cables and therefore deliver 0 MW until cables are laid. 36 tests.
+- **Indev 0.3:** Rotate machines (`R`, only the facing changes) and switch them (`E`). Cables (`K`) and pipes (`L`). Simulation with start/pause (`P`), speed (`T`), views Normal/Power/Air (`V`), create leaks (`X`) and seal them (`C`). The reactor needs a cooling loop in its room. Shutdown by priority, battery, oxygen, bulkheads, water and food cycle. The example ship has cables and pipes. Save format v4 (square grid); older save files (triangle grid) are not loaded and the example ship is used instead. 39 tests.
 - **Indev 0.2:** Area tool (`B`), machines with room types, save format v2.
 - **Indev 0.1:** Grid, floor, walls, doors, saving as JSON.
 

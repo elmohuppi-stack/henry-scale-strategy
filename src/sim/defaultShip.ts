@@ -1,28 +1,29 @@
-// Example ship from the mockup: rooms as polygons on lattice points (m, j).
+// Example ship: rectangular rooms on the square grid.
+// Room polygons use whole-square coordinates (x, y), converted to lattice points (2x, 2y).
 
 import { cellKey, cellsInPolygon, centroid, EDGE_INDICES, edgeKey, edgeWorld, type Lattice, neighbor, parseCell } from './grid';
 import { Ship } from './ship';
 
-function trap(m0: number, m1: number, ja: number, jb: number, s0: number, s1: number): Lattice[] {
-  const k = Math.abs(jb - ja);
-  return [[m0, ja], [m1, ja], [m1 + s1 * k, jb], [m0 + s0 * k, jb]];
+/** Rectangle in whole-square coordinates → lattice polygon. */
+function rect(x0: number, y0: number, x1: number, y1: number): Lattice[] {
+  return [[2 * x0, 2 * y0], [2 * x1, 2 * y0], [2 * x1, 2 * y1], [2 * x0, 2 * y1]];
 }
 
 /** Room name → polygon. The corridor is called "c". */
 export const DEFAULT_LAYOUT: Record<string, Lattice[]> = {
-  c: [[21, 14], [127, 14], [128, 15], [127, 16], [21, 16], [20, 15]],
-  E: [[13, 6], [29, 6], [21, 14], [20, 15], [21, 16], [28, 23], [12, 23], [4, 15]],
-  R: trap(21, 55, 14, 4, +1, -1),
-  Y: trap(55, 63, 14, 7, -1, +1),
-  A: trap(63, 97, 14, 4, +1, -1),
-  Q: trap(97, 105, 14, 5, -1, +1),
-  S: trap(105, 127, 14, 8, +1, -1),
-  W: trap(21, 45, 16, 23, +1, -1),
-  H: trap(45, 57, 16, 27, -1, +1),
-  F: trap(57, 91, 16, 25, +1, -1),
-  M: trap(91, 99, 16, 23, -1, +1),
-  L: trap(99, 127, 16, 22, +1, -1),
-  B: [[121, 8], [131, 8], [138, 15], [131, 22], [121, 22], [127, 16], [128, 15], [127, 14]],
+  c: rect(0, 10, 56, 12),
+  E: rect(0, 12, 10, 22),
+  R: rect(10, 12, 22, 20),
+  Y: rect(22, 12, 28, 20),
+  A: rect(28, 12, 40, 20),
+  Q: rect(40, 12, 46, 20),
+  S: rect(46, 12, 56, 20),
+  W: rect(10, 4, 20, 10),
+  H: rect(20, 4, 28, 10),
+  F: rect(28, 4, 40, 10),
+  M: rect(40, 4, 46, 10),
+  L: rect(46, 4, 56, 10),
+  B: rect(56, 6, 66, 18),
 };
 
 /** Room, machine type, count: what gets placed in the example ship. */
@@ -45,10 +46,13 @@ const ROOM_MACHINES: [string, string, number][] = [
 export function createDefaultShip(): Ship {
   const label = new Map<string, string>();
   for (const [name, poly] of Object.entries(DEFAULT_LAYOUT)) {
-    for (const [c, r] of cellsInPolygon(poly)) if (!label.has(cellKey(c, r))) label.set(cellKey(c, r), name);
+    for (const [i, j, d] of cellsInPolygon(poly)) {
+      const k = cellKey(i, j, d);
+      if (!label.has(k)) label.set(k, name);
+    }
   }
   const ship = new Ship();
-  for (const k of label.keys()) ship.setFloor(...parseCell(k), true);
+  for (const k of label.keys()) ship.setFloor(k, true);
   // Start: one continuous cable and pipe network across all cells
   for (const k of label.keys()) {
     ship.setCable(k, true);
@@ -58,11 +62,11 @@ export function createDefaultShip(): Ship {
   // Walls between different rooms, doors to the corridor
   const toCorridor = new Map<string, { edge: string; x: number }[]>();
   for (const [k, name] of label) {
-    const [c, r] = parseCell(k);
+    const [i, j, d] = parseCell(k);
     for (const e of EDGE_INDICES) {
-      const other = label.get(cellKey(...neighbor(c, r, e)));
+      const other = label.get(cellKey(...neighbor(i, j, d, e)));
       if (!other || other === name) continue;
-      const edge = edgeKey(c, r, e);
+      const edge = edgeKey(i, j, d, e);
       ship.setWall(edge, true);
       if (other === 'c') {
         const [a, b] = edgeWorld(edge);
@@ -99,6 +103,5 @@ export function createDefaultShip(): Ship {
 
 /** Center of the example ship (for the camera). */
 export function defaultShipCenter(): [number, number] {
-  const [x1] = centroid(4, 15), [x2] = centroid(136, 15);
-  return [(x1 + x2) / 2, centroid(70, 15)[1]];
+  return [33, 12];
 }

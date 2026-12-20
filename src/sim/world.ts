@@ -9,8 +9,8 @@
 //  - The reactor only delivers power if a cooling loop stands in the same room.
 //  - When power is short, machines are switched off by priority (priority 4 first, 1 last).
 //    Batteries fill the gap until they are empty.
-//  - Air equalizes between neighboring cells. Doors close when the pressure difference is large.
-//  - Breaches in the hull let air escape from the adjacent cell.
+//  - Air equalizes between neighboring triangles. Doors close when the pressure difference is large.
+//  - Breaches in the hull let air escape from the adjacent triangle.
 
 import { cellKey, EDGE_INDICES, edgeCells, edgeKey, neighbor, parseCell } from './grid';
 import { MACHINES, machineLoad, type MachineState } from './machines';
@@ -18,14 +18,14 @@ import type { MachineInst, Ship } from './ship';
 
 export const DAY_SECONDS = 60;
 export const DT = 0.1;
-/** Besatzung (fest, bis M5) */
+/** Crew (fixed, until M5) */
 export const CREW = 9;
 export const REACTOR_MW = 120;
 /** Storage capacity of one battery in MWs (megawatt-seconds) */
 export const BATTERY_MWS = 200;
-/** Placeholder: oxygen consumption per person and day, in percent per cell */
+/** Placeholder: oxygen consumption per person and day, in percent per triangle */
 export const AIR_PER_PERSON_DAY = 0.5;
-/** Placeholder: oxygen production per running algae tank and day, in percent per pipe cell */
+/** Placeholder: oxygen production per running algae tank and day, in percent per pipe triangle */
 export const ALGAE_O2_PER_DAY = 3;
 export const ALGAE_WATER_PER_DAY = 0.5;
 export const HYDRO_FOOD_PER_DAY = 3;
@@ -39,7 +39,7 @@ export const RECYCLE_RATE = 0.85;
 export const BREACH_LOSS = 20;
 /** A door closes when the pressure difference is larger than this (in percentage points) */
 export const DOOR_CLOSE_DIFF = 30;
-/** Ausgleich zwischen Nachbarfeldern pro Sekunde */
+/** Air equalization between neighboring triangles per second */
 const DIFF_K = 0.5;
 const START_WATER = 600;
 const START_ICE = 1200;
@@ -51,14 +51,16 @@ export interface SimState {
   water: number;
   ice: number;
   food: number;
-  /** Air pressure in percent per floor cell */
+  /** Air pressure in percent per floor triangle */
   air: Record<string, number>;
-  /** Battery charge in MWs per anchor cell */
+  /** Battery charge in MWs per anchor key */
   charge: Record<string, number>;
   /** Breaches: hull edges through which air escapes */
   breaches: string[];
   /** Smoothed net water consumption in liters per day (negative = loss) */
   waterRate: number;
+  /** Ship revision the air, battery and breach data was last synced with */
+  rev?: number;
 }
 
 export interface Report {
@@ -87,13 +89,17 @@ export function createSim(ship: Ship): SimState {
 
 /** Syncs air, batteries and breaches with the ship (after changes to the build). */
 export function syncSim(ship: Ship, sim: SimState): void {
+  if (sim.rev === ship.revision) return;
   for (const k of ship.floor) if (sim.air[k] === undefined) sim.air[k] = 100;
   for (const k of Object.keys(sim.air)) if (!ship.floor.has(k)) delete sim.air[k];
   const bats = new Set([...ship.machines].filter(([, t]) => t === 'batterie').map(([a]) => a));
   for (const a of bats) if (sim.charge[a] === undefined) sim.charge[a] = 0;
   for (const a of Object.keys(sim.charge)) if (!bats.has(a)) delete sim.charge[a];
-  const hull = new Set(ship.hullEdges());
-  sim.breaches = sim.breaches.filter((e) => hull.has(e));
+  if (sim.breaches.length) {
+    const hull = new Set(ship.hullEdges());
+    sim.breaches = sim.breaches.filter((e) => hull.has(e));
+  }
+  sim.rev = ship.revision;
 }
 
 /** Creates a breach on a random hull edge. Returns the edge or null. */
@@ -109,10 +115,7 @@ export function sealBreaches(sim: SimState): void {
   sim.breaches = [];
 }
 
-/**
- * Connected groups of cells from `cond`. Cells connect across edges,
- * regardless of walls (see header comment).
- */
+/** Connected groups of triangles from `cond`. Triangles connect across edges, regardless of walls. */
 function groups(cond: Set<string>): Map<string, number> {
   const comp = new Map<string, number>();
   let id = 0;
@@ -122,9 +125,9 @@ function groups(cond: Set<string>): Map<string, number> {
     const stack = [start];
     while (stack.length) {
       const k = stack.pop()!;
-      const [c, r] = parseCell(k);
+      const [i, j, d] = parseCell(k);
       for (const e of EDGE_INDICES) {
-        const n = cellKey(...neighbor(c, r, e));
+        const n = cellKey(...neighbor(i, j, d, e));
         if (!cond.has(n) || comp.has(n)) continue;
         comp.set(n, id);
         stack.push(n);
@@ -135,9 +138,75 @@ function groups(cond: Set<string>): Map<string, number> {
   return comp;
 }
 
+/**
+ * Everything in the ship that does not change during a simulation run: the cable and pipe networks
+ * and the floor neighbors for air exchange. Rebuilt only when the ship changes.
+ */
+interface Topology {
+  rev: number;
+  machines: MachineInst[];
+  /** Power network id per machine anchor (cable or machine footprint) */
+  powerNet: Map<string, number>;
+  /** Machines per power network */
+  powerMachines: Map<number, MachineInst[]>;
+  /** Oxygen network id per cell (pipe or algae tank footprint) */
+  oxyNet: Map<string, number>;
+  /** Pipe cells per oxygen network */
+  pipesOf: Map<number, string[]>;
+  /** Floor neighbors for air exchange: [a, b, edge, isDoor] with a < b, walls excluded */
+  pairs: [string, string, string, boolean][];
+}
+
+const topoCache = new WeakMap<Ship, Topology>();
+
+function topology(ship: Ship): Topology {
+  const cached = topoCache.get(ship);
+  if (cached && cached.rev === ship.revision) return cached;
+
+  const machines = ship.machineList();
+  const condE = new Set<string>(ship.cables);
+  for (const m of machines) for (const k of m.cells) condE.add(k);
+  const compE = groups(condE);
+  const powerNet = new Map<string, number>();
+  const powerMachines = new Map<number, MachineInst[]>();
+  for (const m of machines) {
+    const id = compE.get(m.anchor);
+    if (id === undefined) continue;
+    powerNet.set(m.anchor, id);
+    (powerMachines.get(id) ?? powerMachines.set(id, []).get(id)!).push(m);
+  }
+
+  const condO = new Set<string>(ship.pipes);
+  for (const m of machines) if (m.type === 'algentank') for (const k of m.cells) condO.add(k);
+  const compO = groups(condO);
+  const oxyNet = new Map<string, number>();
+  const pipesOf = new Map<number, string[]>();
+  for (const [k, id] of compO) oxyNet.set(k, id);
+  for (const k of ship.pipes) {
+    const id = compO.get(k);
+    if (id !== undefined) (pipesOf.get(id) ?? pipesOf.set(id, []).get(id)!).push(k);
+  }
+
+  const pairs: [string, string, string, boolean][] = [];
+  for (const k of ship.floor) {
+    const [i, j, d] = parseCell(k);
+    for (const e of EDGE_INDICES) {
+      const nk = cellKey(...neighbor(i, j, d, e));
+      if (!ship.floor.has(nk) || nk < k) continue;
+      const ek = edgeKey(i, j, d, e);
+      if (ship.walls.has(ek)) continue;
+      pairs.push([k, nk, ek, ship.doors.has(ek)]);
+    }
+  }
+
+  const topo: Topology = { rev: ship.revision, machines, powerNet, powerMachines, oxyNet, pipesOf, pairs };
+  topoCache.set(ship, topo);
+  return topo;
+}
+
 /** A cooling loop in the same room that is not off. */
 function hasCooler(ship: Ship, m: MachineInst): boolean {
-  const room = ship.roomAt(...parseCell(m.anchor));
+  const room = ship.roomAt(m.anchor);
   return !!room && room.machines.some((a) => {
     const x = ship.machineAt(a);
     return x?.type === 'kuehler' && x.state !== 'aus';
@@ -147,23 +216,16 @@ function hasCooler(ship: Ship, m: MachineInst): boolean {
 /** One simulation step of length dt (seconds). */
 export function stepSim(ship: Ship, sim: SimState, dt = DT): Report {
   syncSim(ship, sim);
+  const topo = topology(ship);
   const warnings: string[] = [];
-  const insts = ship.machineList();
+  const insts = topo.machines;
 
-  // ---------- Energie ----------
-  const condE = new Set<string>(ship.cables);
-  for (const m of insts) for (const k of m.cells) condE.add(k);
-  const compE = groups(condE);
-  const netE = new Map<number, MachineInst[]>();
-  for (const m of insts) {
-    const id = compE.get(m.anchor);
-    if (id !== undefined) (netE.get(id) ?? netE.set(id, []).get(id)!).push(m);
-  }
+  // ---------- Power ----------
   const powered = new Set<string>();
   const unpowered = new Set<string>();
   let supplyTotal = 0;
   let demandTotal = 0;
-  for (const members of netE.values()) {
+  for (const members of topo.powerMachines.values()) {
     let supply = 0;
     const consumers: MachineInst[] = [];
     const bats: MachineInst[] = [];
@@ -181,7 +243,7 @@ export function stepSim(ship: Ship, sim: SimState, dt = DT): Report {
     const stored = bats.reduce((s, b) => s + (sim.charge[b.anchor] ?? 0), 0);
     let demand = consumers.reduce((s, m) => s + machineLoad(m.type, m.state), 0);
     const available = supply + stored / dt;
-    // Shut down: high priority number first, then by anchor cell for stability
+    // Shut down: high priority number first, then by anchor for stability
     const order = [...consumers].sort((a, b) => MACHINES[b.type].prio - MACHINES[a.type].prio || (a.anchor < b.anchor ? -1 : 1));
     const shed = new Set<string>();
     for (const m of order) {
@@ -240,19 +302,11 @@ export function stepSim(ship: Ship, sim: SimState, dt = DT): Report {
   const instantRate = ((sim.water - waterBefore) / dt) * DAY_SECONDS;
   sim.waterRate = sim.waterRate * 0.95 + instantRate * 0.05;
 
-  // ---------- Oxygen: pipes, consumption, breaches, equalization, bulkheads ----------
-  const condO = new Set<string>(ship.pipes);
-  for (const m of insts) if (m.type === 'algentank') for (const k of m.cells) condO.add(k);
-  const compO = groups(condO);
-  const pipesOf = new Map<number, string[]>();
-  for (const k of ship.pipes) {
-    const id = compO.get(k);
-    if (id !== undefined) (pipesOf.get(id) ?? pipesOf.set(id, []).get(id)!).push(k);
-  }
+  // ---------- Oxygen: production, consumption, breaches, equalization, doors ----------
   const producing = new Map<number, number>();
   for (const m of insts) {
     if (m.type !== 'algentank' || m.state !== 'aktiv' || !powered.has(m.anchor)) continue;
-    const id = compO.get(m.anchor);
+    const id = topo.oxyNet.get(m.anchor);
     if (id !== undefined) producing.set(id, (producing.get(id) ?? 0) + 1);
   }
 
@@ -262,31 +316,24 @@ export function stepSim(ship: Ship, sim: SimState, dt = DT): Report {
   for (const k of keys) air[k] = Math.max(0, air[k] - consumePerCell);
   for (const [id, n] of producing) {
     const add = (n * ALGAE_O2_PER_DAY * dt) / DAY_SECONDS;
-    for (const k of pipesOf.get(id) ?? []) air[k] = Math.min(100, air[k] + add);
+    for (const k of topo.pipesOf.get(id) ?? []) air[k] = Math.min(100, air[k] + add);
   }
   for (const e of sim.breaches) {
     const [a, b] = edgeCells(e);
-    const inside = ship.hasFloor(...a) ? a : b;
+    const inside = ship.floor.has(cellKey(...a)) ? a : b;
     const k = cellKey(...inside);
     if (air[k] !== undefined) air[k] = Math.max(0, air[k] - BREACH_LOSS * dt);
   }
   const delta = new Map<string, number>();
   let closedDoors = 0;
-  for (const k of keys) {
-    const [c, r] = parseCell(k);
-    for (const e of EDGE_INDICES) {
-      const nk = cellKey(...neighbor(c, r, e));
-      if (!ship.floor.has(nk) || nk < k) continue;
-      const ek = edgeKey(c, r, e);
-      if (ship.walls.has(ek)) continue;
-      const diff = air[nk] - air[k];
-      if (ship.doors.has(ek) && Math.abs(diff) > DOOR_CLOSE_DIFF) { closedDoors++; continue; }
-      const f = diff * DIFF_K * dt;
-      delta.set(k, (delta.get(k) ?? 0) + f);
-      delta.set(nk, (delta.get(nk) ?? 0) - f);
-    }
+  for (const [a, b, , isDoor] of topo.pairs) {
+    const diff = air[b] - air[a];
+    if (isDoor && Math.abs(diff) > DOOR_CLOSE_DIFF) { closedDoors++; continue; }
+    const f = diff * DIFF_K * dt;
+    delta.set(a, (delta.get(a) ?? 0) + f);
+    delta.set(b, (delta.get(b) ?? 0) - f);
   }
-  for (const [k, d] of delta) air[k] = Math.min(100, Math.max(0, air[k] + d));
+  for (const [k, dl] of delta) air[k] = Math.min(100, Math.max(0, air[k] + dl));
   const avgAir = keys.length ? keys.reduce((s, k) => s + air[k], 0) / keys.length : 0;
 
   // ---------- Time and reports ----------

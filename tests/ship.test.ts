@@ -1,42 +1,41 @@
 import { describe, expect, it } from 'vitest';
-import { cellsInPolygon, edgeKey, latticeToWorld, straightLine } from '../src/sim/grid';
+import { cellKey, cellsInPolygon, edgeKey, straightLine } from '../src/sim/grid';
 import { createDefaultShip } from '../src/sim/defaultShip';
 import { Ship } from '../src/sim/ship';
 
+/** Six by two squares of floor. */
 function block(): Ship {
-  // Rectangle-like strip: 2 rows
   const s = new Ship();
-  for (const [c, r] of cellsInPolygon([[1, 2], [13, 2], [11, 0], [3, 0]])) s.setFloor(c, r, true);
+  for (let j = 0; j < 2; j++) for (let i = 0; i < 6; i++) for (let d = 0; d < 4; d++) s.setFloor(cellKey(i, j, d), true);
   return s;
 }
 
 describe('Ship', () => {
   it('detects the hull automatically', () => {
     const s = new Ship();
-    s.setFloor(0, 0, true);
+    s.setFloor(cellKey(0, 0, 0), true);
     expect(s.hullEdges()).toHaveLength(3);
-    s.setFloor(1, 0, true);
+    s.setFloor(cellKey(0, 0, 1), true);
     expect(s.hullEdges()).toHaveLength(4);
-    expect(s.edgeKind(edgeKey(0, 0, 1))).toBe('open');
+    expect(s.edgeKind(edgeKey(0, 0, 0, 1))).toBe('open');
   });
 
   it('allows walls and doors only on interior edges', () => {
     const s = new Ship();
-    s.setFloor(0, 0, true);
-    expect(s.setWall(edgeKey(0, 0, 1), true)).toBe(false);
-    s.setFloor(1, 0, true);
-    expect(s.setWall(edgeKey(0, 0, 1), true)).toBe(true);
-    expect(s.setDoor(edgeKey(0, 0, 1), true)).toBe(true);
+    s.setFloor(cellKey(0, 0, 0), true);
+    expect(s.setWall(edgeKey(0, 0, 0, 1), true)).toBe(false);
+    s.setFloor(cellKey(0, 0, 1), true);
+    expect(s.setWall(edgeKey(0, 0, 0, 1), true)).toBe(true);
+    expect(s.setDoor(edgeKey(0, 0, 0, 1), true)).toBe(true);
     expect(s.walls.size).toBe(0);
-    expect(s.edgeKind(edgeKey(0, 0, 1))).toBe('door');
+    expect(s.edgeKind(edgeKey(0, 0, 0, 1))).toBe('door');
   });
 
   it('splits rooms with walls and doors', () => {
     const s = block();
     expect(s.rooms()).toHaveLength(1);
-    // No vertical walls: a diagonal wall from the top (7,0) down to (9,2)
-    const cut = straightLine([7, 0], ...latticeToWorld([9, 2])).edges;
-    expect(cut).toHaveLength(2);
+    // Vertical wall along x = 3: the right side of squares (2, 0) and (2, 1)
+    const cut = [edgeKey(2, 0, 1, 2), edgeKey(2, 1, 1, 2)];
     for (const e of cut) s.setWall(e, true);
     expect(s.rooms()).toHaveLength(2);
     s.setDoor(cut[0], true);
@@ -46,10 +45,16 @@ describe('Ship', () => {
 
   it('removes walls when floor is removed', () => {
     const s = new Ship();
-    s.setFloor(0, 0, true); s.setFloor(1, 0, true);
-    s.setWall(edgeKey(0, 0, 1), true);
-    s.setFloor(1, 0, false);
+    s.setFloor(cellKey(0, 0, 1), true);
+    s.setFloor(cellKey(1, 0, 3), true);
+    s.setWall(edgeKey(0, 0, 1, 2), true);
+    s.setFloor(cellKey(1, 0, 3), false);
     expect(s.walls.size).toBe(0);
+  });
+
+  it('a straight line of walls can be drawn at 45°', () => {
+    const line = straightLine([0, 0], 2.1, 2.1);
+    expect(line.edges.length).toBeGreaterThan(0);
   });
 
   it('survives saving and loading', () => {
@@ -59,11 +64,21 @@ describe('Ship', () => {
     expect(() => Ship.fromJSON({ format: 'anders' })).toThrow();
   });
 
+  it('saves in format version 4 and rejects older triangle-grid files', () => {
+    const s = createDefaultShip();
+    expect(s.toJSON().version).toBe(4);
+    expect(() => Ship.fromJSON({ format: 'raumschiff-dreieck', version: 3, floor: [], walls: [], doors: [] })).toThrow();
+  });
+
   it('Example ship has 13 rooms, all with a door', () => {
     const s = createDefaultShip();
     const rooms = s.rooms();
     expect(rooms).toHaveLength(13);
     expect(rooms.every((r) => r.doors.length > 0)).toBe(true);
     expect(s.floor.size).toBeGreaterThan(2000);
+  });
+
+  it('cellsInPolygon is used for the example rooms', () => {
+    expect(cellsInPolygon([[0, 0], [2, 0], [2, 2], [0, 2]])).toHaveLength(4);
   });
 });

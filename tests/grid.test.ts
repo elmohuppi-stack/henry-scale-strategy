@@ -1,79 +1,84 @@
 import { describe, expect, it } from 'vitest';
 import {
-  EDGE_INDICES, cellEdges, cellKey, cellLattice, cellsInPolygon, centroid, edgeCells, edgeKey, isLatticePoint,
-  isUp, nearestEdge, nearestLattice, neighbor, pointInCell, pointToCell, straightLine, TH,
+  EDGE_INDICES, cellCorners, cellKey, cellLattice, cellsInPolygon, centroid, edgeCells, edgeKey, isLatticePoint,
+  nearestEdge, nearestLattice, neighbor, pointInCell, pointToCell, squareCenter, straightLine,
 } from '../src/sim/grid';
 
-const sample: [number, number][] = [];
-for (let r = -3; r <= 3; r++) for (let c = -4; c <= 4; c++) sample.push([c, r]);
+const sample: [number, number, number][] = [];
+for (let j = -2; j <= 2; j++) for (let i = -3; i <= 3; i++) for (let d = 0; d < 4; d++) sample.push([i, j, d]);
 
-describe('Triangle grid', () => {
-  it('alternates orientation like a checkerboard', () => {
-    expect(isUp(0, 0)).toBe(true);
-    expect(isUp(1, 0)).toBe(false);
-    expect(isUp(0, 1)).toBe(false);
-    expect(isUp(1, 1)).toBe(true);
+describe('Square grid with four triangles per square', () => {
+  it('has four triangles per square, all with the square center as one corner', () => {
+    const c = squareCenter(cellKey(2, 3, 0));
+    expect(c).toEqual([2.5, 3.5]);
+    for (let d = 0; d < 4; d++) {
+      const pts = cellCorners(2, 3, d);
+      expect(pts).toContainEqual(c);
+    }
   });
 
-  it('has only valid lattice points as corners', () => {
-    for (const [c, r] of sample) for (const p of cellLattice(c, r)) expect(isLatticePoint(p)).toBe(true);
+  it('uses only valid lattice points as corners', () => {
+    for (const [i, j, d] of sample) for (const p of cellLattice(i, j, d)) expect(isLatticePoint(p)).toBe(true);
   });
 
   it('neighborhood is symmetric and shares the same edge', () => {
-    for (const [c, r] of sample) {
+    for (const [i, j, d] of sample) {
       for (const e of EDGE_INDICES) {
-        const [c2, r2] = neighbor(c, r, e);
+        const n = neighbor(i, j, d, e);
         const back = EDGE_INDICES.filter((e2) => {
-          const [c3, r3] = neighbor(c2, r2, e2);
-          return c3 === c && r3 === r;
+          const m = neighbor(n[0], n[1], n[2], e2);
+          return m[0] === i && m[1] === j && m[2] === d;
         });
         expect(back).toHaveLength(1);
-        expect(edgeKey(c2, r2, back[0])).toBe(edgeKey(c, r, e));
+        expect(edgeKey(n[0], n[1], n[2], back[0])).toBe(edgeKey(i, j, d, e));
       }
     }
   });
 
-  it('edgeCells returns exactly the two cells on the edge', () => {
-    for (const [c, r] of sample) {
+  it('edgeCells returns exactly the two triangles on the edge', () => {
+    for (const [i, j, d] of sample) {
       for (const e of EDGE_INDICES) {
-        const cells = edgeCells(edgeKey(c, r, e)).map(([a, b]) => cellKey(a, b)).sort();
-        const expected = [cellKey(c, r), cellKey(...neighbor(c, r, e))].sort();
+        const cells = edgeCells(edgeKey(i, j, d, e)).map((c) => cellKey(...c)).sort();
+        const expected = [cellKey(i, j, d), cellKey(...neighbor(i, j, d, e))].sort();
         expect(cells).toEqual(expected);
       }
     }
   });
 
-  it('finds the cell for a point', () => {
-    for (const [c, r] of sample) {
-      const [x, y] = centroid(c, r);
-      expect(pointInCell(x, y, c, r)).toBe(true);
-      expect(pointToCell(x, y)).toEqual([c, r]);
+  it('finds the triangle for a point', () => {
+    for (const [i, j, d] of sample) {
+      const [x, y] = centroid(i, j, d);
+      expect(pointInCell(x, y, [i, j, d])).toBe(true);
+      expect(pointToCell(x, y)).toEqual([i, j, d]);
     }
   });
 
-  it('finds the nearest edge', () => {
-    const [x, y] = centroid(2, 0); // point up → horizontal edge at the bottom
-    expect(nearestEdge(x, y + TH / 3 - 0.01)).toBe(edgeKey(2, 0, 2));
-    for (const k of cellEdges(3, 1)) expect(typeof k).toBe('string');
+  it('finds the nearest edge: a point just inside the bottom side of square (2,0)', () => {
+    expect(nearestEdge(2.5, 0.05)).toBe(edgeKey(2, 0, 0, 2));
   });
 
   it('snaps to the nearest lattice point', () => {
-    expect(nearestLattice(0.02, TH + 0.03)).toEqual([0, 1]);
-    expect(nearestLattice(0.49, 0.01)).toEqual([1, 0]);
+    expect(nearestLattice(0.02, 0.03)).toEqual([0, 0]);
+    expect(nearestLattice(0.5, 0.5)).toEqual([1, 1]);
   });
 
-  it('draws straight lines in the six directions', () => {
-    const waagerecht = straightLine([1, 0], 3.1, 0.2);
-    expect(waagerecht.edges).toHaveLength(3);
-    expect(waagerecht.end).toEqual([7, 0]);
-    const schraeg = straightLine([1, 0], 0.5 + 1, 2 * TH);
-    expect(schraeg.end).toEqual([3, 2]);
-    expect(schraeg.edges).toHaveLength(2);
+  it('draws straight lines along the eight directions', () => {
+    const horizontal = straightLine([0, 0], 3.1, 0.2);
+    expect(horizontal.edges).toHaveLength(3);
+    expect(horizontal.end).toEqual([6, 0]);
+    const diagonal = straightLine([0, 0], 1.1, 1.1);
+    expect(diagonal.end).toEqual([2, 2]);
+    expect(diagonal.edges).toHaveLength(2);
   });
 
-  it('fills a trapezoid with the expected number of cells', () => {
-    // Trapezoid over 2 rows, 2 edges wide at the top, 4 at the bottom: row 0 has 5 cells, row 1 has 7
-    const cells = cellsInPolygon([[1, 2], [9, 2], [7, 0], [3, 0]]);
-    expect(cells).toHaveLength(12);
+  it('a diagonal from a square center goes through corners and centers', () => {
+    const line = straightLine([1, 1], 2, 2);
+    expect(line.edges).toHaveLength(3);
+    expect(line.end).toEqual([4, 4]);
+  });
+
+  it('fills a rectangle of 2 × 1 squares with 8 triangles', () => {
+    const cells = cellsInPolygon([[0, 0], [4, 0], [4, 2], [0, 2]]);
+    expect(cells).toHaveLength(8);
   });
 });

@@ -8,7 +8,7 @@ The questions below have since been answered. Where the review text differs from
 
 | Question | Decision |
 |---|---|
-| Grid | **Triangle grid** instead of hexagons, so that all walls are straight lines. **One triangle = one floor cell.** |
+| Grid | Originally a **triangle grid** instead of hexagons. **Changed in Indev 0.3 to a square grid**: each square is split into four right isosceles triangles by its diagonals. **One triangle = one floor cell**, four triangles make a square (sprites and machines use squares). |
 | System or room? | **System = machine in a room.** Moving means dismantling, carrying, reassembling. |
 | System list | No problem: the list was *system name → function in one word* (e.g. sensors → navigation). |
 | Life support | **Four parts:** algae center, food production, water extraction, recycling. |

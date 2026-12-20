@@ -1,8 +1,9 @@
 // Indev 0.3: build the ship (floor, walls, doors, machines, cables, pipes), rotate and switch machines,
 // simulation with power, oxygen, water and food, power and air views.
+// Grid: squares, each split into four triangles (floor cells). See sim/grid.ts.
 
 import { createDefaultShip, defaultShipCenter } from './sim/defaultShip';
-import { cellKey, centroid, FIELD_AREA_M2, type Lattice, nearestEdge, nearestLattice, parseCell, pointToCell, type Pt, straightLine, TH } from './sim/grid';
+import { cellKey, centroid, edgeWorld, FIELD_AREA_M2, type Lattice, nearestEdge, nearestLattice, parseCell, pointToCell, type Pt, straightLine } from './sim/grid';
 import { MACHINE_STATES, MACHINES, machineCells } from './sim/machines';
 import { type MachineInst, type Room, Ship, type ShipData } from './sim/ship';
 import { breachRandom, createSim, DT, type Report, sealBreaches, type SimState, stateLabel, stepSim } from './sim/world';
@@ -14,18 +15,19 @@ interface Tool { id: ToolId; name: string; key: string; color: string; hint: str
 
 const TOOLS: Tool[] = [
   { id: 'select', name: 'Select', key: '1', color: '#4fd1ff', hint: 'Click a room to show its data.' },
-  { id: 'floor', name: 'Place floor', key: '2', color: '#5fe08a', hint: 'Drag to paint floor cells. The hull forms automatically.' },
-  { id: 'floor-remove', name: 'Remove floor', key: '3', color: '#ff5d5d', hint: 'Drag to remove floor cells together with the walls, doors, machines, cables and pipes on them.' },
-  { id: 'wall', name: 'Draw wall', key: '4', color: '#a0dcff', hint: 'Start at a lattice point and drag: straight wall in 3 directions. Click = one edge.' },
+  { id: 'floor', name: 'Place floor', key: '2', color: '#5fe08a', hint: 'Drag to paint floor triangles. The hull forms automatically.' },
+  { id: 'floor-remove', name: 'Remove floor', key: '3', color: '#ff5d5d', hint: 'Drag to remove floor triangles together with the walls, doors, machines, cables and pipes on them.' },
+  { id: 'wall', name: 'Draw wall', key: '4', color: '#a0dcff', hint: 'Start at a lattice point and drag: straight wall at 0°, 45°, 90° or 135°. Click = one edge.' },
   { id: 'wall-remove', name: 'Remove wall', key: '5', color: '#ff8a6d', hint: 'Like Draw wall, but removes walls and doors along the line.' },
   { id: 'door', name: 'Place door', key: '6', color: '#e0b13a', hint: 'Click an interior edge to place a door (replaces the wall).' },
   { id: 'door-remove', name: 'Remove door', key: '7', color: '#ff8a6d', hint: 'Click a door to remove it. An open edge remains.' },
   { id: 'area', name: 'Fill area', key: 'b', color: '#5fe08a', hint: 'Drag to fill a rectangle with floor. Shift+drag removes it.' },
   { id: 'machine', name: 'Place machine', key: '8', color: '#ffb86b', hint: 'Click to place the machine selected below. Green = fits, red = not possible.' },
   { id: 'machine-remove', name: 'Remove machine', key: '9', color: '#ff8a6d', hint: 'Click to remove the machine under the pointer.' },
-  { id: 'cable', name: 'Lay cable', key: 'k', color: '#ffd24d', hint: 'Paints cables on floor cells. Power only flows through cables. Shift removes.' },
+  { id: 'cable', name: 'Lay cable', key: 'k', color: '#ffd24d', hint: 'Paints cables on floor triangles. Power only flows through cables. Shift removes.' },
   { id: 'pipe', name: 'Lay pipe', key: 'l', color: '#7fe6ff', hint: 'Paints pipes that carry oxygen from the algae tanks. Shift removes.' },
 ];
+/** Brush radius in squares */
 const BRUSHES = [{ label: '1', r: 0 }, { label: 'S', r: 1 }, { label: 'M', r: 2.2 }, { label: 'L', r: 4 }];
 const SPEEDS = [1, 4, 10];
 const VIEWS: { id: ViewMode; name: string }[] = [{ id: 'normal', name: 'Normal' }, { id: 'energie', name: 'Power' }, { id: 'luft', name: 'Air' }];
@@ -125,16 +127,23 @@ const isLineTool = () => tool === 'wall' || tool === 'wall-remove';
 const isBrushTool = () => tool === 'floor' || tool === 'floor-remove';
 const isLayerTool = () => tool === 'cable' || tool === 'pipe';
 
+/** Triangle (cell key) under a world point. */
+function cellAt(p: Pt): string {
+  return cellKey(...pointToCell(p[0], p[1]));
+}
+
 function brushCells(p: Pt): string[] {
   const radius = BRUSHES[brush].r;
-  const [c0, r0] = pointToCell(p[0], p[1]);
-  if (radius === 0) return [cellKey(c0, r0)];
+  const [i0, j0] = pointToCell(p[0], p[1]);
+  if (radius === 0) return [cellAt(p)];
   const out: string[] = [];
-  const dr = Math.ceil(radius / 0.86) + 1, dc = Math.ceil(radius * 2) + 2;
-  for (let r = r0 - dr; r <= r0 + dr; r++) {
-    for (let c = c0 - dc; c <= c0 + dc; c++) {
-      const [x, y] = centroid(c, r);
-      if (Math.hypot(x - p[0], y - p[1]) <= radius) out.push(cellKey(c, r));
+  const R = Math.ceil(radius) + 1;
+  for (let j = j0 - R; j <= j0 + R; j++) {
+    for (let i = i0 - R; i <= i0 + R; i++) {
+      for (let d = 0; d < 4; d++) {
+        const [x, y] = centroid(i, j, d);
+        if (Math.hypot(x - p[0], y - p[1]) <= radius) out.push(cellKey(i, j, d));
+      }
     }
   }
   return out;
@@ -149,7 +158,7 @@ function paintAt(p: Pt): void {
     return;
   }
   const on = tool === 'floor';
-  for (const k of brushCells(p)) ship.setFloor(...parseCell(k), on);
+  for (const k of brushCells(p)) ship.setFloor(k, on);
 }
 function paintAlong(a: Pt, b: Pt): void {
   const steps = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 0.25));
@@ -164,15 +173,17 @@ function applyEdges(edges: string[]): void {
 function fillArea(a: { start: Pt; end: Pt; remove: boolean }): void {
   const x0 = Math.min(a.start[0], a.end[0]), x1 = Math.max(a.start[0], a.end[0]);
   const y0 = Math.min(a.start[1], a.end[1]), y1 = Math.max(a.start[1], a.end[1]);
-  for (let r = Math.floor(y0 / TH) - 1; r <= Math.ceil(y1 / TH) + 1; r++) {
-    for (let c = Math.floor(x0 / 0.5) - 2; c <= Math.ceil(x1 / 0.5) + 2; c++) {
-      const [x, y] = centroid(c, r);
-      if (x >= x0 && x <= x1 && y >= y0 && y <= y1) ship.setFloor(c, r, !a.remove);
+  for (let j = Math.floor(y0) - 1; j <= Math.ceil(y1) + 1; j++) {
+    for (let i = Math.floor(x0) - 1; i <= Math.ceil(x1) + 1; i++) {
+      for (let d = 0; d < 4; d++) {
+        const [x, y] = centroid(i, j, d);
+        if (x >= x0 && x <= x1 && y >= y0 && y <= y1) ship.setFloor(cellKey(i, j, d), !a.remove);
+      }
     }
   }
 }
 function machineAction(p: Pt): void {
-  const cell = cellKey(...pointToCell(p[0], p[1]));
+  const cell = cellAt(p);
   const before = ship.toJSON();
   if (tool === 'machine') {
     const problem = ship.machineProblem(cell, machineId);
@@ -191,14 +202,14 @@ function flashMsg(text: string): void {
 
 function roomAtPoint(p: Pt | null): Room | null {
   if (!p) return null;
-  return ship.roomAt(...pointToCell(p[0], p[1])) ?? null;
+  return ship.roomAt(cellAt(p)) ?? null;
 }
 function hoveredMachine(): MachineInst | undefined {
   if (!mouse) return undefined;
-  return ship.machineAt(cellKey(...pointToCell(mouse[0], mouse[1])));
+  return ship.machineAt(cellAt(mouse));
 }
 
-/** Rotate the machine under the pointer, or cycle its state. */
+/** Rotate the machine under the pointer by 45°. */
 function rotateHovered(): void {
   const m = hoveredMachine();
   if (!m) { flashMsg('Hold the pointer over a machine, then press R.'); return; }
@@ -215,6 +226,14 @@ function cycleHovered(): void {
   ship.setState(m.anchor, next);
   commit(before);
   flashMsg(`${MACHINES[m.type].name}: ${stateLabel(next)}.`);
+}
+
+/** Length of a list of edges in meters (one square side = 1.4 m). */
+function lengthMeters(edges: string[]): number {
+  return edges.reduce((s, k) => {
+    const [a, b] = edgeWorld(k);
+    return s + Math.hypot(b[0] - a[0], b[1] - a[1]);
+  }, 0) * 1.4;
 }
 
 // ---------- Input ----------
@@ -236,7 +255,7 @@ canvas.addEventListener('pointerdown', (e) => {
   if (e.button !== 0) return;
   if (tool === 'select') {
     const room = roomAtPoint(p);
-    selectedCell = room ? cellKey(...pointToCell(p[0], p[1])) : null;
+    selectedCell = room ? cellAt(p) : null;
     refreshUi();
     return;
   }
@@ -446,7 +465,7 @@ function simHtml(): string {
 
 function renderInfo(): void {
   const rooms = ship.rooms();
-  const sel = selectedCell ? ship.roomAt(...parseCell(selectedCell)) : undefined;
+  const sel = selectedCell ? ship.roomAt(selectedCell) : undefined;
   const noDoor = rooms.filter((r) => r.doors.length === 0);
   let html = '';
   if (sel) {
@@ -459,7 +478,7 @@ function renderInfo(): void {
     html += `<h3>Room ${idx}</h3>
       <div class="name">${sel.type}</div>
       <table>
-        <tr><td>Floor cells</td><td>${sel.cells.length}</td></tr>
+        <tr><td>Floor triangles</td><td>${sel.cells.length}</td></tr>
         <tr><td>Area</td><td>${(sel.cells.length * FIELD_AREA_M2).toFixed(0)} m²</td></tr>
         <tr><td>Doors</td><td>${sel.doors.length}</td></tr>
         ${machineRows || '<tr><td>Machines</td><td>none</td></tr>'}
@@ -469,12 +488,12 @@ function renderInfo(): void {
     html += '<hr style="border:0;border-top:1px solid var(--line);margin:12px 0">';
   }
   html += `<h3>Ship</h3><table>
-    <tr><td>Floor cells</td><td>${ship.floor.size}</td></tr>
+    <tr><td>Floor triangles</td><td>${ship.floor.size}</td></tr>
     <tr><td>Area</td><td>${(ship.floor.size * FIELD_AREA_M2).toFixed(0)} m²</td></tr>
     <tr><td>Rooms</td><td>${rooms.length}</td></tr>
     <tr><td>Machines</td><td>${ship.machines.size}</td></tr>
-    <tr><td>Cable cells</td><td>${ship.cables.size}</td></tr>
-    <tr><td>Pipe cells</td><td>${ship.pipes.size}</td></tr>
+    <tr><td>Cable triangles</td><td>${ship.cables.size}</td></tr>
+    <tr><td>Pipe triangles</td><td>${ship.pipes.size}</td></tr>
     <tr><td>Wall edges</td><td>${ship.walls.size}</td></tr>
     <tr><td>Doors</td><td>${ship.doors.size}</td></tr>
     <tr><td>Hull edges</td><td>${ship.hullEdges().length}</td></tr></table>`;
@@ -490,17 +509,17 @@ function updateStatus(): void {
   let pos = '';
   let extra = '';
   if (mouse) {
-    const [c, r] = pointToCell(mouse[0], mouse[1]);
-    pos = ` · Cell <b>(${c}, ${r})</b>`;
-    const m = ship.machineAt(cellKey(c, r));
-    if (m) pos += ` · ${MACHINES[m.type].name}: ${stateLabel(m.state)}, facing ${m.facing * 60}°`;
+    const [i, j, d] = pointToCell(mouse[0], mouse[1]);
+    pos = ` · Square <b>(${i}, ${j})</b> triangle ${d}`;
+    const m = ship.machineAt(cellKey(i, j, d));
+    if (m) pos += ` · ${MACHINES[m.type].name}: ${stateLabel(m.state)}, facing ${m.facing * 45}°`;
     if (tool === 'machine') {
-      const problem = ship.machineProblem(cellKey(c, r), machineId);
+      const problem = ship.machineProblem(cellKey(i, j, d), machineId);
       extra = problem ? ` · <span style="color:#ff8a6d">${problem}</span>` : ' · <span style="color:#7fe0a0">fits</span>';
     }
   }
   if (flash && Date.now() < flash.until) extra = ` · <span style="color:#ffb86b">${flash.text}</span>`;
-  const lineInfo = line && line.edges.length ? ` · Line <b>${line.edges.length}</b> edges (${(line.edges.length * 1.4).toFixed(1)} m)` : '';
+  const lineInfo = line && line.edges.length ? ` · Line <b>${line.edges.length}</b> edges (${lengthMeters(line.edges).toFixed(1)} m)` : '';
   $('status').innerHTML = `<b>${t.name}</b> – ${t.hint}${pos}${extra}${lineInfo} · Zoom ${cam.scale.toFixed(0)}`;
 }
 
@@ -515,7 +534,7 @@ function overlay(): Overlay {
     unpowered: lastReport?.unpowered ?? emptyPowered,
     air: (c) => sim.air[c] ?? 100,
   };
-  if (selectedCell) ov.selectedRoom = ship.roomAt(...parseCell(selectedCell)) ?? null;
+  if (selectedCell) ov.selectedRoom = ship.roomAt(selectedCell) ?? null;
   if (stroke?.area) {
     ov.area = [stroke.area.start, stroke.area.end];
     ov.areaRemove = stroke.area.remove;
@@ -524,7 +543,7 @@ function overlay(): Overlay {
   if (tool === 'select') {
     ov.hoverRoom = roomAtPoint(mouse);
   } else if (tool === 'machine') {
-    const anchor = cellKey(...pointToCell(mouse[0], mouse[1]));
+    const anchor = cellAt(mouse);
     ov.machinePreview = { cells: machineCells(machineId, anchor), ok: ship.machineProblem(anchor, machineId) === null };
   } else if (isBrushTool() || isLayerTool()) {
     ov.brushCells = brushCells(mouse);

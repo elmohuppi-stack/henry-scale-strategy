@@ -1,6 +1,7 @@
 // Draws the ship, machines, grid, views (power, air) and previews on a canvas (Canvas 2D).
+// World units: one square = 1 × 1. Each square is drawn as four triangles (see grid.ts).
 
-import { cellCorners, cellKey, centroid, EDGE_INDICES, edgeKey, edgeWorld, LATTICE_DIRS, latticeToWorld, neighbor, parseCell, type Lattice, type Pt, TH } from '../sim/grid';
+import { cellCorners, cellKey, centroid, EDGE_INDICES, edgeKey, edgeWorld, LATTICE_DIRS, latticeToWorld, neighbor, parseCell, squareCenter, type Lattice, type Pt } from '../sim/grid';
 import { MACHINES } from '../sim/machines';
 import type { Room, Ship } from '../sim/ship';
 import { makeBackground } from './background';
@@ -9,7 +10,7 @@ export interface Camera {
   /** World point at the center of the screen */
   x: number;
   y: number;
-  /** Pixels per world unit (edge length of a triangle) */
+  /** Pixels per world unit (side length of one square) */
   scale: number;
 }
 
@@ -145,21 +146,21 @@ export class Renderer {
       ctx.fill();
     }
     if (s >= 14) {
-      // Facing: line from the centroid in the direction the machine faces
+      // Facing: line from the square center in the direction the machine faces
       ctx.strokeStyle = 'rgba(255,255,255,.85)';
       ctx.fillStyle = 'rgba(255,255,255,.85)';
       ctx.lineWidth = px * 2.2;
       for (const m of machines) {
-        const [x, y] = centroid(...parseCell(m.anchor));
-        const [dm, dj] = LATTICE_DIRS[m.facing];
-        const [dx, dy] = latticeToWorld([dm, dj] as Lattice);
-        const len = 0.42;
+        const [x, y] = squareCenter(m.anchor);
+        const [vx, vy] = latticeToWorld(LATTICE_DIRS[m.facing]);
+        const h = Math.hypot(vx, vy);
+        const ex = x + (vx / h) * 0.3, ey = y + (vy / h) * 0.3;
         ctx.beginPath();
         ctx.moveTo(x, y);
-        ctx.lineTo(x + dx * len, y + dy * len);
+        ctx.lineTo(ex, ey);
         ctx.stroke();
         ctx.beginPath();
-        ctx.arc(x + dx * len, y + dy * len, Math.max(0.05, px * 3), 0, 7);
+        ctx.arc(ex, ey, Math.max(0.05, px * 3), 0, 7);
         ctx.fill();
       }
     }
@@ -170,7 +171,7 @@ export class Renderer {
       ctx.lineWidth = px * 3;
       ctx.strokeStyle = 'rgba(0,0,0,.75)';
       for (const m of machines) {
-        const [x, y] = centroid(...parseCell(m.anchor));
+        const [x, y] = squareCenter(m.anchor);
         const label = MACHINES[m.type].short;
         ctx.strokeText(label, x, y - 0.22);
         ctx.fillStyle = '#ffffff';
@@ -219,18 +220,19 @@ export class Renderer {
     }
   }
 
+  /** Path of one triangle, shrunk toward its centroid by factor f. */
   private tri(key: string, f: number): void {
-    const [c, r] = parseCell(key);
-    const pts = cellCorners(c, r);
-    const [cx, cy] = centroid(c, r);
-    pts.forEach(([x, y], i) => {
+    const [i, j, d] = parseCell(key);
+    const pts = cellCorners(i, j, d);
+    const [cx, cy] = centroid(i, j, d);
+    pts.forEach(([x, y], n) => {
       const X = cx + (x - cx) * f, Y = cy + (y - cy) * f;
-      if (i === 0) this.ctx.moveTo(X, Y); else this.ctx.lineTo(X, Y);
+      if (n === 0) this.ctx.moveTo(X, Y); else this.ctx.lineTo(X, Y);
     });
     this.ctx.closePath();
   }
 
-  /** Cables or pipes: a dot per cell, connected to neighbors that also belong to the set. */
+  /** Cables or pipes: a dot per triangle, connected to neighbors that also belong to the set. */
   private drawNet(cells: Set<string>, color: string, px: number, dot: number): void {
     const { ctx } = this;
     ctx.strokeStyle = color;
@@ -238,10 +240,10 @@ export class Renderer {
     ctx.lineWidth = Math.max(px * 2, dot * 0.5);
     ctx.beginPath();
     for (const k of cells) {
-      const [c, r] = parseCell(k);
-      const [x, y] = centroid(c, r);
+      const [i, j, d] = parseCell(k);
+      const [x, y] = centroid(i, j, d);
       for (const e of EDGE_INDICES) {
-        const nk = cellKey(...neighbor(c, r, e));
+        const nk = cellKey(...neighbor(i, j, d, e));
         if (!cells.has(nk) || nk < k) continue;
         const [nx, ny] = centroid(...parseCell(nk));
         ctx.moveTo(x, y);
@@ -292,31 +294,34 @@ export class Renderer {
     const inRoom = new Set(room.cells);
     const edges: string[] = [];
     for (const k of room.cells) {
-      const [c, r] = parseCell(k);
-      for (const e of EDGE_INDICES) if (!inRoom.has(cellKey(...neighbor(c, r, e)))) edges.push(edgeKey(c, r, e));
+      const [i, j, d] = parseCell(k);
+      for (const e of EDGE_INDICES) if (!inRoom.has(cellKey(...neighbor(i, j, d, e)))) edges.push(edgeKey(i, j, d, e));
     }
     this.strokeEdges(edges, color, width);
   }
 
+  /** Square grid: sides (axis-aligned) and both diagonals of every square. */
   private drawGrid(x0: number, y0: number, x1: number, y1: number, px: number): void {
     const { ctx } = this;
     ctx.strokeStyle = 'rgba(130,160,190,.09)';
     ctx.lineWidth = px;
     ctx.beginPath();
-    for (let j = Math.floor(y0 / TH); j <= Math.ceil(y1 / TH); j++) {
-      ctx.moveTo(x0, j * TH);
-      ctx.lineTo(x1, j * TH);
+    for (let x = Math.floor(x0); x <= Math.ceil(x1); x++) {
+      ctx.moveTo(x, y0);
+      ctx.lineTo(x, y1);
     }
-    const k = 1 / Math.sqrt(3);
-    // Diagonal lines x = n/2 ± y/√3 (n odd)
-    const ym = Math.max(Math.abs(y0), Math.abs(y1));
-    const nMin = Math.floor(2 * (x0 - ym * k)) - 2, nMax = Math.ceil(2 * (x1 + ym * k)) + 2;
-    for (let n = nMin; n <= nMax; n++) {
-      if ((n & 1) === 0) continue;
-      ctx.moveTo(n / 2 + y0 * k, y0);
-      ctx.lineTo(n / 2 + y1 * k, y1);
-      ctx.moveTo(n / 2 - y0 * k, y0);
-      ctx.lineTo(n / 2 - y1 * k, y1);
+    for (let y = Math.floor(y0); y <= Math.ceil(y1); y++) {
+      ctx.moveTo(x0, y);
+      ctx.lineTo(x1, y);
+    }
+    // Diagonals y − x = n and x + y = n (integer n)
+    for (let n = Math.floor(y0 - x1) - 1; n <= Math.ceil(y1 - x0) + 1; n++) {
+      ctx.moveTo(x0, x0 + n);
+      ctx.lineTo(x1, x1 + n);
+    }
+    for (let n = Math.floor(x0 + y0) - 1; n <= Math.ceil(x1 + y1) + 1; n++) {
+      ctx.moveTo(x0, n - x0);
+      ctx.lineTo(x1, n - x1);
     }
     ctx.stroke();
   }

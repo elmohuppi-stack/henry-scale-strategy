@@ -1,55 +1,86 @@
-// Triangle grid: math without browser dependencies.
+// Square grid, each square split into four right isosceles triangles by its diagonals.
 //
-// World coordinates: edge length of a triangle = 1.
-// Cell (c, r): row r, column c in half steps. (c + r) even → point up.
-// Lattice point (m, j): corner, world = (m / 2, j * TH). Valid when m + j is odd.
-// Edge: segment between two adjacent lattice points, key "m1,j1;m2,j2" (sorted).
+// Square (i, j) has corners C0 = (i, j), C1 = (i+1, j), C2 = (i+1, j+1), C3 = (i, j+1)
+// and a center at (i+0.5, j+0.5). Its four triangles are indexed d = 0 (bottom),
+// 1 (right), 2 (top), 3 (left). Triangle d has the center as its right-angle corner,
+// the half-diagonals to C_d and C_(d+1) as legs, and the square side C_d–C_(d+1) as hypotenuse.
+// A triangle is one floor cell.
+//
+// Lattice points use half units: world = (X / 2, Y / 2). Corners have X and Y even,
+// centers have X and Y odd. Edges connect two lattice points:
+//  - side edges (axis-aligned, length 1), corner to corner
+//  - half-diagonal edges (length √2/2), corner to center
+// Edge key: "X1,Y1;X2,Y2" with the two points sorted.
 
-export const TH = Math.sqrt(3) / 2; // row height
-export const FIELD_AREA_M2 = (Math.sqrt(3) / 4) * 1.4 * 1.4; // for 1.4 m edge length
+export const FIELD_AREA_M2 = (1.4 * 1.4) / 4; // one triangle of a square with 1.4 m sides
 
-export type Cell = readonly [c: number, r: number];
+export type Cell = readonly [i: number, j: number, d: number];
 export type Pt = readonly [x: number, y: number];
-export type Lattice = readonly [m: number, j: number];
-/** Edge index: 0 = left (diagonal), 1 = right (diagonal), 2 = horizontal */
+export type Lattice = readonly [X: number, Y: number];
+/** Edge index of a triangle: 0 = half-diagonal to C_d, 1 = half-diagonal to C_(d+1), 2 = square side */
 export type EdgeIndex = 0 | 1 | 2;
 export const EDGE_INDICES: readonly EdgeIndex[] = [0, 1, 2];
 
-export const isUp = (c: number, r: number): boolean => ((c + r) & 1) === 0;
-export const cellKey = (c: number, r: number): string => `${c},${r}`;
+/** Corner offsets of a square in half units, counter-clockwise from bottom-left. */
+const CORNER_OFFSETS: readonly Lattice[] = [[0, 0], [2, 0], [2, 2], [0, 2]];
+
+export const cellKey = (i: number, j: number, d: number): string => `${i},${j},${d}`;
 
 export function parseCell(key: string): Cell {
-  const i = key.indexOf(',');
-  return [Number(key.slice(0, i)), Number(key.slice(i + 1))];
+  const p = key.split(',').map(Number);
+  return [p[0], p[1], p[2]];
 }
 
-export function cellLattice(c: number, r: number): [Lattice, Lattice, Lattice] {
-  return isUp(c, r)
-    ? [[c, r + 1], [c + 1, r], [c + 2, r + 1]]
-    : [[c, r], [c + 2, r], [c + 1, r + 1]];
+/** Canonical key of the square that contains a triangle (its d = 0 triangle). */
+export function squareAnchor(key: string): string {
+  const [i, j] = parseCell(key);
+  return cellKey(i, j, 0);
 }
 
-export const latticeToWorld = ([m, j]: Lattice): Pt => [m * 0.5, j * TH];
-export const isLatticePoint = ([m, j]: Lattice): boolean => ((m + j) & 1) === 1;
-
-export function cellCorners(c: number, r: number): Pt[] {
-  return cellLattice(c, r).map(latticeToWorld);
+/** World center of the square an anchor key belongs to. */
+export function squareCenter(anchor: string): Pt {
+  const [i, j] = parseCell(anchor);
+  return [i + 0.5, j + 0.5];
 }
 
-export function centroid(c: number, r: number): Pt {
-  return [c * 0.5 + 0.5, r * TH + (isUp(c, r) ? (2 * TH) / 3 : TH / 3)];
+export const squareCenterL = (i: number, j: number): Lattice => [2 * i + 1, 2 * j + 1];
+export const squareCornerL = (i: number, j: number, k: number): Lattice => {
+  const o = CORNER_OFFSETS[((k % 4) + 4) % 4];
+  return [2 * i + o[0], 2 * j + o[1]];
+};
+
+/** The three lattice points of a triangle: [center, C_d, C_(d+1)]. */
+export function cellLattice(i: number, j: number, d: number): [Lattice, Lattice, Lattice] {
+  return [squareCenterL(i, j), squareCornerL(i, j, d), squareCornerL(i, j, d + 1)];
 }
 
-export function neighbor(c: number, r: number, e: EdgeIndex): Cell {
-  if (e === 0) return [c - 1, r];
-  if (e === 1) return [c + 1, r];
-  return isUp(c, r) ? [c, r + 1] : [c, r - 1];
+export const latticeToWorld = ([X, Y]: Lattice): Pt => [X / 2, Y / 2];
+/** Valid lattice points: corners (both even) and centers (both odd). */
+export const isLatticePoint = ([X, Y]: Lattice): boolean => ((X + Y) & 1) === 0;
+export const isCenter = ([X, Y]: Lattice): boolean => (X & 1) === 1 && (Y & 1) === 1;
+
+export function cellCorners(i: number, j: number, d: number): Pt[] {
+  return cellLattice(i, j, d).map(latticeToWorld);
 }
 
-export function edgeLattice(c: number, r: number, e: EdgeIndex): [Lattice, Lattice] {
-  const [a, b, d] = cellLattice(c, r);
-  if (isUp(c, r)) return e === 0 ? [a, b] : e === 1 ? [b, d] : [a, d];
-  return e === 0 ? [a, d] : e === 1 ? [d, b] : [a, b];
+export function centroid(i: number, j: number, d: number): Pt {
+  const p = cellCorners(i, j, d);
+  return [(p[0][0] + p[1][0] + p[2][0]) / 3, (p[0][1] + p[1][1] + p[2][1]) / 3];
+}
+
+/** Triangle across edge `e` of triangle (i, j, d). */
+export function neighbor(i: number, j: number, d: number, e: EdgeIndex): Cell {
+  if (e === 0) return [i, j, (d + 3) % 4];
+  if (e === 1) return [i, j, (d + 1) % 4];
+  if (d === 0) return [i, j - 1, 2];
+  if (d === 1) return [i + 1, j, 3];
+  if (d === 2) return [i, j + 1, 0];
+  return [i - 1, j, 1];
+}
+
+export function edgeLattice(i: number, j: number, d: number, e: EdgeIndex): [Lattice, Lattice] {
+  const [c, a, b] = cellLattice(i, j, d);
+  return e === 0 ? [c, a] : e === 1 ? [c, b] : [a, b];
 }
 
 export function edgeKeyOf(p: Lattice, q: Lattice): string {
@@ -57,10 +88,11 @@ export function edgeKeyOf(p: Lattice, q: Lattice): string {
   return `${a[0]},${a[1]};${b[0]},${b[1]}`;
 }
 
-export const edgeKey = (c: number, r: number, e: EdgeIndex): string => edgeKeyOf(...edgeLattice(c, r, e));
+export const edgeKey = (i: number, j: number, d: number, e: EdgeIndex): string =>
+  edgeKeyOf(...edgeLattice(i, j, d, e));
 
-export function cellEdges(c: number, r: number): [string, string, string] {
-  return [edgeKey(c, r, 0), edgeKey(c, r, 1), edgeKey(c, r, 2)];
+export function cellEdges(i: number, j: number, d: number): [string, string, string] {
+  return [edgeKey(i, j, d, 0), edgeKey(i, j, d, 1), edgeKey(i, j, d, 2)];
 }
 
 export function parseEdge(key: string): [Lattice, Lattice] {
@@ -70,13 +102,30 @@ export function parseEdge(key: string): [Lattice, Lattice] {
   return [[a[0], a[1]], [b[0], b[1]]];
 }
 
-/** The two cells on either side of an edge (left/right or above/below). */
+/** The two triangles on either side of an edge. */
 export function edgeCells(key: string): [Cell, Cell] {
-  const [[m1, j1], [m2, j2]] = parseEdge(key);
-  if (j1 === j2) return [[m1, j1 - 1], [m1, j1]];
-  const m = Math.min(m1, m2);
-  const j = Math.min(j1, j2);
-  return [[m - 1, j], [m, j]];
+  const [p, q] = parseEdge(key);
+  const cen = isCenter(p) ? p : isCenter(q) ? q : null;
+  if (cen) {
+    // Half-diagonal: both triangles lie in the same square
+    const corner = cen === p ? q : p;
+    const i = (cen[0] - 1) / 2, j = (cen[1] - 1) / 2;
+    let k = 0;
+    while (k < 4) {
+      const c = squareCornerL(i, j, k);
+      if (c[0] === corner[0] && c[1] === corner[1]) break;
+      k++;
+    }
+    return [[i, j, k], [i, j, (k + 3) % 4]];
+  }
+  if (p[1] === q[1]) {
+    // Horizontal side: triangle above (bottom of square j) and below (top of square j-1)
+    const i = Math.min(p[0], q[0]) / 2, j = p[1] / 2;
+    return [[i, j, 0], [i, j - 1, 2]];
+  }
+  // Vertical side: triangle right of the line (left side) and left of it (right side)
+  const i = p[0] / 2, j = Math.min(p[1], q[1]) / 2;
+  return [[i, j, 3], [i - 1, j, 1]];
 }
 
 export function edgeWorld(key: string): [Pt, Pt] {
@@ -84,24 +133,27 @@ export function edgeWorld(key: string): [Pt, Pt] {
   return [latticeToWorld(a), latticeToWorld(b)];
 }
 
-function cross(a: Pt, b: Pt, p: Pt): number {
-  return (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
+function sideOf(p: Pt, a: Pt, b: Pt): number {
+  return (p[0] - b[0]) * (a[1] - b[1]) - (a[0] - b[0]) * (p[1] - b[1]);
 }
 
-export function pointInCell(x: number, y: number, c: number, r: number): boolean {
-  const [a, b, d] = cellCorners(c, r);
-  const p: Pt = [x, y];
-  const s1 = cross(a, b, p), s2 = cross(b, d, p), s3 = cross(d, a, p);
-  const neg = s1 < 0 || s2 < 0 || s3 < 0;
-  const pos = s1 > 0 || s2 > 0 || s3 > 0;
+function inTriangle(p: Pt, a: Pt, b: Pt, c: Pt): boolean {
+  const d1 = sideOf(p, a, b), d2 = sideOf(p, b, c), d3 = sideOf(p, c, a);
+  const neg = d1 < 0 || d2 < 0 || d3 < 0;
+  const pos = d1 > 0 || d2 > 0 || d3 > 0;
   return !(neg && pos);
 }
 
+export function pointInCell(x: number, y: number, cell: Cell): boolean {
+  const [i, j, d] = cell;
+  const [a, b, c] = cellCorners(i, j, d);
+  return inTriangle([x, y], a, b, c);
+}
+
 export function pointToCell(x: number, y: number): Cell {
-  const r = Math.floor(y / TH);
-  const k = Math.floor(x / 0.5);
-  for (const c of [k, k - 1]) if (pointInCell(x, y, c, r)) return [c, r];
-  return [k, r];
+  const i = Math.floor(x), j = Math.floor(y);
+  for (let d = 0; d < 4; d++) if (pointInCell(x, y, [i, j, d])) return [i, j, d];
+  return [i, j, 0];
 }
 
 export function distToSegment(p: Pt, a: Pt, b: Pt): number {
@@ -110,56 +162,65 @@ export function distToSegment(p: Pt, a: Pt, b: Pt): number {
   return Math.hypot(p[0] - (a[0] + t * dx), p[1] - (a[1] + t * dy));
 }
 
+/** Nearest edge of the triangle under the point. */
 export function nearestEdge(x: number, y: number): string {
-  const [c, r] = pointToCell(x, y);
-  let best = edgeKey(c, r, 0);
+  const [i, j, d] = pointToCell(x, y);
+  let best = edgeKey(i, j, d, 0);
   let bestD = Infinity;
   for (const e of EDGE_INDICES) {
-    const k = edgeKey(c, r, e);
+    const k = edgeKey(i, j, d, e);
     const [a, b] = edgeWorld(k);
-    const d = distToSegment([x, y], a, b);
-    if (d < bestD) { bestD = d; best = k; }
+    const dist = distToSegment([x, y], a, b);
+    if (dist < bestD) { bestD = dist; best = k; }
   }
   return best;
 }
 
 export function nearestLattice(x: number, y: number): Lattice {
-  const j0 = Math.round(y / TH);
-  let best: Lattice = [0, 1];
+  const X0 = Math.round(2 * x), Y0 = Math.round(2 * y);
+  let best: Lattice = [X0, Y0];
   let bestD = Infinity;
-  for (let j = j0 - 1; j <= j0 + 1; j++) {
-    const m0 = Math.round(2 * x);
-    for (let m = m0 - 1; m <= m0 + 1; m++) {
-      if (!isLatticePoint([m, j])) continue;
-      const [px, py] = latticeToWorld([m, j]);
+  for (let dy = -1; dy <= 1; dy++) {
+    for (let dx = -1; dx <= 1; dx++) {
+      const p: Lattice = [X0 + dx, Y0 + dy];
+      if (!isLatticePoint(p)) continue;
+      const [px, py] = latticeToWorld(p);
       const d = Math.hypot(px - x, py - y);
-      if (d < bestD) { bestD = d; best = [m, j]; }
+      if (d < bestD) { bestD = d; best = p; }
     }
   }
   return best;
 }
 
-/** The six lattice directions; one step = one edge of length 1. */
-export const LATTICE_DIRS: readonly Lattice[] = [[2, 0], [1, 1], [-1, 1], [-2, 0], [-1, -1], [1, -1]];
+/**
+ * The eight straight directions, 45° apart, as lattice steps. Even indices are axis-aligned
+ * (a square side, length 1); odd indices are diagonal (a half-diagonal, length √2/2).
+ */
+export const LATTICE_DIRS: readonly Lattice[] = [[2, 0], [1, 1], [0, 2], [-1, 1], [-2, 0], [-1, -1], [0, -2], [1, -1]];
 
 /**
- * Straight line from lattice point `start` toward the target point (world),
- * snapped to the nearest of the six lattice directions. Returns the edge keys.
+ * Straight line from lattice point `start` toward the target point (world), snapped to the
+ * nearest of the eight directions. From a center only diagonal steps lead to valid edges.
+ * Returns the edge keys.
  */
 export function straightLine(start: Lattice, toX: number, toY: number): { edges: string[]; end: Lattice } {
   const [sx, sy] = latticeToWorld(start);
   const vx = toX - sx, vy = toY - sy;
-  let bestDir: Lattice = LATTICE_DIRS[0];
-  let bestProj = -Infinity;
-  for (const d of LATTICE_DIRS) {
-    const [dx, dy] = latticeToWorld(d); // length 1
-    const proj = vx * dx + vy * dy;
-    if (proj > bestProj) { bestProj = proj; bestDir = d; }
-  }
-  const n = Math.max(0, Math.round(bestProj));
+  const fromCenter = isCenter(start);
+  let bestDir: Lattice = LATTICE_DIRS[1];
+  let bestDot = -Infinity;
+  let bestLen = 1;
+  LATTICE_DIRS.forEach((dir, idx) => {
+    if (fromCenter && idx % 2 === 0) return;
+    const [dx, dy] = latticeToWorld(dir);
+    const len = Math.hypot(dx, dy);
+    const dot = (vx * dx + vy * dy) / len;
+    if (dot > bestDot) { bestDot = dot; bestDir = dir; bestLen = len; }
+  });
+  const n = Math.max(0, Math.round(bestDot / bestLen));
   const edges: string[] = [];
   let p: Lattice = start;
-  for (let i = 0; i < n; i++) {
+  for (let s = 0; s < n; s++) {
     const q: Lattice = [p[0] + bestDir[0], p[1] + bestDir[1]];
     edges.push(edgeKeyOf(p, q));
     p = q;
@@ -167,16 +228,17 @@ export function straightLine(start: Lattice, toX: number, toY: number): { edges:
   return { edges, end: p };
 }
 
-/** All cells whose center lies inside the polygon (lattice points). */
+/** All triangles whose centroid lies inside the polygon (lattice points, half units). */
 export function cellsInPolygon(poly: readonly Lattice[]): Cell[] {
   const pts = poly.map(latticeToWorld);
-  const ms = poly.map((p) => p[0]);
-  const js = poly.map((p) => p[1]);
+  const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
   const out: Cell[] = [];
-  for (let r = Math.min(...js) - 1; r <= Math.max(...js); r++) {
-    for (let c = Math.min(...ms) - 2; c <= Math.max(...ms); c++) {
-      const [x, y] = centroid(c, r);
-      if (pointInPolygon(x, y, pts)) out.push([c, r]);
+  for (let j = Math.floor(Math.min(...ys)) - 1; j <= Math.ceil(Math.max(...ys)); j++) {
+    for (let i = Math.floor(Math.min(...xs)) - 1; i <= Math.ceil(Math.max(...xs)); i++) {
+      for (let d = 0; d < 4; d++) {
+        const [x, y] = centroid(i, j, d);
+        if (pointInPolygon(x, y, pts)) out.push([i, j, d]);
+      }
     }
   }
   return out;
