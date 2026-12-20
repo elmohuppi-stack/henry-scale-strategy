@@ -1,0 +1,21 @@
+# Deploy bei jedem Push auf main; Rollback über "Run workflow" mit einem älteren SHA.
+# Der Ablauf steckt im gemeinsamen Workflow, auf einen Commit gepinnt (nie @main):
+# platform/AUSBAU-NACH-UMZUG.md, Abschnitte 3a und 6.
+name: deploy
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: "Commit zum (Zurück-)Rollen, leer = aktueller Stand"
+        required: false
+concurrency: deploy
+jobs:
+  deploy:
+    uses: elmohuppi-stack/deploy-workflow/.github/workflows/deploy.yml@de10a7db3f9b88f113dbde39874b5fa6c1e0a618
+    with:
+      sha: ${{ inputs.sha || github.sha }}
+      public_url: https://games.elmarhepp.de/games/henry-scale-strategy/
+    secrets:
+      DEPLOY_KEY: ${{ secrets.DEPLOY_KEY }}

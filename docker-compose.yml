@@ -1,0 +1,10 @@
+# henry-scale-strategy — Servicename trägt den Slug (im geteilten Netz sind Servicenamen global,
+# platform/ARCHITEKTUR.md 6.1). Der Port kommt aus .env (WEB_PORT), die vergibt app-new.
+services:
+  henry-scale-strategy-web:
+    container_name: henry-scale-strategy-web
+    build: .
+    ports:
+      - "127.0.0.1:${WEB_PORT}:80"
+    mem_limit: 64m
+    restart: unless-stopped
