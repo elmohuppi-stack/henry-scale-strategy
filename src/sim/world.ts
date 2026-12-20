@@ -107,6 +107,8 @@ export interface SimState {
   notes: string[];
   /** Ice chunks drifting around the ship */
   chunks: IceChunk[];
+  /** Chunk ids hauled in this step (see jobs.ts JobWorld) */
+  hauled?: number[];
   nextChunkAt: number;
   nextChunkId: number;
   /** Random numbers for spawns (injectable for tests) */
@@ -435,6 +437,12 @@ export function stepSim(ship: Ship, sim: SimState, dt = DT): Report {
   addRepairJobs(ship, sim, sim.jobs);
   addCorpseJobs(ship, sim.corpses, sim.jobs);
   stepCrew(ship, sim, dt, closed);
+  // Hauled ice chunks go into the hangar (their haul jobs finished this step)
+  for (const id of sim.hauled ?? []) {
+    const i = sim.chunks.findIndex((c) => c.id === id);
+    if (i >= 0) sim.ice += sim.chunks.splice(i, 1)[0].liters;
+  }
+  sim.hauled = [];
 
   const recyclers = insts.filter((m) => m.type === 'aufbereiter' && m.state === 'aktiv' && powered.has(m.anchor));
   const processed = Math.min(sim.wastewater, (recyclers.length * RECYCLE_CAP_PER_DAY * dt) / DAY_SECONDS);

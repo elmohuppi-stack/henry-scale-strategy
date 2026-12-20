@@ -9,7 +9,7 @@ import { MACHINES } from './machines';
 import type { Ship } from './ship';
 import type { Corpse, CrewMember, CrewRoster } from './crew';
 
-export type JobKind = 'build' | 'repair' | 'relocate' | 'bury' | 'jettison';
+export type JobKind = 'build' | 'repair' | 'relocate' | 'bury' | 'jettison' | 'haul';
 
 /** The nine skills (competency). Each starts at 0; a level of 30 is the soft maximum. */
 export type Skill =
@@ -25,14 +25,15 @@ export const SKILL_NAMES: Record<Skill, string> = {
   repair: 'Repair',
 };
 export const JOB_NAMES: Record<JobKind, string> = {
-  build: 'Build', repair: 'Repair', relocate: 'Relocate', bury: 'Bury', jettison: 'Jettison',
+  build: 'Build', repair: 'Repair', relocate: 'Relocate', bury: 'Bury', jettison: 'Jettison', haul: 'Haul ice',
 };
 /** Which skill a job trains and speeds up. Hauling and burial count as construction work. */
 export const JOB_SKILL: Record<JobKind, Skill> = {
   build: 'construction', repair: 'repair', relocate: 'construction', bury: 'construction', jettison: 'construction',
+  haul: 'construction',
 };
 /** Work per stage in real seconds at level 0 */
-export const WORK_S: Record<JobKind, number> = { build: 6, repair: 4, relocate: 3, bury: 3, jettison: 3 };
+export const WORK_S: Record<JobKind, number> = { build: 6, repair: 4, relocate: 3, bury: 3, jettison: 3, haul: 3 };
 
 /** Experience (work seconds) needed to go from level L to L+1: linear up to the soft maximum, exponential above. */
 export const SOFT_MAX = 30;
@@ -76,6 +77,8 @@ export interface Job {
   from?: string;
   /** Corpse id for bury and jettison jobs */
   corpse?: number;
+  /** Ice chunk id for haul jobs: the chunk is taken into the hangar when the job is done */
+  chunk?: number;
   stage: 0 | 1;
   /** Work done in the current stage, real seconds */
   done: number;
@@ -91,6 +94,8 @@ export type Carried =
 export interface JobWorld {
   breaches: string[];
   powered: Set<string>;
+  /** Chunk ids whose haul job was finished this step; the sim takes their ice in */
+  hauled?: number[];
 }
 
 export type NewJob = Omit<Job, 'id' | 'stage' | 'done' | 'assignee'>;
@@ -192,6 +197,9 @@ export function finishStage(ship: Ship, roster: CrewRoster, world: JobWorld, c: 
     return remove();
   };
   switch (job.kind) {
+    case 'haul':
+      (world.hauled ??= []).push(job.chunk ?? -1);
+      return remove();
     case 'build': {
       if (ship.placeMachine(job.cell, job.machine!, job.facing ?? 0)) return remove();
       return fail(`Build of ${MACHINES[job.machine!]?.name ?? job.machine} failed: the spot is not free any more.`);
@@ -249,7 +257,7 @@ export function finishStage(ship: Ship, roster: CrewRoster, world: JobWorld, c: 
 
 /** Crew members' priorities per job kind: 0 = never, 4 = first. Default 2. */
 export function defaultPriorities(): Record<JobKind, number> {
-  return { build: 2, repair: 2, relocate: 2, bury: 2, jettison: 2 };
+  return { build: 2, repair: 2, relocate: 2, bury: 2, jettison: 2, haul: 2 };
 }
 /** Experience per skill (work seconds), all 0 at the start. */
 export function defaultSkills(): Record<Skill, number> {

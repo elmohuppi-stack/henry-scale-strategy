@@ -21,12 +21,18 @@
     <button id="import" title="Load ship from JSON file">Import</button>
     <input type="file" id="file" accept=".json,application/json" hidden>
     <span class="sep"></span>
-    <button id="sim-btn" title="Start or pause the simulation (P)">▶ Start</button>
-    <button id="speed-btn" title="Speed (T)">1×</button>
+    <span id="speed-bar">
+      <button data-speed="pause">❚❚</button>
+      <button data-speed="1">1×</button>
+      <button data-speed="3">3×</button>
+      <button data-speed="9">9×</button>
+      <button data-speed="15">15×</button>
+    </span>
     <button id="view-btn" title="Switch view (V)">View: Normal</button>
     <button id="breach-btn" title="Random breach in the hull (X)">Breach</button>
     <button id="seal-btn" title="Seal all breaches (C)">Seal all</button>
     <button id="cut-btn" title="Cut a random cable (Y)">Cut cable</button>
+    <button id="debug-btn" title="Show the test tools: breach, seal, cut cable">Debug: off</button>
     <span class="sep"></span>
     <button id="help-btn" title="Controls (?)">?</button>
   </header>
@@ -47,28 +53,22 @@
 
   <aside class="panel" id="crew-panel" hidden></aside>
 
+  <div id="command-bar" class="panel" hidden></div>
   <footer class="panel" id="status"></footer>
 
   <div id="help" class="panel" hidden>
     <h3>Controls</h3>
     <table>
       <tr><td>Left mouse button</td><td>Use tool (drag to paint or draw a shape)</td></tr>
-      <tr><td>Right/middle mouse button, Space + drag</td><td>Pan the view</td></tr>
+      <tr><td>Right or middle mouse button, drag</td><td>Pan the view</td></tr>
       <tr><td>Mouse wheel</td><td>Zoom</td></tr>
-      <tr><td>1 – 9</td><td>Select tool (8 = place machine, 9 = remove machine)</td></tr>
-      <tr><td>B</td><td>Rectangle shape with the floor tool</td></tr>
-      <tr><td>K / L</td><td>Cable / pipe. Hold Shift to remove</td></tr>
-      <tr><td>J / H / G</td><td>Cut cable / repair (breach or cut cable) / grab ice</td></tr>
-      <tr><td>[ and ]</td><td>Smaller / larger freeform brush (Mini, Regular, Large)</td></tr>
-      <tr><td>R</td><td>Rotate the machine under the pointer (45° per press)</td></tr>
-      <tr><td>E</td><td>State of the machine under the pointer: Off → Standby → Active</td></tr>
-      <tr><td>V</td><td>Switch view: Normal, Power, Air, Problems</td></tr>
-      <tr><td>P / T</td><td>Start or pause the simulation / speed 1×, 4×, 10×</td></tr>
-      <tr><td>X / C / Y</td><td>Random breach / seal all breaches / cut a random cable</td></tr>
-      <tr><td>F</td><td>Center the ship</td></tr>
       <tr><td>Ctrl/⌘ + Z, Ctrl/⌘ + Shift + Z</td><td>Undo / redo</td></tr>
       <tr><td>Esc</td><td>Clear selection, cancel a shape in progress</td></tr>
     </table>
+    <h4>Keys</h4>
+    <p>Click a key to change it. Space pauses, 1 to 4 set the speed (1×, 3×, 9×, 15×). The build tools have no keys: use the tool list or the mouse.</p>
+    <div id="key-settings"></div>
+    <button id="keys-reset">Reset keys to defaults</button>
     <p><b>Shapes.</b> Lines: freeform, L-shaped, parallel, straight. Rectangles: plain, fixed size, rounded, grid, inverse grid, checkerboard. Ellipses: circle, fixed-size ellipse, arc. Area shapes paint the inside; walls use the outline. Shapes that are dragged are placed on release.</p>
     <p><b>Walls</b> and doors can only exist between two floor cells. The outer hull forms automatically.</p>
     <p><b>Machines</b> cover the cells around the click point. They must sit entirely on floor, in the same room, and must not overlap.</p>

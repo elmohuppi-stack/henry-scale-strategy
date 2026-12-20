@@ -1,3 +1,4 @@
+[hidden] { display: none !important; }
 :root { --panel: rgba(14,18,24,.9); --line: rgba(140,160,180,.25); --txt: #d6dde4; --dim: #8b97a3; --acc: #4fd1ff; }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; overflow: hidden; background: #05070b; color: var(--txt);
@@ -86,3 +87,8 @@ select:disabled { opacity: .45; }
 @media (max-width: 640px) {
   #info { display: none; }
 }
+
+/* Command bar under the map: shown while a machine is selected (M5.5) */
+#command-bar { position: fixed; left: 50%; bottom: 56px; transform: translateX(-50%); display: flex; gap: 6px; align-items: center; padding: 6px 10px; z-index: 5; }
+#command-bar[hidden] { display: none; }
+#command-bar .name { font-weight: 600; margin-right: 6px; }

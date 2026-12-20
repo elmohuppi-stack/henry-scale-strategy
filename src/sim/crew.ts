@@ -15,6 +15,7 @@ import {
   type Carried, defaultPriorities, defaultSkills, dropCarried, finishStage, type Job, type JobKind,
   jobSkill, jobTarget, releaseJobs, type Skill, skillSpeed, WORK_S, type JobWorld,
 } from './jobs';
+import { applyOrder, ORDER_NAMES, ORDER_WORK_S, orderStand } from './orders';
 
 /** Crew members at the start of a new ship (one per bunk, up to this number) */
 export const CREW_SIZE = 9;
@@ -72,6 +73,7 @@ export type Action =
   | { kind: 'drink'; left: number }
   | { kind: 'sleep'; bunk: string | null }
   | { kind: 'job'; jobId: number }
+  | { kind: 'order'; id: string; done: number }
   | { kind: 'treat' };
 
 export interface CrewMember {
@@ -381,7 +383,52 @@ function decide(ship: Ship, sim: CrewWorld, c: CrewMember, walk: Walkable, sick:
   // A job already in hand comes first (a carrier who was unconscious goes on with it)
   const mine = sim.jobs.find((j) => j.assignee === c.id);
   if (mine) { c.action = { kind: 'job', jobId: mine.id }; return; }
-  pickJob(ship, sim, c, walk);
+  if (!pickJob(ship, sim, c, walk)) pickOrder(ship, sim, c, walk);
+}
+
+/**
+ * The nearest planned construction order this crew member can reach that nobody else works on. Takes it.
+ * Orders are worked at the built side of their triangle or edge, so walls and doors wait for their floor.
+ */
+function pickOrder(ship: Ship, sim: CrewWorld, c: CrewMember, walk: Walkable): boolean {
+  if (ship.orders.size === 0 || c.priority.build === 0) return false;
+  const taken = new Set<string>();
+  for (const x of sim.crew) if (x.id !== c.id && x.action?.kind === 'order') taken.add(x.action.id);
+  const [cx, cy] = centroid(...parseCell(c.cell));
+  const cands: { id: string; stand: string; d: number }[] = [];
+  for (const [id, o] of ship.orders) {
+    if (taken.has(id)) continue;
+    const stand = orderStand(ship, o);
+    if (stand === null) continue;
+    const [x, y] = centroid(...parseCell(stand));
+    cands.push({ id, stand, d: Math.hypot(x - cx, y - cy) });
+  }
+  cands.sort((a, b) => a.d - b.d);
+  for (const k of cands.slice(0, 6)) {
+    if (k.stand !== c.cell && findPath(ship, c.cell, k.stand, walk) === null) continue;
+    c.action = { kind: 'order', id: k.id, done: 0 };
+    return true;
+  }
+  // Something was waiting but none is reachable: look again in a few seconds (path searches are not free)
+  if (cands.length) c.cooldown = RETRY_S;
+  return false;
+}
+
+/** Works on a construction order: walk to its built side, work, then make the change on the ship. */
+function orderStep(ship: Ship, sim: CrewWorld, c: CrewMember, a: Extract<Action, { kind: 'order' }>, dt: number, walk: Walkable): void {
+  const o = ship.orders.get(a.id);
+  if (!o) { c.action = null; return; }
+  const stand = orderStand(ship, o);
+  if (stand === null) { c.action = null; c.cooldown = RETRY_S; return; }
+  const r = walkTo(ship, c, stand, dt, walk);
+  if (r === 'blocked') { c.action = null; c.cooldown = RETRY_S; return; }
+  if (r !== 'arrived') return;
+  c.skills.construction += dt;
+  a.done += dt * skillSpeed(c.skills.construction);
+  if (a.done < ORDER_WORK_S[o.what]) return;
+  ship.removeOrder(a.id);
+  if (!applyOrder(ship, o)) sim.notes.push(`A ${ORDER_NAMES[o.what]} order was dropped: the ship does not allow it there.`);
+  c.action = null;
 }
 
 function sleepHere(c: CrewMember, bunk: string | null): void {
@@ -401,6 +448,8 @@ function runAction(ship: Ship, sim: CrewWorld, c: CrewMember, dt: number, walk: 
     walkAction(ship, c, a, dt, walk);
   } else if (a.kind === 'job') {
     jobStep(ship, sim, c, a.jobId, dt, walk);
+  } else if (a.kind === 'order') {
+    orderStep(ship, sim, c, a, dt, walk);
   } else if (a.kind === 'treat') {
     // Stays in the sickbay until the fever is gone; a hungry or thirsty crew member goes to eat or drink first
     if (condition(c, 'fever') < 0.05 || c.food < NEED_LOW || c.water < NEED_LOW) c.action = null;

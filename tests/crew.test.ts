@@ -146,7 +146,7 @@ describe('crew (M5a)', () => {
     sim.crew[1].body.brain.missing = true;
     stepSim(ship, sim, DT);
     const data = JSON.parse(JSON.stringify(ship.toJSON()));
-    expect(data.version).toBe(8);
+    expect(data.version).toBe(9);
     const loaded = Ship.fromJSON(data);
     const sim2 = createSim(loaded, lcg(22));
     expect(sim2.crew.map((c) => c.name)).toEqual(sim.crew.map((c) => c.name));

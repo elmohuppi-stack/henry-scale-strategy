@@ -13,15 +13,16 @@ import { cellEdges, cellKey, edgeCells, edgeKey, neighbor, parseCell, squareAnch
 import { MACHINES, machineCells, type MachineState } from './machines';
 import { newMember, type CrewRoster, type CrewMember, type Corpse } from './crew';
 import type { Job } from './jobs';
+import { type Order, orderId, readOrder } from './orders';
 
 export const SHIP_FORMAT = 'raumschiff-dreieck';
-/** Version 7 adds the crew and corpses. Version 8 adds jobs, contamination, crew skills, genes and traits. */
-export const SHIP_VERSION = 8;
+/** Version 7 adds the crew and corpses. Version 8 adds jobs, contamination, crew skills, genes and traits. Version 9 adds planned construction (orders). */
+export const SHIP_VERSION = 9;
 /**
  * Older saves that still load. Version 5 had vents: each one becomes an oxygen outlet on load.
  * Versions 4 to 6 have no crew: a new crew is spawned on the bunks.
  */
-const LOADABLE_VERSIONS = [4, 5, 6, 7, 8];
+const LOADABLE_VERSIONS = [4, 5, 6, 7, 8, 9];
 
 /** Machine in the save format: [anchor, type, facing 0–7, state] */
 export type MachineRecord = [string, string, number, MachineState];
@@ -45,6 +46,8 @@ export interface ShipData {
   jobs?: Job[];
   contamination?: Record<string, number>;
   stats?: { buried: number; jettisoned: number };
+  /** Version 9: planned construction (absent in older saves) */
+  orders?: Order[];
 }
 
 export interface Room {
@@ -96,6 +99,8 @@ export class Ship {
    * Kept on the ship so that it is saved; undo and redo keep the current crew (see main.ts).
    */
   crewState: CrewRoster | null = null;
+  /** Planned construction: floor, walls, doors, cables and pipes that the crew has yet to build or take down (M5.5) */
+  orders: Map<string, Order> = new Map();
   revision = 0;
   private cache: Derived | null = null;
 
@@ -349,6 +354,7 @@ export class Ship {
       cables: [...this.cables].sort(),
       pipes: [...this.pipes].sort(),
       brokenCables: [...this.brokenCables].sort(),
+      orders: [...this.orders.values()],
       ...(this.crewState ? {
         crew: this.crewState.crew,
         corpses: this.crewState.corpses,
@@ -386,6 +392,10 @@ export class Ship {
     // Version 5 vents become oxygen outlets (where the outlet fits)
     for (const k of d.vents ?? []) if (ship.floor.has(String(k))) ship.placeMachine(String(k), 'o2auslass');
     for (const k of d.brokenCables ?? []) if (ship.cables.has(String(k))) ship.brokenCables.add(String(k));
+    for (const v of d.orders ?? []) {
+      const o = readOrder(v);
+      if (o) ship.orders.set(orderId(o), o);
+    }
     if (Array.isArray(d.crew)) {
       // Members from older saves get the defaults of newMember for the fields they lack
       const crew = d.crew.map((c) => ({ ...newMember(c.id, c.name, c.cell, c.bunk), ...c }));
@@ -401,8 +411,21 @@ export class Ship {
     return ship;
   }
 
+  /** Plans a construction order (replaces an order for the same thing). */
+  addOrder(o: Order): void {
+    this.orders.set(orderId(o), o);
+    this.touch();
+  }
+
+  removeOrder(id: string): boolean {
+    const done = this.orders.delete(id);
+    if (done) this.touch();
+    return done;
+  }
+
   clear(): void {
     this.floor.clear();
+    this.orders.clear();
     this.walls.clear();
     this.doors.clear();
     this.machines.clear();

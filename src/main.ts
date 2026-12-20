@@ -9,32 +9,33 @@ import { type MachineInst, type Room, Ship, type ShipData } from './sim/ship';
 import { BRUSH_SIZES, boundaryEdges, brushCells, type BrushSize, DEFAULT_OPTS, edgesToCells, SHAPE_GROUPS, SHAPES, type ShapeKind, type ShapeOpts, type ShapeTarget, shapeTarget } from './sim/shapes';
 import { breachRandom, createSim, cutRandomCable, DT, grabChunkAt, type Report, sealBreaches, type SimState, stateLabel, stepSim } from './sim/world';
 import { isAlive, type CrewMember } from './sim/crew';
-import { addJob, breachCell, JOB_NAMES, SKILL_NAMES, SKILLS, skillLevel, type JobKind, xpForLevel, xpToNext } from './sim/jobs';
+import { addJob, breachCell, JOB_NAMES, WORK_S, SKILL_NAMES, SKILLS, skillLevel, type JobKind, xpForLevel, xpToNext } from './sim/jobs';
 import { capacities, efficiency, immunity, PARTS } from './sim/body';
-import { type Camera, type Overlay, Renderer, type ViewMode } from './view/renderer';
+import { type Camera, type Ghost, type Overlay, Renderer, type ViewMode } from './view/renderer';
+import { applyOrder, ORDER_NAMES, orderId, orderProblem, type Order, type OrderMode, type OrderWhat } from './sim/orders';
+import { ACTIONS, actionForKey, assignKey, clashOf, defaultKeyMap, keyLabel, loadKeyMap, normaliseKey, saveKeyMap, type KeyMap } from './ui/keybindings';
 import './style.css';
 
 type ToolId =
   | 'select' | 'floor' | 'floor-remove' | 'wall' | 'wall-remove' | 'door' | 'door-remove'
-  | 'machine' | 'machine-remove' | 'relocate' | 'cable' | 'pipe' | 'cut' | 'repair' | 'grab';
-interface Tool { id: ToolId; name: string; key: string; color: string; hint: string }
+  | 'machine' | 'machine-remove' | 'cable' | 'pipe' | 'cut' | 'repair' | 'grab';
+interface Tool { id: ToolId; name: string; color: string; hint: string }
 
 const TOOLS: Tool[] = [
-  { id: 'select', name: 'Select', key: '1', color: '#4fd1ff', hint: 'Click a room to show its data.' },
-  { id: 'floor', name: 'Place floor', key: '2', color: '#5fe08a', hint: 'Paint floor with the shape below. Shift removes. The hull forms automatically.' },
-  { id: 'floor-remove', name: 'Remove floor', key: '3', color: '#ff5d5d', hint: 'Removes floor with the shape below, together with walls, doors, machines, cables and pipes on it.' },
-  { id: 'wall', name: 'Draw wall', key: '4', color: '#a0dcff', hint: 'Walls on edges between two floor cells. Lines or outlines of the shape below. Shift removes.' },
-  { id: 'wall-remove', name: 'Remove wall', key: '5', color: '#ff8a6d', hint: 'Removes walls and doors on the edges of the shape below.' },
-  { id: 'door', name: 'Place door', key: '6', color: '#e0b13a', hint: 'Click an interior edge to place a door (replaces the wall).' },
-  { id: 'door-remove', name: 'Remove door', key: '7', color: '#ff8a6d', hint: 'Click a door to remove it. An open edge remains.' },
-  { id: 'machine', name: 'Place machine', key: '8', color: '#ffb86b', hint: 'Click to queue the machine selected below: the crew builds it. Green = fits, red = not possible.' },
-  { id: 'machine-remove', name: 'Remove machine', key: '9', color: '#ff8a6d', hint: 'Click to remove the machine under the pointer (or a planned build on that square).' },
-  { id: 'relocate', name: 'Relocate machine', key: 'm', color: '#c08bff', hint: 'Click a machine, then a free square. A crew member takes it apart, carries it and sets it up there.' },
-  { id: 'cable', name: 'Lay cable', key: 'k', color: '#ffd24d', hint: 'Cables carry power. A cut cable carries nothing. Shift removes.' },
-  { id: 'pipe', name: 'Lay pipe', key: 'l', color: '#7fe6ff', hint: 'Pipes carry oxygen from the algae tanks to the oxygen outlets. Shift removes.' },
-  { id: 'cut', name: 'Cut cable', key: 'j', color: '#ff3b3b', hint: 'Cuts the cables under the shape below, to test the grid. Shift repairs.' },
-  { id: 'repair', name: 'Repair', key: 'h', color: '#9fe0ff', hint: 'Click a breach in the hull or paint over cut cables to queue repairs. The crew does the work.' },
-  { id: 'grab', name: 'Grab ice', key: 'g', color: '#bfe9ff', hint: 'Click an ice chunk within reach to take its ice into the hangar.' },
+  { id: 'select', name: 'Select', color: '#4fd1ff', hint: 'Click a room to show its data.' },
+  { id: 'floor', name: 'Place floor', color: '#5fe08a', hint: 'Paint floor with the shape below. Shift removes. The hull forms automatically.' },
+  { id: 'floor-remove', name: 'Remove floor', color: '#ff5d5d', hint: 'Removes floor with the shape below, together with walls, doors, machines, cables and pipes on it.' },
+  { id: 'wall', name: 'Draw wall', color: '#a0dcff', hint: 'Walls on edges between two floor cells. Lines or outlines of the shape below. Shift removes.' },
+  { id: 'wall-remove', name: 'Remove wall', color: '#ff8a6d', hint: 'Removes walls and doors on the edges of the shape below.' },
+  { id: 'door', name: 'Place door', color: '#e0b13a', hint: 'Click an interior edge to place a door (replaces the wall).' },
+  { id: 'door-remove', name: 'Remove door', color: '#ff8a6d', hint: 'Click a door to remove it. An open edge remains.' },
+  { id: 'machine', name: 'Place machine', color: '#ffb86b', hint: 'Click to queue the machine selected below: the crew builds it. Green = fits, red = not possible.' },
+  { id: 'machine-remove', name: 'Remove machine', color: '#ff8a6d', hint: 'Click to remove the machine under the pointer (or a planned build on that square).' },
+  { id: 'cable', name: 'Lay cable', color: '#ffd24d', hint: 'Cables carry power. A cut cable carries nothing. Shift removes.' },
+  { id: 'pipe', name: 'Lay pipe', color: '#7fe6ff', hint: 'Pipes carry oxygen from the algae tanks to the oxygen outlets. Shift removes.' },
+  { id: 'cut', name: 'Cut cable', color: '#ff3b3b', hint: 'Cuts the cables under the shape below, to test the grid. Shift repairs.' },
+  { id: 'repair', name: 'Repair', color: '#9fe0ff', hint: 'Click a breach in the hull or paint over cut cables to queue repairs. The crew does the work.' },
+  { id: 'grab', name: 'Grab ice', color: '#bfe9ff', hint: 'Click an ice chunk within reach: the crew hauls its ice into the hangar.' },
 ];
 /** Tools that paint triangles (floor, cables, pipes, cut, repair) and tools that paint walls */
 const CELL_TOOLS: ToolId[] = ['floor', 'floor-remove', 'cable', 'pipe', 'cut', 'repair'];
@@ -46,7 +47,7 @@ const VIEWS: { id: ViewMode; name: string }[] = [
   { id: 'wasser', name: 'Water' },
   { id: 'probleme', name: 'Problems' },
 ];
-const SPEEDS = [1, 4, 10];
+const SPEEDS = [1, 3, 9, 15];
 const STORAGE_KEY = 'raumschiff-dreieck:schiff';
 const NO_SET = new Set<string>();
 
@@ -74,6 +75,7 @@ let speedIdx = 0;
 let simAcc = 0;
 let lastTick = performance.now();
 let lastInfo = 0;
+let lastAnimDraw = 0;
 let reportRev = -1;
 let viewMode: ViewMode = 'normal';
 let tool: ToolId = 'select';
@@ -87,7 +89,6 @@ const undoStack: ShipData[] = [];
 const redoStack: ShipData[] = [];
 let selectedCell: string | null = null;
 let mouse: Pt | null = null; // world coordinates
-let spaceDown = false;
 let pan: { sx: number; sy: number; cx: number; cy: number } | null = null;
 /** A press with a tool that paints: freeform strokes apply while moving, shapes apply on release */
 interface Stroke {
@@ -109,6 +110,8 @@ let dirty = true;
 
 const canvas = document.getElementById('view') as HTMLCanvasElement;
 const renderer = new Renderer(canvas);
+// Sprites load in the background: redraw when one is ready
+renderer.onAsset = () => { dirty = true; };
 const $ = (id: string) => document.getElementById(id)!;
 
 // ---------- Storage ----------
@@ -207,10 +210,10 @@ function ensureShape(): void {
 function applyCells(t: ToolId, cells: string[], remove: boolean): void {
   for (const k of cells) {
     switch (t) {
-      case 'floor': ship.setFloor(k, !remove); break;
-      case 'floor-remove': ship.setFloor(k, false); break;
-      case 'cable': ship.setCable(k, !remove); break;
-      case 'pipe': ship.setPipe(k, !remove); break;
+      case 'floor': construct(remove ? 'decon' : 'build', 'floor', k); break;
+      case 'floor-remove': construct('decon', 'floor', k); break;
+      case 'cable': construct(remove ? 'decon' : 'build', 'cable', k); break;
+      case 'pipe': construct(remove ? 'decon' : 'build', 'pipe', k); break;
       case 'cut': ship.setCableBroken(k, !remove); break;
       case 'repair': queueRepair(k); break;
       default: break;
@@ -220,8 +223,9 @@ function applyCells(t: ToolId, cells: string[], remove: boolean): void {
 /** Walls on edges. Removing also removes doors. */
 function applyWalls(edges: string[], remove: boolean): void {
   for (const e of edges) {
-    if (!remove) ship.setWall(e, true);
-    else { ship.setWall(e, false); ship.setDoor(e, false); }
+    if (!remove) { construct('build', 'wall', e); continue; }
+    construct('decon', 'door', e); // a door goes with its wall
+    construct('decon', 'wall', e);
   }
 }
 /** Lines and areas: walls use the edges (or the outline of an area), other tools use the triangles. */
@@ -242,28 +246,30 @@ function machineAction(p: Pt): void {
   const before = ship.toJSON();
   const roster = ship.crewState;
   if (tool === 'machine') {
-    const problem = ship.machineProblem(cell, machineId);
+    const problem = ship.machineProblem(cell, machineId) ?? reservedProblem(cell, machineId);
     if (problem) { flashMsg(problem); return; }
-    if (roster) {
+    if (roster && crewAlive()) {
       // Building is a job: the crew places the machine when the work is done
       if (roster.jobs.some((j) => j.kind === 'build' && j.cell === cell)) { flashMsg('A build is already planned here.'); return; }
       addJob(roster.jobs, { kind: 'build', cell, to: null, machine: machineId, facing: 0 });
-      flashMsg(roster.crew.some(isAlive) ? 'Build queued for the crew.' : 'Build queued: nobody on board to build it yet.');
-      commit(before);
-      return;
+      flashMsg('Build queued for the crew.');
+    } else {
+      ship.placeMachine(cell, machineId);
     }
-    ship.placeMachine(cell, machineId);
-  } else if (!ship.removeMachineAt(cell)) {
-    const i = roster ? roster.jobs.findIndex((j) => j.kind === 'build' && j.cell === cell && j.assignee === null) : -1;
-    if (roster && i >= 0) {
-      roster.jobs.splice(i, 1);
-      flashMsg('Planned build removed.');
-      commit(before);
-      return;
-    }
-    flashMsg('There is no machine here.');
+    commit(before);
     return;
   }
+  // Remove machine: a planned build here is cancelled; a machine is deconstructed (a crew order)
+  const i = roster ? roster.jobs.findIndex((j) => j.kind === 'build' && j.cell === cell && j.assignee === null) : -1;
+  if (roster && i >= 0) {
+    roster.jobs.splice(i, 1);
+    flashMsg('Planned build removed.');
+    commit(before);
+    return;
+  }
+  const m = ship.machineAt(cell);
+  if (!m) { flashMsg('There is no machine here.'); return; }
+  deconstructMachine(m.anchor);
   commit(before);
 }
 
@@ -298,31 +304,125 @@ function queueBreachRepair(edge: string): void {
   commit(before);
 }
 
-/** Relocate tool: first click picks the machine, second click the target square (a relocate job). */
-let relocateFrom: string | null = null;
-function relocateAction(p: Pt): void {
-  const cell = cellAt(p);
-  if (relocateFrom === null) {
-    const m = ship.machineAt(cell);
-    if (!m) { flashMsg('Click a machine to relocate it.'); return; }
-    relocateFrom = m.anchor;
-    flashMsg(`${MACHINES[m.type]?.name ?? m.type}: now click the new square.`);
+/** Machine chosen with the Select tool (its command bar is shown), and a relocation waiting for its target square. */
+let selectedMachine: string | null = null;
+let relocating: { from: string; facing: number } | null = null;
+
+/** Squares that planned builds and relocations will use: a new machine may not claim them. */
+function reservedCells(): Set<string> {
+  const out = new Set<string>();
+  for (const j of ship.crewState?.jobs ?? []) {
+    if (j.kind === 'build' && j.machine) for (const k of machineCells(j.machine, j.cell)) out.add(k);
+    if (j.kind === 'relocate' && j.machine && j.to) for (const k of machineCells(j.machine, j.to)) out.add(k);
+  }
+  return out;
+}
+function reservedProblem(cell: string, type: string): string | null {
+  const res = reservedCells();
+  return machineCells(type, cell).some((k) => res.has(k)) ? 'Another planned build or move uses that space.' : null;
+}
+
+/** Relocations shown on the map: the machine and where it is going. */
+function relocationMarks(): { from: string; to: string }[] {
+  return (ship.crewState?.jobs ?? []).filter((j) => j.kind === 'relocate' && j.from && j.to).map((j) => ({ from: j.from!, to: j.to! }));
+}
+
+function startRelocate(anchor: string): void {
+  const m = ship.machineAt(anchor);
+  if (!m) return;
+  if (!crewAlive()) { flashMsg('Nobody on board to move it.'); return; }
+  relocating = { from: anchor, facing: m.facing };
+  flashMsg(`${MACHINES[m.type]?.name ?? m.type}: click the new square. R rotates, right-click or Esc cancels.`);
+}
+
+/** Places the relocation order for the chosen machine at `cell`. Without a crew the machine moves at once. */
+function relocateTo(cell: string): void {
+  if (!relocating) return;
+  const { from, facing } = relocating;
+  const m = ship.machineAt(from);
+  if (!m) { relocating = null; flashMsg('The machine is gone.'); return; }
+  if (!ship.floor.has(cell)) { relocating = null; flashMsg('Relocation cancelled.'); return; }
+  const problem = ship.machineProblem(cell, m.type) ?? reservedProblem(cell, m.type);
+  if (problem) { flashMsg(problem); return; }
+  const before = ship.toJSON();
+  if (!crewAlive() || !ship.crewState) {
+    ship.removeMachineAt(from);
+    ship.placeMachine(cell, m.type, facing);
+    relocating = null;
+    commit(before);
     return;
   }
-  const from = relocateFrom;
-  const m = ship.machineAt(from);
-  if (!m) { relocateFrom = null; flashMsg('The machine is gone.'); return; }
-  if (!ship.floor.has(cell)) { relocateFrom = null; flashMsg('Relocation cancelled.'); return; }
-  const problem = ship.machineProblem(cell, m.type);
-  if (problem) { flashMsg(problem); return; }
-  const roster = ship.crewState;
-  if (!roster) { relocateFrom = null; flashMsg('No crew on this ship to move machines.'); return; }
-  const before = ship.toJSON();
-  addJob(roster.jobs, { kind: 'relocate', cell: from, to: cell, machine: m.type, facing: ship.facing.get(from) ?? 0, from });
-  relocateFrom = null;
-  flashMsg(roster.crew.some(isAlive) ? 'Relocation queued for the crew.' : 'Relocation queued: nobody on board yet.');
+  addJob(ship.crewState.jobs, { kind: 'relocate', cell: from, to: cell, machine: m.type, facing, from });
+  relocating = null;
+  flashMsg('Relocation queued for the crew.');
   commit(before);
 }
+
+/** Cancels planned relocations of a machine that nobody has started. */
+function cancelRelocations(anchor: string): boolean {
+  const roster = ship.crewState;
+  if (!roster) return false;
+  let any = false;
+  for (let i = roster.jobs.length - 1; i >= 0; i--) {
+    const j = roster.jobs[i];
+    if (j.kind === 'relocate' && j.from === anchor && j.assignee === null) { roster.jobs.splice(i, 1); any = true; }
+  }
+  return any;
+}
+
+/** Deconstructs a machine: a crew order, or at once without a crew. A planned relocation of it is cancelled. */
+function deconstructMachine(anchor: string): void {
+  cancelRelocations(anchor);
+  construct('decon', 'machine', anchor);
+}
+
+function rotateMachine(anchor: string): void {
+  const m = ship.machineAt(anchor);
+  if (!m) return;
+  const before = ship.toJSON();
+  ship.setFacing(anchor, m.facing + 1);
+  commit(before);
+  flashMsg(`${MACHINES[m.type].name} rotated.`);
+}
+
+function cycleMachine(anchor: string): void {
+  const m = ship.machineAt(anchor);
+  if (!m) return;
+  const next = MACHINE_STATES[(MACHINE_STATES.indexOf(m.state) + 1) % MACHINE_STATES.length];
+  const before = ship.toJSON();
+  ship.setState(anchor, next);
+  commit(before);
+  flashMsg(`${MACHINES[m.type].name}: ${stateLabel(next)}.`);
+}
+
+/** Command bar under the map: shown while a machine is selected. */
+function renderCommandBar(): void {
+  const bar = $('command-bar');
+  const m = selectedMachine ? ship.machineAt(selectedMachine) : undefined;
+  bar.hidden = !m;
+  if (!m) return;
+  const planned = (ship.crewState?.jobs ?? []).some((j) => j.kind === 'relocate' && j.from === m.anchor);
+  bar.innerHTML = `<span class="name">${MACHINES[m.type].name}</span>
+    <button data-cmd="relocate"${relocating ? ' disabled' : ''}>Relocate</button>
+    <button data-cmd="rotate">Rotate</button>
+    <button data-cmd="state">State</button>
+    <button data-cmd="decon">Deconstruct</button>
+    ${planned ? '<button data-cmd="cancel-relocate">Cancel relocation</button>' : ''}`;
+}
+$('command-bar').addEventListener('click', (e) => {
+  const b = (e.target as HTMLElement).closest<HTMLElement>('[data-cmd]');
+  if (!b || !selectedMachine) return;
+  const a = selectedMachine;
+  const before = ship.toJSON();
+  switch (b.dataset.cmd) {
+    case 'relocate': startRelocate(a); break;
+    case 'rotate': rotateMachine(a); break;
+    case 'state': cycleMachine(a); break;
+    case 'decon': deconstructMachine(a); commit(before); break;
+    case 'cancel-relocate': cancelRelocations(a); commit(before); break;
+  }
+  refreshUi();
+});
 
 /** Crew panel, Jobs tab: priorities per job kind, skill levels, and the open jobs. */
 function jobsTabHtml(c: CrewMember): string {
@@ -337,6 +437,12 @@ function jobsTabHtml(c: CrewMember): string {
     const into = (xp - xpForLevel(lvl)) / xpToNext(lvl);
     return `<tr><td>${SKILL_NAMES[s]}</td><td>${lvl}</td><td>${Math.round(into * 100)} %</td></tr>`;
   }).join('');
+  const orderCounts = new Map<string, number>();
+  for (const o of ship.orders.values()) {
+    const name = `${o.mode === 'build' ? 'Build' : 'Take down'} ${ORDER_NAMES[o.what]}`;
+    orderCounts.set(name, (orderCounts.get(name) ?? 0) + 1);
+  }
+  const orderRows = [...orderCounts].map(([name, n]) => `<tr><td>${name}</td><td>${n} left</td><td>crew</td></tr>`).join('');
   const open = (ship.crewState?.jobs ?? []).map((j) => {
     const who = j.assignee === null ? '' : (ship.crewState?.crew.find((x) => x.id === j.assignee)?.name ?? '');
     const where = j.to ? `${j.cell} → ${j.to}` : j.cell;
@@ -345,7 +451,26 @@ function jobsTabHtml(c: CrewMember): string {
   }).join('');
   return `<table class="crew">${prio}</table>
     <div class="sub">Skills</div><table class="crew"><tr><td><b>Skill</b></td><td><b>Level</b></td><td><b>To next</b></td></tr>${skills}</table>
-    <div class="sub">Open jobs</div>${open ? `<table class="crew">${open}</table>` : '<div class="sub">None.</div>'}`;
+    <div class="sub">Open jobs and orders</div>${open || orderRows ? `<table class="crew">${orderRows}${open}</table>` : '<div class="sub">None.</div>'}`;
+}
+
+/** Crew alive on the ship? Without one, changes apply at once: nobody could carry out an order. */
+function crewAlive(): boolean {
+  return ship.crewState?.crew.some(isAlive) ?? false;
+}
+
+/**
+ * A construction change (M5.5). A planned opposite order is cancelled instead (shift over a planned item).
+ * Changes that make no sense do nothing. Otherwise: without a living crew the change happens at once;
+ * with one, it becomes an order for the crew.
+ */
+function construct(mode: OrderMode, what: OrderWhat, key: string): void {
+  const o: Order = { mode, what, key };
+  const opposite = orderId({ mode: mode === 'build' ? 'decon' : 'build', what, key });
+  if (ship.orders.has(opposite)) { ship.removeOrder(opposite); return; }
+  if (orderProblem(ship, o) !== null) return;
+  if (!crewAlive()) { applyOrder(ship, o); return; }
+  ship.addOrder(o);
 }
 
 /** Cancels a job that nobody is working on. */
@@ -428,7 +553,12 @@ canvas.addEventListener('pointerdown', (e) => {
   canvas.setPointerCapture(e.pointerId);
   const p = worldFromEvent(e);
   mouse = p;
-  if (e.button === 1 || e.button === 2 || (e.button === 0 && spaceDown)) {
+  if (relocating && e.button !== 1) {
+    if (e.button === 2) { relocating = null; flashMsg('Relocation cancelled.'); refreshUi(); }
+    else relocateTo(cellAt(p));
+    return;
+  }
+  if (e.button === 1 || e.button === 2) {
     pan = { sx: e.clientX, sy: e.clientY, cx: cam.x, cy: cam.y };
     canvas.classList.add('pan');
     return;
@@ -439,16 +569,17 @@ canvas.addEventListener('pointerdown', (e) => {
     if (crew) {
       selectedCrew = crew.id;
       selectedCell = null;
+      selectedMachine = null;
       refreshUi();
       return;
     }
     const room = roomAtPoint(p);
     selectedCell = room ? cellAt(p) : null;
     selectedCrew = null;
+    selectedMachine = ship.machineAt(cellAt(p))?.anchor ?? null;
     refreshUi();
     return;
   }
-  if (tool === 'relocate') { relocateAction(p); return; }
   if (tool === 'machine' || tool === 'machine-remove') {
     machineAction(p);
     dirty = true;
@@ -457,8 +588,19 @@ canvas.addEventListener('pointerdown', (e) => {
   if (tool === 'grab') {
     const id = nearestChunk(p);
     if (id === null) { flashMsg('No ice chunk within reach here.'); return; }
-    const liters = grabChunkAt(sim, p);
-    flashMsg(`+${liters} L ice in the hangar.`);
+    const chunk = sim.chunks.find((c) => c.id === id)!;
+    const roster = ship.crewState;
+    const cell = nearestFloorCell(chunk.x, chunk.y);
+    if (!roster || !crewAlive() || !cell) {
+      // Nobody to haul it: the ice goes into the hangar at once
+      const liters = grabChunkAt(sim, p);
+      flashMsg(`+${liters} L ice in the hangar.`);
+      afterSimChange();
+      return;
+    }
+    if (roster.jobs.some((j) => j.kind === 'haul' && j.chunk === id)) { flashMsg('A crew member is already hauling that chunk.'); return; }
+    addJob(roster.jobs, { kind: 'haul', cell, to: null, chunk: id });
+    flashMsg(`Haul queued: ${chunk.liters} L ice.`);
     afterSimChange();
     return;
   }
@@ -478,8 +620,8 @@ canvas.addEventListener('pointerdown', (e) => {
     last: p,
     edges: new Set(),
   };
-  if (tool === 'door') ship.setDoor(nearestEdge(p[0], p[1]), true);
-  else if (tool === 'door-remove') ship.setDoor(nearestEdge(p[0], p[1]), false);
+  if (tool === 'door') construct('build', 'door', nearestEdge(p[0], p[1]));
+  else if (tool === 'door-remove') construct('decon', 'door', nearestEdge(p[0], p[1]));
   else if (isCellTool() && shape === 'brush') paintAt(p, remove);
   else if (isWallTool() && shape === 'free') stroke.edges.add(nearestEdge(p[0], p[1]));
   dirty = true;
@@ -535,36 +677,104 @@ canvas.addEventListener('wheel', (e) => {
   updateStatus();
 }, { passive: false });
 
+// Keys: one list of actions (src/ui/keybindings.ts), saved in the browser
+let keyMap: KeyMap = loadKeyMap(localStorage);
+/** Action waiting for a new key in the Controls window, or null */
+let rebinding: string | null = null;
 window.addEventListener('keydown', (e) => {
-  if ((e.target as HTMLElement).tagName === 'INPUT' || (e.target as HTMLElement).tagName === 'SELECT') return;
+  const target = e.target as HTMLElement;
+  if (target.tagName === 'INPUT' || target.tagName === 'SELECT') return;
   const mod = e.metaKey || e.ctrlKey;
   if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return; }
   if (mod && e.key.toLowerCase() === 'y') { e.preventDefault(); redo(); return; }
   if (mod) return;
-  if (e.key === ' ') { spaceDown = true; e.preventDefault(); return; }
-  const t = TOOLS.find((x) => x.key === e.key);
-  if (t) { setTool(t.id); return; }
-  const key = e.key.toLowerCase();
-  if (key === 'b') { setTool('floor'); shape = 'rect'; refreshUi(); return; }
-  if (key === 'r') rotateHovered();
-  else if (key === 'e') cycleHovered();
-  else if (key === 'v') cycleView();
-  else if (key === 'p') togglePause();
-  else if (key === 't') cycleSpeed();
-  else if (key === 'x') breakHull();
-  else if (key === 'c') sealHull();
-  else if (key === 'y') cutCable();
-  else if (e.key === '[') setBrush(BRUSH_SIZES.findIndex((b) => b.id === brushSize) - 1);
-  else if (e.key === ']') setBrush(BRUSH_SIZES.findIndex((b) => b.id === brushSize) + 1);
-  else if (key === 'f') centerShip();
-  else if (e.key === '?') toggleHelp();
-  else if (e.key === 'Escape') { stroke = null; selectedCell = null; selectedCrew = null; $('help').hidden = true; refreshUi(); }
+  if (rebinding !== null) { e.preventDefault(); finishRebind(e.key); return; }
+  if (e.key === 'Escape') { relocating = null; stroke = null; selectedCell = null; selectedCrew = null; $('help').hidden = true; refreshUi(); return; }
+  const id = actionForKey(keyMap, e.key);
+  if (id === undefined) return;
+  if (id === 'pause') e.preventDefault();
+  runAction(id);
 });
-window.addEventListener('keyup', (e) => { if (e.key === ' ') spaceDown = false; });
+
+function runAction(id: string): void {
+  if (id.startsWith('tool.')) { setTool(id.slice(5) as ToolId); return; }
+  switch (id) {
+    case 'pause': togglePause(); return;
+    case 'speed1': setSpeed(0); return;
+    case 'speed3': setSpeed(1); return;
+    case 'speed9': setSpeed(2); return;
+    case 'speed15': setSpeed(3); return;
+    case 'view': cycleView(); return;
+    case 'center': centerShip(); return;
+    case 'help': toggleHelp(); return;
+    case 'rect': setTool('floor'); shape = 'rect'; refreshUi(); return;
+    case 'rotate':
+      if (relocating) relocating = { ...relocating, facing: (relocating.facing + 1) % 8 };
+      else rotateHovered();
+      return;
+    case 'state': cycleHovered(); return;
+    case 'brushDown': setBrush(BRUSH_SIZES.findIndex((b) => b.id === brushSize) - 1); return;
+    case 'brushUp': setBrush(BRUSH_SIZES.findIndex((b) => b.id === brushSize) + 1); return;
+    case 'breach': if (debugOn) breakHull(); return;
+    case 'seal': if (debugOn) sealHull(); return;
+    case 'cutRandom': if (debugOn) cutCable(); return;
+  }
+}
+
+/** Sets the key of the action being rebound. Modifier keys are ignored; Escape cancels. */
+function finishRebind(key: string): void {
+  if (key !== 'Escape' && key.length !== 1) return;
+  const id = rebinding!;
+  rebinding = null;
+  if (key !== 'Escape') {
+    const clash = clashOf(keyMap, id, key);
+    if (clash !== null) {
+      const other = ACTIONS.find((a) => a.id === clash)?.name ?? clash;
+      const swap = window.confirm(`"${keyLabel(normaliseKey(key))}" is used by "${other}".\n\nOK: swap the two keys.\nCancel: "${other}" loses its key.`);
+      assignKey(keyMap, id, key, swap);
+    } else {
+      assignKey(keyMap, id, key, false);
+    }
+    saveKeyMap(keyMap, localStorage);
+  }
+  renderKeySettings();
+  refreshUi();
+}
+
+/** The key list in the Controls window: click a key to change it. */
+function renderKeySettings(): void {
+  const groups = [...new Set(ACTIONS.map((a) => a.group))];
+  $('key-settings').innerHTML = groups.map((g) => `<div class="sub">${g}</div><table class="keys">${
+    ACTIONS.filter((a) => a.group === g).map((a) =>
+      `<tr><td>${a.name}</td><td><button data-rebind="${a.id}">${rebinding === a.id ? 'press a key…' : keyLabel(keyMap[a.id])}</button></td></tr>`,
+    ).join('')
+  }</table>`).join('');
+}
+$('key-settings').addEventListener('click', (e) => {
+  const el = (e.target as HTMLElement).closest<HTMLElement>('[data-rebind]');
+  if (!el) return;
+  rebinding = el.dataset.rebind!;
+  renderKeySettings();
+});
+$('keys-reset').onclick = () => {
+  keyMap = defaultKeyMap();
+  rebinding = null;
+  saveKeyMap(keyMap, localStorage);
+  renderKeySettings();
+  refreshUi();
+};
+
+/** Speed 1×, 3×, 9× or 15×. Picking a speed while paused also starts the simulation. */
+function setSpeed(i: number): void {
+  speedIdx = i;
+  if (paused) togglePause();
+  refreshUi();
+}
+
 
 function breakHull(): void {
   const e = breachRandom(ship, sim);
-  flashMsg(e ? 'Breach in the hull: air is escaping. Repair it with the repair tool (H).' : 'No hull to breach.');
+  flashMsg(e ? 'Breach in the hull: air is escaping. Repair it with the Repair tool.' : 'No hull to breach.');
   afterSimChange();
   dirty = true;
 }
@@ -585,10 +795,6 @@ function cycleView(): void {
   viewMode = VIEWS[(VIEWS.findIndex((v) => v.id === viewMode) + 1) % VIEWS.length].id;
   refreshUi();
 }
-function cycleSpeed(): void {
-  speedIdx = (speedIdx + 1) % SPEEDS.length;
-  refreshUi();
-}
 
 function centerShip(): void {
   if (!ship.floor.size) return;
@@ -606,7 +812,7 @@ function centerShip(): void {
 
 // ---------- Interface ----------
 function setTool(id: ToolId): void {
-  relocateFrom = null;
+  relocating = null;
   tool = id;
   stroke = null;
   refreshUi();
@@ -617,7 +823,17 @@ function setBrush(i: number): void {
 }
 function toggleHelp(): void { $('help').hidden = !$('help').hidden; }
 
-$('tool-list').innerHTML = TOOLS.map((t) => `<button data-tool="${t.id}"><span class="sw" style="background:${t.color}"></span>${t.name}<kbd>${t.key}</kbd></button>`).join('');
+renderKeySettings();
+const TOOL_GROUPS: [string, ToolId[]][] = [
+  ['Structure', ['floor', 'floor-remove', 'wall', 'wall-remove', 'door', 'door-remove']],
+  ['Machines', ['machine', 'machine-remove']],
+  ['Networks', ['cable', 'pipe']],
+  ['Tools', ['select', 'repair', 'grab', 'cut']],
+];
+$('tool-list').innerHTML = TOOL_GROUPS.map(([name, ids]) => `<div class="sub">${name}</div>` + ids.map((id) => {
+  const t = TOOLS.find((x) => x.id === id)!;
+  return `<button data-tool="${t.id}"><span class="sw" style="background:${t.color}"></span>${t.name}<kbd>${keyLabel(keyMap['tool.' + t.id])}</kbd></button>`;
+}).join('')).join('');
 $('brush-list').innerHTML = BRUSH_SIZES.map((b) => `<button data-brush="${b.id}">${b.label}</button>`).join('');
 document.querySelectorAll<HTMLButtonElement>('[data-tool]').forEach((b) => (b.onclick = () => setTool(b.dataset.tool as ToolId)));
 document.querySelectorAll<HTMLButtonElement>('[data-brush]').forEach((b) => (b.onclick = () => setBrush(BRUSH_SIZES.findIndex((x) => x.id === b.dataset.brush))));
@@ -717,11 +933,14 @@ $('crew-panel').addEventListener('change', (e) => {
   const c = sim.crew.find((x) => x.id === selectedCrew);
   if (c) c.priority[el.dataset.prio as JobKind] = Number(el.value);
 });
-$('sim-btn').onclick = togglePause;
-$('speed-btn').onclick = cycleSpeed;
+document.querySelectorAll<HTMLButtonElement>('[data-speed]').forEach((b) => (b.onclick = () => {
+  const v = b.dataset.speed!;
+  if (v === 'pause') togglePause(); else setSpeed(SPEEDS.indexOf(Number(v)));
+}));
 $('view-btn').onclick = cycleView;
 $('breach-btn').onclick = breakHull;
 $('seal-btn').onclick = sealHull;
+$('debug-btn').onclick = toggleDebug;
 $('cut-btn').onclick = cutCable;
 $('help-btn').onclick = toggleHelp;
 $('help-close').onclick = toggleHelp;
@@ -746,8 +965,11 @@ function refreshUi(): void {
   ($('undo') as HTMLButtonElement).disabled = undoStack.length === 0;
   ($('redo') as HTMLButtonElement).disabled = redoStack.length === 0;
   machineSelect.disabled = tool !== 'machine';
-  $('sim-btn').textContent = paused ? '▶ Start' : '❚❚ Pause';
-  $('speed-btn').textContent = `${SPEEDS[speedIdx]}×`;
+  document.querySelectorAll<HTMLButtonElement>('[data-speed]').forEach((b) => {
+    const v = b.dataset.speed!;
+    b.classList.toggle('on', v === 'pause' ? paused : !paused && Number(v) === SPEEDS[speedIdx]);
+    b.title = v === 'pause' ? `Pause (${keyLabel(keyMap.pause)})` : `Speed ${v}× (${keyLabel(keyMap[`speed${v}`])})`;
+  });
   $('view-btn').textContent = `View: ${VIEWS.find((v) => v.id === viewMode)!.name}`;
   renderInfo();
   updateStatus();
@@ -826,6 +1048,10 @@ function describeAction(c: CrewMember): string {
     if (!j) return 'job';
     return `${JOB_NAMES[j.kind]}, ${j.stage === 0 ? 'first' : 'second'} stage`;
   }
+  if (a.kind === 'order') {
+    const o = ship.orders.get(a.id);
+    return o ? `${o.mode === 'build' ? 'building' : 'taking down'} a ${ORDER_NAMES[o.what]}` : 'order';
+  }
   return a.bunk ? 'sleeping in the bunk' : 'sleeping on the floor';
 }
 
@@ -882,6 +1108,7 @@ function renderCrewPanel(): void {
 
 function renderInfo(): void {
   renderCrewPanel();
+  renderCommandBar();
   const rooms = ship.rooms();
   const sel = selectedCell ? ship.roomAt(selectedCell) : undefined;
   const noDoor = rooms.filter((r) => r.doors.length === 0);
@@ -954,16 +1181,75 @@ function updateStatus(): void {
 }
 
 // ---------- Drawing ----------
+/** The view for the map (M5.5, section 3). A view picked by hand wins. In Normal, the air view shows for pipes and
+ * air machines (air wins over power), the power view for cables and power-using machines. */
+function autoView(): ViewMode {
+  if (viewMode !== 'normal') return viewMode;
+  const sel = selectedMachine ? ship.machineAt(selectedMachine) : undefined;
+  if (tool === 'pipe' || (sel && AIR_MACHINES.has(sel.type))) return 'luft';
+  if (tool === 'cable' || (sel && MACHINES[sel.type].base + MACHINES[sel.type].act > 0)) return 'energie';
+  return 'normal';
+}
+const AIR_MACHINES = new Set(['algentank', 'o2auslass']);
+
+/** The floor triangle nearest a point in world units: where the crew comes in to fetch an ice chunk. */
+function nearestFloorCell(x: number, y: number): string {
+  let best = '';
+  let bestD = Infinity;
+  for (const k of ship.floor) {
+    const [cx, cy] = centroid(...parseCell(k));
+    const d = (cx - x) ** 2 + (cy - y) ** 2;
+    if (d < bestD) { bestD = d; best = k; }
+  }
+  return best;
+}
+
+/** Holograms (M5.5, section 5): machines to be built and relocation targets, with the crew's progress. */
+function ghostList(): Ghost[] {
+  const out: Ghost[] = [];
+  for (const j of ship.crewState?.jobs ?? []) {
+    if (!j.machine) continue;
+    if (j.kind === 'build') {
+      out.push({ type: j.machine, cells: machineCells(j.machine, j.cell), facing: j.facing ?? 0, progress: j.assignee === null ? 0 : Math.min(1, j.done / WORK_S.build) });
+    } else if (j.kind === 'relocate' && j.to) {
+      // The target ghost fills up while the machine is being set up there (stage 1)
+      const progress = j.stage === 1 ? Math.min(1, j.done / WORK_S.relocate) : 0;
+      out.push({ type: j.machine, cells: machineCells(j.machine, j.to), facing: j.facing ?? 0, progress });
+    }
+  }
+  return out;
+}
+
+/** Debug tools (breach, seal, cut cable) are hidden unless the debug toggle is on (M5.5, open point 2). */
+const DEBUG_KEY = 'raumschiff-dreieck:debug';
+let debugOn = localStorage.getItem(DEBUG_KEY) === '1';
+function applyDebug(): void {
+  for (const id of ['breach-btn', 'seal-btn', 'cut-btn']) $(id).hidden = !debugOn;
+  document.querySelectorAll<HTMLElement>('[data-tool="cut"]').forEach((b) => { b.hidden = !debugOn; });
+  $('debug-btn').textContent = `Debug: ${debugOn ? 'on' : 'off'}`;
+  if (!debugOn && tool === 'cut') setTool('select');
+}
+function toggleDebug(): void {
+  debugOn = !debugOn;
+  localStorage.setItem(DEBUG_KEY, debugOn ? '1' : '0');
+  applyDebug();
+  flashMsg(debugOn ? 'Debug tools shown.' : 'Debug tools hidden.');
+}
+
 function overlay(): Overlay {
   const ov: Overlay = {
     brushCells: [], brushMode: 'add', edgePreview: [], edgeMode: 'wall', latticeMarker: null,
     hoverRoom: null, selectedRoom: null, machinePreview: null,
-    mode: viewMode,
+    mode: autoView(),
     powered: lastReport?.powered ?? NO_SET,
     unpowered: lastReport?.unpowered ?? NO_SET,
     air: (c) => sim.air[c] ?? 100,
     issues: lastReport?.issues ?? new Map(),
     breaches: sim.breaches,
+    orders: [...ship.orders.values()],
+    ghosts: ghostList(),
+    simTime: sim.time,
+    relocations: relocationMarks(),
     chunks: sim.chunks,
     crew: sim.crew.filter(isAlive).map((c) => ({ id: c.id, cell: c.cell, state: c.state })),
     corpses: sim.corpses.map((k) => ({ cell: k.cell })),
@@ -984,7 +1270,11 @@ function overlay(): Overlay {
     return ov;
   }
 
-  if (tool === 'select') {
+  if (relocating) {
+    const m = ship.machineAt(relocating.from);
+    const anchor = cellAt(mouse);
+    if (m) ov.machinePreview = { cells: machineCells(m.type, anchor), ok: ship.machineProblem(anchor, m.type) === null && reservedProblem(anchor, m.type) === null };
+  } else if (tool === 'select') {
     ov.hoverRoom = roomAtPoint(mouse);
   } else if (tool === 'machine') {
     const anchor = cellAt(mouse);
@@ -1035,6 +1325,11 @@ function frame(): void {
     renderInfo();
     dirty = true;
   }
+  // Moving parts (machines, crew, ice) animate on the sim clock: redraw about 30 times a second while it runs
+  if (!paused && now - lastAnimDraw >= 1000 / 30 && (ship.machines.size || sim.chunks.length || ship.crewState?.crew.length)) {
+    dirty = true;
+    lastAnimDraw = now;
+  }
   if (dirty) {
     renderer.draw(ship, cam, overlay());
     dirty = false;
@@ -1051,3 +1346,6 @@ onResize();
 centerShip();
 refreshUi();
 requestAnimationFrame(frame);
+
+// Set the debug tools once every declaration above has run
+applyDebug();
