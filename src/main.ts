@@ -8,7 +8,8 @@ import { MACHINE_STATES, MACHINES, machineCells } from './sim/machines';
 import { type MachineInst, type Room, Ship, type ShipData } from './sim/ship';
 import { BRUSH_SIZES, boundaryEdges, brushCells, type BrushSize, DEFAULT_OPTS, edgesToCells, SHAPE_GROUPS, SHAPES, type ShapeKind, type ShapeOpts, type ShapeTarget, shapeTarget } from './sim/shapes';
 import { breachRandom, createSim, cutRandomCable, DT, grabChunkAt, type Report, repairBreachAt, sealBreaches, type SimState, stateLabel, stepSim } from './sim/world';
-import { isAlive } from './sim/crew';
+import { isAlive, type CrewMember } from './sim/crew';
+import { capacities, efficiency, immunity, PARTS } from './sim/body';
 import { type Camera, type Overlay, Renderer, type ViewMode } from './view/renderer';
 import './style.css';
 
@@ -324,8 +325,16 @@ canvas.addEventListener('pointerdown', (e) => {
   }
   if (e.button !== 0) return;
   if (tool === 'select') {
+    const crew = crewAt(p);
+    if (crew) {
+      selectedCrew = crew.id;
+      selectedCell = null;
+      refreshUi();
+      return;
+    }
     const room = roomAtPoint(p);
     selectedCell = room ? cellAt(p) : null;
+    selectedCrew = null;
     refreshUi();
     return;
   }
@@ -438,7 +447,7 @@ window.addEventListener('keydown', (e) => {
   else if (e.key === ']') setBrush(BRUSH_SIZES.findIndex((b) => b.id === brushSize) + 1);
   else if (key === 'f') centerShip();
   else if (e.key === '?') toggleHelp();
-  else if (e.key === 'Escape') { stroke = null; selectedCell = null; $('help').hidden = true; refreshUi(); }
+  else if (e.key === 'Escape') { stroke = null; selectedCell = null; selectedCrew = null; $('help').hidden = true; refreshUi(); }
 });
 window.addEventListener('keyup', (e) => { if (e.key === ' ') spaceDown = false; });
 
@@ -581,6 +590,14 @@ $('import').onclick = () => $('file').click();
     alert(`Import failed: ${(err as Error).message}`);
   }
 };
+// Crew panel: tabs and close button (one listener, so it survives the panel being redrawn)
+$('crew-panel').addEventListener('click', (e) => {
+  const el = (e.target as HTMLElement).closest<HTMLElement>('[data-tab],[data-close]');
+  if (!el) return;
+  if (el.dataset.close !== undefined) { selectedCrew = null; refreshUi(); return; }
+  crewTab = el.dataset.tab as typeof crewTab;
+  renderCrewPanel();
+});
 $('sim-btn').onclick = togglePause;
 $('speed-btn').onclick = cycleSpeed;
 $('view-btn').onclick = cycleView;
@@ -647,7 +664,93 @@ function simHtml(): string {
     </table>${crewRows || corpseRows ? `<table class="crew"><tr><td><b>Name</b></td><td><b>State</b></td><td><b>Food · water · rest</b></td><td><b>Conditions</b></td></tr>${crewRows}${corpseRows}</table>` : ''}${shown}${more}`;
 }
 
+// ---------- Crew panel ----------
+/** The crew member the crew panel shows (by crew id), or null when the panel is closed */
+let selectedCrew: number | null = null;
+let crewTab: 'physiology' | 'needs' = 'needs';
+
+/** The living crew member under point p (within 0.6 squares of their triangle), if any. */
+function crewAt(p: Pt): CrewMember | undefined {
+  let best: CrewMember | undefined;
+  let bestD = 0.6;
+  for (const c of sim.crew) {
+    if (!isAlive(c)) continue;
+    const [x, y] = centroid(...parseCell(c.cell));
+    const d = Math.hypot(x - p[0], y - p[1]);
+    if (d < bestD) { bestD = d; best = c; }
+  }
+  return best;
+}
+
+const partName = (id: string): string => {
+  const s = id.replace(/_l$/, ' (left)').replace(/_r$/, ' (right)').replace(/_/g, ' ');
+  return s.charAt(0).toUpperCase() + s.slice(1);
+};
+const pct = (x: number): string => `${Math.round(Math.max(0, Math.min(1, x)) * 100)} %`;
+
+function describeAction(c: CrewMember): string {
+  if (c.state === 'dead') return 'dead';
+  if (c.state === 'unconscious') return 'unconscious';
+  const a = c.action;
+  if (!a) return 'idle';
+  if (a.kind === 'walk') return a.goal === 'bunk' ? 'walking to the bunk' : 'walking to breathable air';
+  if (a.kind === 'eat') return 'eating';
+  if (a.kind === 'drink') return 'drinking';
+  return a.bunk ? 'sleeping in the bunk' : 'sleeping on the floor';
+}
+
+function crewTabHtml(c: CrewMember): string {
+  if (crewTab === 'physiology') {
+    const cap = capacities(c.body);
+    const caps: [string, number][] = [
+      ['Moving', cap.moving], ['Manipulation', cap.manipulation], ['Breathing', cap.breathing],
+      ['Sight', cap.sight], ['Hearing', cap.hearing], ['Eating', cap.eating], ['Talking', cap.talking],
+      ['Digestion', cap.digestion], ['Blood pumping', cap.bloodPumping], ['Blood filtration', cap.bloodFiltration],
+      ['Consciousness', cap.consciousness], ['Immunity', immunity(c.body)],
+    ];
+    const capRows = caps.map(([n, v]) => `<tr><td>${n}</td><td>${pct(v)}</td></tr>`).join('');
+    const partRows = PARTS.map((p) => {
+      const e = efficiency(c.body, p.id);
+      const cls = e === 0 ? 'lost' : e < 1 ? 'hurt' : '';
+      return `<tr class="${cls}"><td>${partName(p.id)}${p.vital ? ' ♥' : ''}</td><td>${pct(e)}</td></tr>`;
+    }).join('');
+    return `<table>${capRows}</table><h3>Body parts</h3><table>${partRows}</table>
+      <p>♥ = vital part: losing it is death.</p>`;
+  }
+  const bar = (label: string, v: number) =>
+    `<div class="bar"><span>${label}</span><div class="track"><i style="width:${Math.round(v * 100)}%"></i></div><b>${pct(v)}</b></div>`;
+  const conds = c.conditions.length
+    ? c.conditions.map((x) => `<tr><td>${CONDITION_NAMES[x.id] ?? x.id}</td><td>${pct(x.severity)}</td></tr>`).join('')
+    : '<tr><td colspan="2">none</td></tr>';
+  const room = ship.roomAt(c.cell)?.type ?? '—';
+  return `${bar('Food', c.food)}${bar('Water', c.water)}${bar('Rest', c.rest)}
+    <h3>Now</h3>
+    <table>
+      <tr><td>Doing</td><td>${describeAction(c)}</td></tr>
+      <tr><td>Room</td><td>${room}</td></tr>
+      <tr><td>Bunk</td><td>${c.bunk ? 'yes' : 'none'}</td></tr>
+    </table>
+    <h3>Conditions</h3>
+    <table>${conds}</table>`;
+}
+
+function renderCrewPanel(): void {
+  const panel = $('crew-panel');
+  const c = selectedCrew === null ? undefined : sim.crew.find((x) => x.id === selectedCrew);
+  if (selectedCrew !== null && !c) selectedCrew = null;
+  panel.hidden = !c;
+  if (!c) return;
+  const tab = (id: 'physiology' | 'needs', label: string) =>
+    `<button data-tab="${id}" class="${crewTab === id ? 'on' : ''}">${label}</button>`;
+  const state = c.state === 'dead' ? 'Dead' : (STATE_NAMES[c.state] ?? c.state);
+  panel.innerHTML = `<div class="tabs">${tab('physiology', 'Physiology')}${tab('needs', 'Needs')}<button data-close class="close" title="Close">×</button></div>
+    <div class="name">${c.name}</div>
+    <div class="sub">${state}</div>
+    ${crewTabHtml(c)}`;
+}
+
 function renderInfo(): void {
+  renderCrewPanel();
   const rooms = ship.rooms();
   const sel = selectedCell ? ship.roomAt(selectedCell) : undefined;
   const noDoor = rooms.filter((r) => r.doors.length === 0);
@@ -731,9 +834,10 @@ function overlay(): Overlay {
     issues: lastReport?.issues ?? new Map(),
     breaches: sim.breaches,
     chunks: sim.chunks,
-    crew: sim.crew.filter(isAlive).map((c) => ({ cell: c.cell, state: c.state })),
+    crew: sim.crew.filter(isAlive).map((c) => ({ id: c.id, cell: c.cell, state: c.state })),
     corpses: sim.corpses.map((k) => ({ cell: k.cell })),
     highlightChunk: null,
+    highlightCrew: selectedCrew,
   };
   if (selectedCell) ov.selectedRoom = ship.roomAt(selectedCell) ?? null;
   if (tool === 'grab' && mouse) ov.highlightChunk = nearestChunk(mouse);

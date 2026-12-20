@@ -41,9 +41,11 @@ export interface Overlay {
   /** Ice chunks in reach */
   chunks: { id: number; x: number; y: number; liters: number }[];
   /** Living crew: the triangle each one stands on and their state */
-  crew: { cell: string; state: string }[];
+  crew: { id: number; cell: string; state: string }[];
   /** Corpses: the triangle where each one died */
   corpses: { cell: string }[];
+  /** Crew member shown in the crew panel (ringed on the map) */
+  highlightCrew: number | null;
   /** Chunk under the pointer while grabbing */
   highlightChunk: number | null;
 }
@@ -234,6 +236,13 @@ export class Renderer {
       ctx.lineWidth = px * 2;
       ctx.strokeStyle = 'rgba(0,0,0,.7)';
       ctx.stroke();
+      if (c.id === ov.highlightCrew) {
+        ctx.beginPath();
+        ctx.arc(x, y, 0.27, 0, 7);
+        ctx.lineWidth = px * 3;
+        ctx.strokeStyle = '#ffffff';
+        ctx.stroke();
+      }
     }
 
     // Ice chunks drifting outside the hull
