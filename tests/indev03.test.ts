@@ -60,7 +60,7 @@ describe('M2: rotation and states', () => {
     s.setState(K(30, 2, 0), 'aus');
     s.setFacing(K(30, 2, 0), 2);
     const data = JSON.parse(JSON.stringify(s.toJSON())) as ShipData;
-    expect(data.version).toBe(6);
+    expect(data.version).toBe(7);
     const back = Ship.fromJSON(data);
     expect(back.machineAt(K(30, 2, 0))!.state).toBe('aus');
     expect(back.machineAt(K(30, 2, 0))!.facing).toBe(2);
@@ -140,15 +140,22 @@ describe('M3: power', () => {
   });
 });
 
+/** Nine bunks in row j: the crew lives on the ship and uses air, water and food (crew only exists on bunks). */
+function crewBunks(s: Ship, j: number): void {
+  for (let i = 0; i < 9; i++) expect(s.placeMachine(K(i, j, 0), 'koje')).toBe(true);
+}
+
 describe('M4: air, water, food', () => {
   it('algae with power and an outlet produce oxygen; without algae the air drops', () => {
     const none = patch();
+    crewBunks(none, 0);
     const simNone = createSim(none);
     for (const k of Object.keys(simNone.air)) simNone.air[k] = 50;
     run(none, simNone, 600); // one day
     const avgNone = Object.values(simNone.air).reduce((a, b) => a + b, 0) / Object.keys(simNone.air).length;
 
     const some = patch();
+    crewBunks(some, 0);
     expect(some.placeMachine(K(10, 2, 0), 'reaktor')).toBe(true);
     expect(some.placeMachine(K(27, 2, 0), 'kuehler')).toBe(true);
     for (const c of [40, 46, 52, 58]) expect(some.placeMachine(K(c, 2, 0), 'algentank')).toBe(true);
@@ -165,6 +172,7 @@ describe('M4: air, water, food', () => {
   it('water recycling saves water', () => {
     const scenario = (withRecycler: boolean) => {
       const s = patch();
+      crewBunks(s, 0);
       expect(s.placeMachine(K(10, 2, 0), 'reaktor')).toBe(true);
       expect(s.placeMachine(K(27, 2, 0), 'kuehler')).toBe(true);
       if (withRecycler) {

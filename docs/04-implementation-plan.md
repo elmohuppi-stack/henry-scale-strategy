@@ -37,7 +37,7 @@ mockups/      Visual drafts
 | Indev 0.2 | M2 part 1: area tool, machines with room types, save format v2 | ✅ |
 | Indev 0.3 | M2 rest (rotation, cooling loop, sizes checked), M3 complete, M4 complete without crew | ✅ |
 | Indev 0.4 | remaining points from M3 and M4, brush shapes, problem view | ✅ implemented, balance to be checked in play |
-| M5 | Crew | not yet designed (team ideas pending) |
+| M5 | Crew, in three phases (M5a, M5b, M5c): see [05-crew-plan.md](05-crew-plan.md) | M5a done; M5b and M5c not started |
 
 **Deviation from the plan:** Originally M3 was meant to be finished only in 0.4. In 0.3, M3 and M4 were implemented in one go because the tests were green. What exactly is in 0.3 is described in the change log in [README.md](../README.md).
 

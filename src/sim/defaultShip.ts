@@ -34,7 +34,7 @@ const ROOM_MACHINES: [string, string, number][] = [
   ['R', 'reaktor', 1],
   ['R', 'kuehler', 1],
   ['E', 'triebwerk', 2],
-  ['Q', 'koje', 5],
+  ['Q', 'koje', 9],
   ['M', 'med', 2],
   ['L', 'labor', 3],
   ['W', 'geschuetz', 2],

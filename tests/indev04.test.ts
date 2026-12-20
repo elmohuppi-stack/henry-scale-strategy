@@ -30,6 +30,11 @@ function cutSquare(s: Ship, i: number, j: number, cut: boolean): void {
 }
 
 /** Lcg: deterministic random numbers for the tests */
+/** Nine bunks in row j: the crew lives on the ship and uses air, water and food (crew only exists on bunks). */
+function crewBunks(s: Ship, j: number): void {
+  for (let i = 0; i < 9; i++) expect(s.placeMachine(K(i, j, 0), 'koje')).toBe(true);
+}
+
 function lcg(seed: number): () => number {
   let x = seed;
   return () => {
@@ -172,17 +177,20 @@ describe('biomass, food and wastewater', () => {
 
   it('without a recycler the wastewater piles up; with one it is processed', () => {
     const none = patch(60, 3);
+    crewBunks(none, 0);
     none.placeMachine(K(10, 1, 0), 'reaktor');
     none.placeMachine(K(14, 1, 0), 'kuehler');
     const simNone = createSim(none);
-    const repNone = run(none, simNone, 600);
+    // two game days: the crew drinks when thirsty, so the wastewater builds up over time
+    const repNone = run(none, simNone, 1200);
 
     const with_ = patch(60, 3);
+    crewBunks(with_, 0);
     with_.placeMachine(K(10, 1, 0), 'reaktor');
     with_.placeMachine(K(14, 1, 0), 'kuehler');
     with_.placeMachine(K(40, 1, 0), 'aufbereiter');
     const simWith = createSim(with_);
-    const repWith = run(with_, simWith, 600);
+    const repWith = run(with_, simWith, 1200);
 
     expect(repNone.wastewater).toBeGreaterThan(20);
     expect(repWith.wastewater).toBeLessThan(repNone.wastewater);
@@ -256,13 +264,13 @@ describe('breaches', () => {
   });
 });
 
-describe('save format 6', () => {
+describe('save format 7', () => {
   it('saves outlets and cut cables, and loads version 4 and 5 files', () => {
     const s = patch(10, 1);
     expect(s.placeMachine(K(2, 0, 0), 'o2auslass')).toBe(true);
     s.setCableBroken(K(3, 0, 1), true);
     const data = JSON.parse(JSON.stringify(s.toJSON())) as ShipData;
-    expect(data.version).toBe(6);
+    expect(data.version).toBe(7);
     const back = Ship.fromJSON(data);
     expect(back.machineAt(K(2, 0, 0))?.type).toBe('o2auslass');
     expect(back.brokenCables.has(K(3, 0, 1))).toBe(true);

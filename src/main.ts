@@ -8,6 +8,7 @@ import { MACHINE_STATES, MACHINES, machineCells } from './sim/machines';
 import { type MachineInst, type Room, Ship, type ShipData } from './sim/ship';
 import { BRUSH_SIZES, boundaryEdges, brushCells, type BrushSize, DEFAULT_OPTS, edgesToCells, SHAPE_GROUPS, SHAPES, type ShapeKind, type ShapeOpts, type ShapeTarget, shapeTarget } from './sim/shapes';
 import { breachRandom, createSim, cutRandomCable, DT, grabChunkAt, type Report, repairBreachAt, sealBreaches, type SimState, stateLabel, stepSim } from './sim/world';
+import { isAlive } from './sim/crew';
 import { type Camera, type Overlay, Renderer, type ViewMode } from './view/renderer';
 import './style.css';
 
@@ -138,7 +139,9 @@ function undo(): void {
   const prev = undoStack.pop();
   if (!prev) return;
   redoStack.push(ship.toJSON());
+  const roster = ship.crewState; // undo rewinds the build, not the crew
   ship = Ship.fromJSON(prev);
+  ship.crewState = roster;
   store();
   refreshUi();
 }
@@ -146,7 +149,9 @@ function redo(): void {
   const next = redoStack.pop();
   if (!next) return;
   undoStack.push(ship.toJSON());
+  const roster = ship.crewState; // redo rewinds the build, not the crew
   ship = Ship.fromJSON(next);
+  ship.crewState = roster;
   store();
   refreshUi();
 }
@@ -160,6 +165,9 @@ function previewReport(): Report {
     charge: { ...sim.charge },
     breaches: [...sim.breaches],
     chunks: sim.chunks.map((c) => ({ ...c })),
+    // the crew is changed by a step, so the preview works on copies
+    crew: sim.crew.map((c) => structuredClone(c)),
+    corpses: sim.corpses.map((k) => ({ ...k })),
     nextChunkAt: Infinity, // a preview never spawns chunks
   }, DT);
 }
@@ -610,15 +618,24 @@ function refreshUi(): void {
   dirty = true;
 }
 
+const STATE_NAMES: Record<string, string> = { awake: 'awake', asleep: 'asleep', unconscious: 'unconscious' };
+const CONDITION_NAMES: Record<string, string> = {
+  malnourished: 'malnourished', dehydrated: 'dehydrated', hypoxia: 'hypoxia', sleepDeprived: 'sleep deprived',
+};
+
 function simHtml(): string {
   const r = lastReport;
   if (!r) return '';
   const days = (d: number) => (Number.isFinite(d) ? `${d.toFixed(0)} days` : 'unlimited');
   const shown = r.warnings.slice(0, 8).map((w) => `<div class="warn">⚠ ${w}</div>`).join('');
   const more = r.warnings.length > 8 ? `<div class="warn">… ${r.warnings.length - 8} more</div>` : '';
+  const pct = (x: number) => `${Math.round(x * 100)} %`;
+  const crewRows = r.crewInfo.map((c) => `<tr><td>${c.name}</td><td>${STATE_NAMES[c.state] ?? c.state}</td><td>${pct(c.food)} · ${pct(c.water)} · ${pct(c.rest)}</td><td>${c.conditions.map((k) => CONDITION_NAMES[k] ?? k).join(', ')}</td></tr>`).join('');
+  const corpseRows = r.corpseInfo.map((k) => `<tr><td>${k.name}</td><td colspan="3">corpse · ${k.decay}</td></tr>`).join('');
   return `<hr class="sep-line">
     <h3>Simulation · Day ${r.day}</h3>
     <table>
+      <tr><td>Crew</td><td>${r.crew} alive${r.corpses ? ` · ${r.corpses} corpse(s)` : ''}</td></tr>
       <tr><td>Power</td><td>${r.supplyMW.toFixed(0)} / ${r.demandMW.toFixed(0)} MW</td></tr>
       <tr><td>Air avg</td><td>${r.avgAir.toFixed(0)} %</td></tr>
       <tr><td>Water</td><td>${r.water.toFixed(0)} L · ${days(r.waterDays)}</td></tr>
@@ -627,7 +644,7 @@ function simHtml(): string {
       <tr><td>Biomass</td><td>${r.biomass.toFixed(0)}</td></tr>
       <tr><td>Food</td><td>${r.food.toFixed(0)} · ${days(r.foodDays)}</td></tr>
       <tr><td>Ice chunks in reach</td><td>${r.chunks}</td></tr>
-    </table>${shown}${more}`;
+    </table>${crewRows || corpseRows ? `<table class="crew"><tr><td><b>Name</b></td><td><b>State</b></td><td><b>Food · water · rest</b></td><td><b>Conditions</b></td></tr>${crewRows}${corpseRows}</table>` : ''}${shown}${more}`;
 }
 
 function renderInfo(): void {
@@ -714,6 +731,8 @@ function overlay(): Overlay {
     issues: lastReport?.issues ?? new Map(),
     breaches: sim.breaches,
     chunks: sim.chunks,
+    crew: sim.crew.filter(isAlive).map((c) => ({ cell: c.cell, state: c.state })),
+    corpses: sim.corpses.map((k) => ({ cell: k.cell })),
     highlightChunk: null,
   };
   if (selectedCell) ov.selectedRoom = ship.roomAt(selectedCell) ?? null;
