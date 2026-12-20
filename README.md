@@ -1,4 +1,4 @@
-# Spaceship game on a square grid (working title open)
+# Scale: a spaceship game on a square grid
 
 A build-and-survival game seen from above. You build a spaceship out of **square cells, each split into four triangular floor cells**, distribute energy, keep the life-support cycle running, and let your crew operate the ship. The style is inspired by *RimWorld* and *Prison Architect*: straight walls at 0°, 45°, 90° and 135° and a semi-realistic space background.
 
@@ -12,18 +12,21 @@ A build-and-survival game seen from above. You build a spaceship out of **square
 - **Systems can be moved:** The crew dismantles, carries and reassembles them, as long as everything stays connected to the ship (power, air, paths).
 - **Energy:** Base load for everything, extra load when in use, priorities when power is short.
 - **Life support as a cycle:** Ice → water → algae (O₂) and food → crew → recycling → back. Recycling does not recover everything, so ice must keep coming in regularly.
-- **Air:** Pipes bring O₂ to vents, every room has an air value, bulkheads close when the hull is breached.
+- **Air:** Pipes bring O₂ to oxygen outlets, every room has an air value, bulkheads close when the hull is breached.
 - **Control the crew indirectly:** through orders and priorities.
 
 ## Ship first
 The first phase is **only about the ship**. Star system, asteroid mining, enemies, research and a game goal come once the ship works well as a system. Until then, ice comes from a simple placeholder: a starting supply and occasional ice chunks within reach.
 
 ## Status
+**Indev 0.4:** Brush shapes (lines, rectangles, grids, checkerboards, circles, ellipses, arcs), cut and repairable cables, oxygen outlets fed by pipes, connectors laid only where machines need them, biomass and wastewater in the cycle, repairable hull breaches, ice chunks that drift within reach and have to be grabbed, and a Problems view that explains why a machine does not work. The numbers are balanced against a 30-day run of the example ship in the tests. Playtesting is still open.
+
 **Indev 0.3:** Build the ship (floor, walls, doors, rooms), machines with rotation and state (Off, Standby, Active), cables and pipes. Simulation with a power grid (reactor with cooling loop, battery, shutdown by priority), oxygen via algae tanks, air with bulkheads and leaks, water and food. No crew yet, no sickbay, no events.
 
 The numbers (output, consumption, air production) are placeholders for trying things out.
 
 ### Change log
+- **Indev 0.4:** Shapes for the paint tools (freeform, L-shaped and parallel lines, straight lines; rectangles, fixed-size rectangles, rounded rectangles, grids, inverse grids, checkerboards; circles, fixed-size ellipses, arcs). Freeform brush with Mini (one triangle), Regular (one square) and Large sizes (`[` and `]`). Walls use the outline of area shapes. Cut cables (`J`, random with `Y`) and repair (`H`, a breach or a cut cable). Oxygen outlets are machines (one square). Algae tanks feed oxygen only into the powered outlets they are piped to, and each outlet releases it into its room. Connectors are no longer everywhere: the example ship has cables from the reactor to every machine and pipes from the algae tanks to every outlet, each as one path, so a cut cable can cut off the machines behind it. Biomass from algae feeds the hydroponic beds; crew wastewater is recycled at 85 % per recycler. Ice chunks drift within reach and are grabbed with `G`. The Problems view (`V`) colors machines by issue and the status bar gives the reason. The top bar's height sets where the side panels start. Save format v6; v4 and v5 files still load (v5 vents become oxygen outlets). Tests: two new files (`shapes`, `indev04`), and older tests updated for the new rules (save version, oxygen needs an outlet).
 - **Indev 0.3:** Rotate machines (`R`, only the facing changes) and switch them (`E`). Cables (`K`) and pipes (`L`). Simulation with start/pause (`P`), speed (`T`), views Normal/Power/Air (`V`), create leaks (`X`) and seal them (`C`). The reactor needs a cooling loop in its room. Shutdown by priority, battery, oxygen, bulkheads, water and food cycle. The example ship has cables and pipes. Save format v4 (square grid); older save files (triangle grid) are not loaded and the example ship is used instead. 39 tests.
 - **Indev 0.2:** Area tool (`B`), machines with room types, save format v2.
 - **Indev 0.1:** Grid, floor, walls, doors, saving as JSON.

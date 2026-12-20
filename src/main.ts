@@ -1,38 +1,64 @@
-// Indev 0.3: build the ship (floor, walls, doors, machines, cables, pipes), rotate and switch machines,
-// simulation with power, oxygen, water and food, power and air views.
-// Grid: squares, each split into four triangles (floor cells). See sim/grid.ts.
+// Indev 0.4: build the ship (floor, walls, doors, machines, cables, pipes), shapes for the paint tools,
+// simulation with power, oxygen, water, wastewater, biomass and food, ice chunks, repairs and problem views.
+// Grid: squares, each split into four triangles (see sim/grid.ts).
 
 import { createDefaultShip, defaultShipCenter } from './sim/defaultShip';
-import { cellKey, centroid, edgeWorld, FIELD_AREA_M2, type Lattice, nearestEdge, nearestLattice, parseCell, pointToCell, type Pt, straightLine } from './sim/grid';
+import { cellKey, centroid, edgeWorld, FIELD_AREA_M2, nearestEdge, nearestLattice, parseCell, pointToCell, type Pt } from './sim/grid';
 import { MACHINE_STATES, MACHINES, machineCells } from './sim/machines';
 import { type MachineInst, type Room, Ship, type ShipData } from './sim/ship';
-import { breachRandom, createSim, DT, type Report, sealBreaches, type SimState, stateLabel, stepSim } from './sim/world';
+import { BRUSH_SIZES, boundaryEdges, brushCells, type BrushSize, DEFAULT_OPTS, edgesToCells, SHAPE_GROUPS, SHAPES, type ShapeKind, type ShapeOpts, type ShapeTarget, shapeTarget } from './sim/shapes';
+import { breachRandom, createSim, cutRandomCable, DT, grabChunkAt, type Report, repairBreachAt, sealBreaches, type SimState, stateLabel, stepSim } from './sim/world';
 import { type Camera, type Overlay, Renderer, type ViewMode } from './view/renderer';
 import './style.css';
 
-type ToolId = 'select' | 'floor' | 'floor-remove' | 'area' | 'wall' | 'wall-remove' | 'door' | 'door-remove' | 'machine' | 'machine-remove' | 'cable' | 'pipe';
+type ToolId =
+  | 'select' | 'floor' | 'floor-remove' | 'wall' | 'wall-remove' | 'door' | 'door-remove'
+  | 'machine' | 'machine-remove' | 'cable' | 'pipe' | 'cut' | 'repair' | 'grab';
 interface Tool { id: ToolId; name: string; key: string; color: string; hint: string }
 
 const TOOLS: Tool[] = [
   { id: 'select', name: 'Select', key: '1', color: '#4fd1ff', hint: 'Click a room to show its data.' },
-  { id: 'floor', name: 'Place floor', key: '2', color: '#5fe08a', hint: 'Drag to paint floor triangles. The hull forms automatically.' },
-  { id: 'floor-remove', name: 'Remove floor', key: '3', color: '#ff5d5d', hint: 'Drag to remove floor triangles together with the walls, doors, machines, cables and pipes on them.' },
-  { id: 'wall', name: 'Draw wall', key: '4', color: '#a0dcff', hint: 'Start at a lattice point and drag: straight wall at 0°, 45°, 90° or 135°. Click = one edge.' },
-  { id: 'wall-remove', name: 'Remove wall', key: '5', color: '#ff8a6d', hint: 'Like Draw wall, but removes walls and doors along the line.' },
+  { id: 'floor', name: 'Place floor', key: '2', color: '#5fe08a', hint: 'Paint floor with the shape below. Shift removes. The hull forms automatically.' },
+  { id: 'floor-remove', name: 'Remove floor', key: '3', color: '#ff5d5d', hint: 'Removes floor with the shape below, together with walls, doors, machines, cables and pipes on it.' },
+  { id: 'wall', name: 'Draw wall', key: '4', color: '#a0dcff', hint: 'Walls on edges between two floor cells. Lines or outlines of the shape below. Shift removes.' },
+  { id: 'wall-remove', name: 'Remove wall', key: '5', color: '#ff8a6d', hint: 'Removes walls and doors on the edges of the shape below.' },
   { id: 'door', name: 'Place door', key: '6', color: '#e0b13a', hint: 'Click an interior edge to place a door (replaces the wall).' },
   { id: 'door-remove', name: 'Remove door', key: '7', color: '#ff8a6d', hint: 'Click a door to remove it. An open edge remains.' },
-  { id: 'area', name: 'Fill area', key: 'b', color: '#5fe08a', hint: 'Drag to fill a rectangle with floor. Shift+drag removes it.' },
   { id: 'machine', name: 'Place machine', key: '8', color: '#ffb86b', hint: 'Click to place the machine selected below. Green = fits, red = not possible.' },
   { id: 'machine-remove', name: 'Remove machine', key: '9', color: '#ff8a6d', hint: 'Click to remove the machine under the pointer.' },
-  { id: 'cable', name: 'Lay cable', key: 'k', color: '#ffd24d', hint: 'Paints cables on floor triangles. Power only flows through cables. Shift removes.' },
-  { id: 'pipe', name: 'Lay pipe', key: 'l', color: '#7fe6ff', hint: 'Paints pipes that carry oxygen from the algae tanks. Shift removes.' },
+  { id: 'cable', name: 'Lay cable', key: 'k', color: '#ffd24d', hint: 'Cables carry power. A cut cable carries nothing. Shift removes.' },
+  { id: 'pipe', name: 'Lay pipe', key: 'l', color: '#7fe6ff', hint: 'Pipes carry oxygen from the algae tanks to the oxygen outlets. Shift removes.' },
+  { id: 'cut', name: 'Cut cable', key: 'j', color: '#ff3b3b', hint: 'Cuts the cables under the shape below, to test the grid. Shift repairs.' },
+  { id: 'repair', name: 'Repair', key: 'h', color: '#9fe0ff', hint: 'Click a breach in the hull to seal it, or paint over cut cables to repair them.' },
+  { id: 'grab', name: 'Grab ice', key: 'g', color: '#bfe9ff', hint: 'Click an ice chunk within reach to take its ice into the hangar.' },
 ];
-/** Brush radius in squares */
-const BRUSHES = [{ label: '1', r: 0 }, { label: 'S', r: 1 }, { label: 'M', r: 2.2 }, { label: 'L', r: 4 }];
+/** Tools that paint triangles (floor, cables, pipes, cut, repair) and tools that paint walls */
+const CELL_TOOLS: ToolId[] = ['floor', 'floor-remove', 'cable', 'pipe', 'cut', 'repair'];
+const WALL_TOOLS: ToolId[] = ['wall', 'wall-remove'];
+const VIEWS: { id: ViewMode; name: string }[] = [
+  { id: 'normal', name: 'Normal' },
+  { id: 'energie', name: 'Power' },
+  { id: 'luft', name: 'Air' },
+  { id: 'probleme', name: 'Problems' },
+];
 const SPEEDS = [1, 4, 10];
-const VIEWS: { id: ViewMode; name: string }[] = [{ id: 'normal', name: 'Normal' }, { id: 'energie', name: 'Power' }, { id: 'luft', name: 'Air' }];
 const STORAGE_KEY = 'raumschiff-dreieck:schiff';
 const NO_SET = new Set<string>();
+
+/** Options that each shape shows in the panel */
+type OptKey = keyof ShapeOpts;
+interface OptField { key: OptKey; label: string; min?: number; max?: number; step?: number; options?: [string, string][] }
+const OPT_FIELDS: Partial<Record<ShapeKind, OptField[]>> = {
+  rounded: [{ key: 'radius', label: 'Corner radius (0 = square)', min: 0, max: 6, step: 0.5 }],
+  rectfix: [{ key: 'width', label: 'Width (squares)', min: 1, max: 40, step: 1 }, { key: 'height', label: 'Height (squares)', min: 1, max: 40, step: 1 }],
+  ellfix: [{ key: 'width', label: 'Width (squares)', min: 1, max: 40, step: 1 }, { key: 'height', label: 'Height (squares)', min: 1, max: 40, step: 1 }],
+  grid: [{ key: 'spacing', label: 'Spacing (squares)', min: 2, max: 12, step: 1 }],
+  invgrid: [{ key: 'spacing', label: 'Spacing (squares)', min: 2, max: 12, step: 1 }],
+  checker: [{ key: 'spacing', label: 'Square size (squares)', min: 1, max: 12, step: 1 }],
+  parallel: [{ key: 'gap', label: 'Distance (squares)', min: 1, max: 8, step: 1 }],
+  arc: [{ key: 'arcDeg', label: 'Span', options: [['90', '90°'], ['180', '180°'], ['270', '270°'], ['360', '360° (ring)']] }],
+  lshape: [{ key: 'horizontalFirst', label: 'Corner', options: [['true', 'Horizontal first'], ['false', 'Vertical first']] }],
+};
 
 // ---------- State ----------
 let ship: Ship = loadStored() ?? createDefaultShip();
@@ -46,8 +72,9 @@ let lastInfo = 0;
 let reportRev = -1;
 let viewMode: ViewMode = 'normal';
 let tool: ToolId = 'select';
-let brush = 1;
-let layerRemove = false;
+let shape: ShapeKind = 'brush';
+let opts: ShapeOpts = { ...DEFAULT_OPTS };
+let brushSize: BrushSize = 'regular';
 let machineId = 'koje';
 const [cx0, cy0] = defaultShipCenter();
 const cam: Camera = { x: cx0, y: cy0, scale: 12 };
@@ -57,8 +84,21 @@ let selectedCell: string | null = null;
 let mouse: Pt | null = null; // world coordinates
 let spaceDown = false;
 let pan: { sx: number; sy: number; cx: number; cy: number } | null = null;
-let stroke: { before: ShipData; rev: number; last: Pt; area?: { start: Pt; end: Pt; remove: boolean } } | null = null;
-let line: { start: Lattice; edges: string[] } | null = null;
+/** A press with a tool that paints: freeform strokes apply while moving, shapes apply on release */
+interface Stroke {
+  tool: ToolId;
+  /** null for doors and similar single-edge tools */
+  shape: ShapeKind | null;
+  remove: boolean;
+  before: ShipData;
+  rev: number;
+  start: Pt;
+  cur: Pt;
+  last: Pt;
+  /** Freeform line: edges collected along the path */
+  edges: Set<string>;
+}
+let stroke: Stroke | null = null;
 let flash: { text: string; until: number } | null = null;
 let dirty = true;
 
@@ -111,9 +151,21 @@ function redo(): void {
 }
 
 // ---------- Simulation ----------
-/** Report for the current state without fast-forwarding the simulation (only when paused). */
+/** Report for the current state without advancing the simulation (only when paused). */
 function previewReport(): Report {
-  return stepSim(ship, { ...sim, air: { ...sim.air }, charge: { ...sim.charge }, breaches: [...sim.breaches] }, DT);
+  return stepSim(ship, {
+    ...sim,
+    air: { ...sim.air },
+    charge: { ...sim.charge },
+    breaches: [...sim.breaches],
+    chunks: sim.chunks.map((c) => ({ ...c })),
+    nextChunkAt: Infinity, // a preview never spawns chunks
+  }, DT);
+}
+/** After an action that changes the simulation state while it is paused. */
+function afterSimChange(): void {
+  if (paused) lastReport = previewReport();
+  refreshUi();
 }
 function togglePause(): void {
   paused = !paused;
@@ -123,64 +175,55 @@ function togglePause(): void {
 }
 
 // ---------- Tools ----------
-const isLineTool = () => tool === 'wall' || tool === 'wall-remove';
-const isBrushTool = () => tool === 'floor' || tool === 'floor-remove';
-const isLayerTool = () => tool === 'cable' || tool === 'pipe';
+const isCellTool = () => CELL_TOOLS.includes(tool);
+const isWallTool = () => WALL_TOOLS.includes(tool);
+const isShapeTool = () => isCellTool() || isWallTool();
 
-/** Triangle (cell key) under a world point. */
-function cellAt(p: Pt): string {
-  return cellKey(...pointToCell(p[0], p[1]));
+/** Shapes offered for the current tool: freeform brush for cells, freeform line for walls. */
+function shapesForTool(): ShapeKind[] {
+  const all = Object.keys(SHAPES) as ShapeKind[];
+  if (isCellTool()) return all.filter((s) => s !== 'free');
+  if (isWallTool()) return all.filter((s) => s !== 'brush');
+  return [];
+}
+function ensureShape(): void {
+  if (!isShapeTool()) return;
+  if (!shapesForTool().includes(shape)) shape = isWallTool() ? 'free' : 'brush';
 }
 
-function brushCells(p: Pt): string[] {
-  const radius = BRUSHES[brush].r;
-  const [i0, j0] = pointToCell(p[0], p[1]);
-  if (radius === 0) return [cellAt(p)];
-  const out: string[] = [];
-  const R = Math.ceil(radius) + 1;
-  for (let j = j0 - R; j <= j0 + R; j++) {
-    for (let i = i0 - R; i <= i0 + R; i++) {
-      for (let d = 0; d < 4; d++) {
-        const [x, y] = centroid(i, j, d);
-        if (Math.hypot(x - p[0], y - p[1]) <= radius) out.push(cellKey(i, j, d));
-      }
+/** Cells painted by a tool. Remove = true clears instead of paints. */
+function applyCells(t: ToolId, cells: string[], remove: boolean): void {
+  for (const k of cells) {
+    switch (t) {
+      case 'floor': ship.setFloor(k, !remove); break;
+      case 'floor-remove': ship.setFloor(k, false); break;
+      case 'cable': ship.setCable(k, !remove); break;
+      case 'pipe': ship.setPipe(k, !remove); break;
+      case 'cut': ship.setCableBroken(k, !remove); break;
+      case 'repair': ship.setCableBroken(k, false); break;
+      default: break;
     }
   }
-  return out;
 }
-function paintAt(p: Pt): void {
-  if (isLayerTool()) {
-    for (const k of brushCells(p)) {
-      if (!ship.floor.has(k)) continue;
-      if (tool === 'cable') ship.setCable(k, !layerRemove);
-      else ship.setPipe(k, !layerRemove);
-    }
-    return;
-  }
-  const on = tool === 'floor';
-  for (const k of brushCells(p)) ship.setFloor(k, on);
-}
-function paintAlong(a: Pt, b: Pt): void {
-  const steps = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 0.25));
-  for (let i = 1; i <= steps; i++) paintAt([a[0] + ((b[0] - a[0]) * i) / steps, a[1] + ((b[1] - a[1]) * i) / steps]);
-}
-function applyEdges(edges: string[]): void {
+/** Walls on edges. Removing also removes doors. */
+function applyWalls(edges: string[], remove: boolean): void {
   for (const e of edges) {
-    if (tool === 'wall') ship.setWall(e, true);
+    if (!remove) ship.setWall(e, true);
     else { ship.setWall(e, false); ship.setDoor(e, false); }
   }
 }
-function fillArea(a: { start: Pt; end: Pt; remove: boolean }): void {
-  const x0 = Math.min(a.start[0], a.end[0]), x1 = Math.max(a.start[0], a.end[0]);
-  const y0 = Math.min(a.start[1], a.end[1]), y1 = Math.max(a.start[1], a.end[1]);
-  for (let j = Math.floor(y0) - 1; j <= Math.ceil(y1) + 1; j++) {
-    for (let i = Math.floor(x0) - 1; i <= Math.ceil(x1) + 1; i++) {
-      for (let d = 0; d < 4; d++) {
-        const [x, y] = centroid(i, j, d);
-        if (x >= x0 && x <= x1 && y >= y0 && y <= y1) ship.setFloor(cellKey(i, j, d), !a.remove);
-      }
-    }
-  }
+/** Lines and areas: walls use the edges (or the outline of an area), other tools use the triangles. */
+function applyTarget(t: ToolId, target: ShapeTarget, remove: boolean): void {
+  if (WALL_TOOLS.includes(t)) applyWalls(target.edges ?? boundaryEdges(target.cells ?? []), remove);
+  else applyCells(t, target.cells ?? edgesToCells(target.edges ?? []), remove);
+}
+function paintAt(p: Pt, remove: boolean): void {
+  applyCells(tool, brushCells(p, brushSize), remove);
+}
+/** Calls fn for points along the segment a→b, every quarter square. */
+function sampleAlong(a: Pt, b: Pt, fn: (p: Pt) => void): void {
+  const steps = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 0.25));
+  for (let i = 1; i <= steps; i++) fn([a[0] + ((b[0] - a[0]) * i) / steps, a[1] + ((b[1] - a[1]) * i) / steps]);
 }
 function machineAction(p: Pt): void {
   const cell = cellAt(p);
@@ -200,6 +243,10 @@ function flashMsg(text: string): void {
   updateStatus();
 }
 
+/** Triangle (cell key) under a world point. */
+function cellAt(p: Pt): string {
+  return cellKey(...pointToCell(p[0], p[1]));
+}
 function roomAtPoint(p: Pt | null): Room | null {
   if (!p) return null;
   return ship.roomAt(cellAt(p)) ?? null;
@@ -207,6 +254,20 @@ function roomAtPoint(p: Pt | null): Room | null {
 function hoveredMachine(): MachineInst | undefined {
   if (!mouse) return undefined;
   return ship.machineAt(cellAt(mouse));
+}
+/** Target of the shape being dragged, null for freeform and single-edge tools. */
+function currentTarget(): ShapeTarget | null {
+  if (!stroke || !stroke.shape || stroke.shape === 'brush' || stroke.shape === 'free') return null;
+  return shapeTarget(stroke.shape, stroke.start, stroke.cur, opts);
+}
+function nearestChunk(p: Pt): number | null {
+  let best: number | null = null;
+  let bestD = 1.5;
+  for (const c of sim.chunks) {
+    const d = Math.hypot(c.x - p[0], c.y - p[1]);
+    if (d < bestD) { bestD = d; best = c.id; }
+  }
+  return best;
 }
 
 /** Rotate the machine under the pointer by 45°. */
@@ -264,17 +325,34 @@ canvas.addEventListener('pointerdown', (e) => {
     dirty = true;
     return;
   }
-  if (isLayerTool()) layerRemove = e.shiftKey;
+  if (tool === 'grab') {
+    const id = nearestChunk(p);
+    if (id === null) { flashMsg('No ice chunk within reach here.'); return; }
+    const liters = grabChunkAt(sim, p);
+    flashMsg(`+${liters} L ice in the hangar.`);
+    afterSimChange();
+    return;
+  }
+  if (tool === 'repair') {
+    const edge = repairBreachAt(sim, p);
+    if (edge) { flashMsg('Breach sealed.'); afterSimChange(); return; }
+  }
+  const remove = tool === 'floor-remove' || tool === 'wall-remove' || tool === 'repair' || e.shiftKey;
   stroke = {
+    tool,
+    shape: isShapeTool() ? shape : null,
+    remove,
     before: ship.toJSON(),
     rev: ship.revision,
+    start: p,
+    cur: p,
     last: p,
-    area: tool === 'area' ? { start: p, end: p, remove: e.shiftKey } : undefined,
+    edges: new Set(),
   };
-  if (isBrushTool() || isLayerTool()) paintAt(p);
-  else if (isLineTool()) line = { start: nearestLattice(p[0], p[1]), edges: [] };
-  else if (tool === 'door') ship.setDoor(nearestEdge(p[0], p[1]), true);
+  if (tool === 'door') ship.setDoor(nearestEdge(p[0], p[1]), true);
   else if (tool === 'door-remove') ship.setDoor(nearestEdge(p[0], p[1]), false);
+  else if (isCellTool() && shape === 'brush') paintAt(p, remove);
+  else if (isWallTool() && shape === 'free') stroke.edges.add(nearestEdge(p[0], p[1]));
   dirty = true;
 });
 canvas.addEventListener('pointermove', (e) => {
@@ -287,24 +365,31 @@ canvas.addEventListener('pointermove', (e) => {
   }
   const p = worldFromEvent(e);
   mouse = p;
-  if (stroke?.area) stroke.area.end = p;
-  if (stroke && (isBrushTool() || isLayerTool())) { paintAlong(stroke.last, p); stroke.last = p; }
-  if (line) line.edges = straightLine(line.start, p[0], p[1]).edges;
+  if (stroke) {
+    if (stroke.shape === 'brush' && isCellTool()) sampleAlong(stroke.last, p, (q) => paintAt(q, stroke!.remove));
+    else if (stroke.shape === 'free') sampleAlong(stroke.last, p, (q) => stroke!.edges.add(nearestEdge(q[0], q[1])));
+    stroke.last = p;
+    stroke.cur = p;
+  }
   dirty = true;
   updateStatus();
 });
-function endPointer(e: PointerEvent): void {
+function endPointer(): void {
   if (pan) { pan = null; canvas.classList.remove('pan'); return; }
   if (!stroke) return;
-  if (stroke.area) fillArea(stroke.area);
-  if (line) {
-    const p = worldFromEvent(e);
-    applyEdges(line.edges.length ? line.edges : [nearestEdge(p[0], p[1])]);
-    line = null;
-  }
-  if (ship.revision !== stroke.rev) commit(stroke.before);
+  const st = stroke;
   stroke = null;
+  if (st.shape === 'free') {
+    applyWalls([...st.edges], st.remove);
+  } else if (st.shape && st.shape !== 'brush') {
+    let target = shapeTarget(st.shape, st.start, st.cur, opts);
+    // A single click on a line places one edge
+    if (target.edges && !target.edges.length) target = { edges: [nearestEdge(st.start[0], st.start[1])] };
+    applyTarget(st.tool, target, st.remove);
+  }
+  if (ship.revision !== st.rev) commit(st.before);
   dirty = true;
+  updateStatus();
 }
 canvas.addEventListener('pointerup', endPointer);
 canvas.addEventListener('pointercancel', endPointer);
@@ -331,6 +416,7 @@ window.addEventListener('keydown', (e) => {
   const t = TOOLS.find((x) => x.key === e.key);
   if (t) { setTool(t.id); return; }
   const key = e.key.toLowerCase();
+  if (key === 'b') { setTool('floor'); shape = 'rect'; refreshUi(); return; }
   if (key === 'r') rotateHovered();
   else if (key === 'e') cycleHovered();
   else if (key === 'v') cycleView();
@@ -338,24 +424,32 @@ window.addEventListener('keydown', (e) => {
   else if (key === 't') cycleSpeed();
   else if (key === 'x') breakHull();
   else if (key === 'c') sealHull();
-  else if (e.key === '[') setBrush(brush - 1);
-  else if (e.key === ']') setBrush(brush + 1);
+  else if (key === 'y') cutCable();
+  else if (e.key === '[') setBrush(BRUSH_SIZES.findIndex((b) => b.id === brushSize) - 1);
+  else if (e.key === ']') setBrush(BRUSH_SIZES.findIndex((b) => b.id === brushSize) + 1);
   else if (key === 'f') centerShip();
   else if (e.key === '?') toggleHelp();
-  else if (e.key === 'Escape') { line = null; selectedCell = null; $('help').hidden = true; refreshUi(); }
+  else if (e.key === 'Escape') { stroke = null; selectedCell = null; $('help').hidden = true; refreshUi(); }
 });
 window.addEventListener('keyup', (e) => { if (e.key === ' ') spaceDown = false; });
 
 function breakHull(): void {
   const e = breachRandom(ship, sim);
-  if (paused) lastReport = previewReport();
-  flashMsg(e ? 'Breach in the hull: air is escaping.' : 'No hull to breach.');
+  flashMsg(e ? 'Breach in the hull: air is escaping. Repair it with the repair tool (H).' : 'No hull to breach.');
+  afterSimChange();
   dirty = true;
 }
 function sealHull(): void {
   sealBreaches(sim);
-  if (paused) lastReport = previewReport();
-  flashMsg('Breaches sealed.');
+  flashMsg('All breaches sealed.');
+  afterSimChange();
+  dirty = true;
+}
+function cutCable(): void {
+  const k = cutRandomCable(ship);
+  flashMsg(k ? 'A cable was cut. Power may not reach everything.' : 'No intact cable to cut.');
+  store();
+  afterSimChange();
   dirty = true;
 }
 function cycleView(): void {
@@ -377,19 +471,76 @@ function centerShip(): void {
   }
   cam.x = (minX + maxX) / 2;
   cam.y = (minY + maxY) / 2;
-  cam.scale = Math.max(3, Math.min(60, Math.min((renderer.w - 40) / (maxX - minX + 4), (renderer.h - 160) / (maxY - minY + 4))));
+  cam.scale = Math.max(3, Math.min(60, Math.min((renderer.w - 40) / (maxX - minX + 4), (renderer.h - 200) / (maxY - minY + 4))));
   dirty = true;
 }
 
 // ---------- Interface ----------
-function setTool(id: ToolId): void { tool = id; line = null; refreshUi(); }
-function setBrush(i: number): void { brush = Math.max(0, Math.min(BRUSHES.length - 1, i)); refreshUi(); }
+function setTool(id: ToolId): void {
+  tool = id;
+  stroke = null;
+  refreshUi();
+}
+function setBrush(i: number): void {
+  brushSize = BRUSH_SIZES[Math.max(0, Math.min(BRUSH_SIZES.length - 1, i))].id;
+  refreshUi();
+}
 function toggleHelp(): void { $('help').hidden = !$('help').hidden; }
 
 $('tool-list').innerHTML = TOOLS.map((t) => `<button data-tool="${t.id}"><span class="sw" style="background:${t.color}"></span>${t.name}<kbd>${t.key}</kbd></button>`).join('');
-$('brush-list').innerHTML = BRUSHES.map((b, i) => `<button data-brush="${i}">${b.label}</button>`).join('');
+$('brush-list').innerHTML = BRUSH_SIZES.map((b) => `<button data-brush="${b.id}">${b.label}</button>`).join('');
 document.querySelectorAll<HTMLButtonElement>('[data-tool]').forEach((b) => (b.onclick = () => setTool(b.dataset.tool as ToolId)));
-document.querySelectorAll<HTMLButtonElement>('[data-brush]').forEach((b) => (b.onclick = () => setBrush(Number(b.dataset.brush))));
+document.querySelectorAll<HTMLButtonElement>('[data-brush]').forEach((b) => (b.onclick = () => setBrush(BRUSH_SIZES.findIndex((x) => x.id === b.dataset.brush))));
+
+const shapeSelect = $('shape-select') as HTMLSelectElement;
+shapeSelect.onchange = () => { shape = shapeSelect.value as ShapeKind; refreshUi(); };
+let shapeListKey = '';
+function buildShapeSelect(): void {
+  const list = shapesForTool();
+  const key = list.join(',');
+  if (key !== shapeListKey) {
+    shapeListKey = key;
+    shapeSelect.innerHTML = list.length
+      ? SHAPE_GROUPS.map((g) => {
+        const items = list.filter((s) => SHAPES[s].group === g);
+        return items.length ? `<optgroup label="${g}">${items.map((s) => `<option value="${s}">${SHAPES[s].name}</option>`).join('')}</optgroup>` : '';
+      }).join('')
+      : '<option value="">– (not for this tool)</option>';
+  }
+  shapeSelect.value = isShapeTool() ? shape : '';
+  shapeSelect.disabled = !isShapeTool();
+}
+let shapeOptsKey = '';
+function buildShapeOpts(): void {
+  const el = $('shape-opts');
+  const fields = OPT_FIELDS[shape] ?? [];
+  const key = `${shape}`;
+  if (key !== shapeOptsKey) {
+    shapeOptsKey = key;
+    el.innerHTML = fields.map((f) => {
+      if (f.options) {
+        const opts2 = f.options.map(([v, l]) => `<option value="${v}">${l}</option>`).join('');
+        return `<label class="opt"><span>${f.label}</span><select data-opt="${f.key}">${opts2}</select></label>`;
+      }
+      return `<label class="opt"><span>${f.label}</span><input type="number" data-opt="${f.key}" min="${f.min}" max="${f.max}" step="${f.step}"></label>`;
+    }).join('');
+    el.querySelectorAll<HTMLInputElement | HTMLSelectElement>('[data-opt]').forEach((input) => {
+      input.onchange = () => {
+        const k = input.dataset.opt as OptKey;
+        const raw = input.value;
+        const next = k === 'horizontalFirst' ? raw === 'true' : Number(raw);
+        opts = { ...opts, [k]: next };
+        refreshUi();
+      };
+    });
+  }
+  // Keep the displayed values in step with the options
+  el.querySelectorAll<HTMLInputElement | HTMLSelectElement>('[data-opt]').forEach((input) => {
+    const k = input.dataset.opt as OptKey;
+    input.value = String(opts[k]);
+  });
+  el.hidden = fields.length === 0;
+}
 
 const machineSelect = $('machine-select') as HTMLSelectElement;
 machineSelect.innerHTML = Object.values(MACHINES).map((m) => `<option value="${m.id}">${m.name} → ${m.roomType}</option>`).join('');
@@ -426,15 +577,27 @@ $('speed-btn').onclick = cycleSpeed;
 $('view-btn').onclick = cycleView;
 $('breach-btn').onclick = breakHull;
 $('seal-btn').onclick = sealHull;
+$('cut-btn').onclick = cutCable;
 $('help-btn').onclick = toggleHelp;
 $('help-close').onclick = toggleHelp;
 
+// The side panels start below the top bar, whatever its height (it wraps on narrow windows)
+const topbar = $('topbar');
+const placePanels = (): void => {
+  document.documentElement.style.setProperty('--top', `${topbar.offsetHeight + 16}px`);
+};
+new ResizeObserver(placePanels).observe(topbar);
+placePanels();
+
 function refreshUi(): void {
+  ensureShape();
   document.querySelectorAll<HTMLButtonElement>('[data-tool]').forEach((b) => b.classList.toggle('on', b.dataset.tool === tool));
   document.querySelectorAll<HTMLButtonElement>('[data-brush]').forEach((b) => {
-    b.classList.toggle('on', Number(b.dataset.brush) === brush);
-    b.disabled = !(isBrushTool() || isLayerTool());
+    b.classList.toggle('on', b.dataset.brush === brushSize);
+    b.disabled = !(isCellTool() && shape === 'brush');
   });
+  buildShapeSelect();
+  buildShapeOpts();
   ($('undo') as HTMLButtonElement).disabled = undoStack.length === 0;
   ($('redo') as HTMLButtonElement).disabled = redoStack.length === 0;
   machineSelect.disabled = tool !== 'machine';
@@ -450,16 +613,19 @@ function simHtml(): string {
   const r = lastReport;
   if (!r) return '';
   const days = (d: number) => (Number.isFinite(d) ? `${d.toFixed(0)} days` : 'unlimited');
-  const shown = r.warnings.slice(0, 6).map((w) => `<div class="warn">⚠ ${w}</div>`).join('');
-  const more = r.warnings.length > 6 ? `<div class="warn">… ${r.warnings.length - 6} more</div>` : '';
-  return `<hr style="border:0;border-top:1px solid var(--line);margin:12px 0">
+  const shown = r.warnings.slice(0, 8).map((w) => `<div class="warn">⚠ ${w}</div>`).join('');
+  const more = r.warnings.length > 8 ? `<div class="warn">… ${r.warnings.length - 8} more</div>` : '';
+  return `<hr class="sep-line">
     <h3>Simulation · Day ${r.day}</h3>
     <table>
       <tr><td>Power</td><td>${r.supplyMW.toFixed(0)} / ${r.demandMW.toFixed(0)} MW</td></tr>
       <tr><td>Air avg</td><td>${r.avgAir.toFixed(0)} %</td></tr>
       <tr><td>Water</td><td>${r.water.toFixed(0)} L · ${days(r.waterDays)}</td></tr>
-      <tr><td>Ice</td><td>${r.ice.toFixed(0)} L</td></tr>
+      <tr><td>Wastewater</td><td>${r.wastewater.toFixed(0)} L</td></tr>
+      <tr><td>Ice in hangar</td><td>${r.ice.toFixed(0)} L</td></tr>
+      <tr><td>Biomass</td><td>${r.biomass.toFixed(0)}</td></tr>
       <tr><td>Food</td><td>${r.food.toFixed(0)} · ${days(r.foodDays)}</td></tr>
+      <tr><td>Ice chunks in reach</td><td>${r.chunks}</td></tr>
     </table>${shown}${more}`;
 }
 
@@ -472,8 +638,9 @@ function renderInfo(): void {
     const idx = rooms.indexOf(sel) + 1;
     const machineRows = sel.machines.map((a) => {
       const m = ship.machineAt(a)!;
-      const power = m.state !== 'aus' && !(lastReport?.powered.has(a)) ? ' · no power' : '';
-      return `<tr><td>${MACHINES[m.type].name}</td><td>${stateLabel(m.state)}${power}</td></tr>`;
+      const iss = lastReport?.issues.get(a);
+      const power = m.state !== 'aus' && !(lastReport?.powered.has(a)) && !iss ? ' · no power' : '';
+      return `<tr><td>${MACHINES[m.type].name}</td><td>${stateLabel(m.state)}${power}</td></tr>${iss ? `<tr><td colspan="2" class="warn">⚠ ${iss.text}</td></tr>` : ''}`;
     }).join('');
     html += `<h3>Room ${idx}</h3>
       <div class="name">${sel.type}</div>
@@ -485,18 +652,20 @@ function renderInfo(): void {
       </table>`;
     if (sel.type === 'Empty') html += '<div class="warn">⚠ No machine: the room has no type yet (tool "Place machine", key 8).</div>';
     if (sel.doors.length === 0) html += '<div class="warn">⚠ No access: the room has no door.</div>';
-    html += '<hr style="border:0;border-top:1px solid var(--line);margin:12px 0">';
+    html += '<hr class="sep-line">';
   }
+  const breaches = sim.breaches.length;
   html += `<h3>Ship</h3><table>
     <tr><td>Floor triangles</td><td>${ship.floor.size}</td></tr>
     <tr><td>Area</td><td>${(ship.floor.size * FIELD_AREA_M2).toFixed(0)} m²</td></tr>
     <tr><td>Rooms</td><td>${rooms.length}</td></tr>
     <tr><td>Machines</td><td>${ship.machines.size}</td></tr>
-    <tr><td>Cable triangles</td><td>${ship.cables.size}</td></tr>
+    <tr><td>Cable triangles</td><td>${ship.cables.size}${ship.brokenCables.size ? ` (${ship.brokenCables.size} cut)` : ''}</td></tr>
     <tr><td>Pipe triangles</td><td>${ship.pipes.size}</td></tr>
     <tr><td>Wall edges</td><td>${ship.walls.size}</td></tr>
     <tr><td>Doors</td><td>${ship.doors.size}</td></tr>
-    <tr><td>Hull edges</td><td>${ship.hullEdges().length}</td></tr></table>`;
+    <tr><td>Hull edges</td><td>${ship.hullEdges().length}</td></tr>
+    <tr><td>Breaches</td><td>${breaches}</td></tr></table>`;
   if (rooms.length > 1 && noDoor.length) html += `<div class="warn">⚠ ${noDoor.length} room(s) without a door</div>`;
   else if (rooms.length) html += '<div class="ok">✓ All rooms reachable through doors</div>';
   if (!ship.floor.size) html += '<p>Choose "Place floor" (2) and start painting.</p>';
@@ -512,54 +681,73 @@ function updateStatus(): void {
     const [i, j, d] = pointToCell(mouse[0], mouse[1]);
     pos = ` · Square <b>(${i}, ${j})</b> triangle ${d}`;
     const m = ship.machineAt(cellKey(i, j, d));
-    if (m) pos += ` · ${MACHINES[m.type].name}: ${stateLabel(m.state)}, facing ${m.facing * 45}°`;
+    if (m) {
+      pos += ` · ${MACHINES[m.type].name}: ${stateLabel(m.state)}, facing ${m.facing * 45}°`;
+      const iss = lastReport?.issues.get(m.anchor);
+      if (iss) extra = ` · <span style="color:#ffb86b">${iss.text}</span>`;
+    }
     if (tool === 'machine') {
       const problem = ship.machineProblem(cellKey(i, j, d), machineId);
       extra = problem ? ` · <span style="color:#ff8a6d">${problem}</span>` : ' · <span style="color:#7fe0a0">fits</span>';
     }
   }
   if (flash && Date.now() < flash.until) extra = ` · <span style="color:#ffb86b">${flash.text}</span>`;
-  const lineInfo = line && line.edges.length ? ` · Line <b>${line.edges.length}</b> edges (${lengthMeters(line.edges).toFixed(1)} m)` : '';
-  $('status').innerHTML = `<b>${t.name}</b> – ${t.hint}${pos}${extra}${lineInfo} · Zoom ${cam.scale.toFixed(0)}`;
+  let size = '';
+  const tg = currentTarget();
+  if (tg?.edges) size = ` · ${tg.edges.length} edges (${lengthMeters(tg.edges).toFixed(1)} m)`;
+  else if (tg?.cells) size = ` · ${tg.cells.length} triangles`;
+  else if (stroke?.shape === 'free') size = ` · ${stroke.edges.size} edges`;
+  const shapeInfo = isShapeTool() ? ` · Shape: <b>${SHAPES[shape].name}</b>` : '';
+  $('status').innerHTML = `<b>${t.name}</b> – ${t.hint}${shapeInfo}${pos}${extra}${size} · Zoom ${cam.scale.toFixed(0)}`;
 }
 
 // ---------- Drawing ----------
-const emptyPowered = NO_SET;
 function overlay(): Overlay {
   const ov: Overlay = {
     brushCells: [], brushMode: 'add', edgePreview: [], edgeMode: 'wall', latticeMarker: null,
-    hoverRoom: null, selectedRoom: null, machinePreview: null, area: null, areaRemove: false,
+    hoverRoom: null, selectedRoom: null, machinePreview: null,
     mode: viewMode,
-    powered: lastReport?.powered ?? emptyPowered,
-    unpowered: lastReport?.unpowered ?? emptyPowered,
+    powered: lastReport?.powered ?? NO_SET,
+    unpowered: lastReport?.unpowered ?? NO_SET,
     air: (c) => sim.air[c] ?? 100,
+    issues: lastReport?.issues ?? new Map(),
+    breaches: sim.breaches,
+    chunks: sim.chunks,
+    highlightChunk: null,
   };
   if (selectedCell) ov.selectedRoom = ship.roomAt(selectedCell) ?? null;
-  if (stroke?.area) {
-    ov.area = [stroke.area.start, stroke.area.end];
-    ov.areaRemove = stroke.area.remove;
-  }
+  if (tool === 'grab' && mouse) ov.highlightChunk = nearestChunk(mouse);
   if (!mouse || pan) return ov;
+
+  if (stroke) {
+    const tg = currentTarget();
+    const mode = stroke.remove ? 'remove' : 'add';
+    if (tg?.cells) { ov.brushCells = tg.cells; ov.brushMode = mode; }
+    else if (tg?.edges) { ov.edgePreview = tg.edges; ov.edgeMode = stroke.remove ? 'remove' : 'wall'; }
+    else if (stroke.shape === 'free') { ov.edgePreview = [...stroke.edges]; ov.edgeMode = stroke.remove ? 'remove' : 'wall'; }
+    else if (stroke.shape === 'brush') { ov.brushCells = brushCells(mouse, brushSize); ov.brushMode = mode; }
+    return ov;
+  }
+
   if (tool === 'select') {
     ov.hoverRoom = roomAtPoint(mouse);
   } else if (tool === 'machine') {
     const anchor = cellAt(mouse);
     ov.machinePreview = { cells: machineCells(machineId, anchor), ok: ship.machineProblem(anchor, machineId) === null };
-  } else if (isBrushTool() || isLayerTool()) {
-    ov.brushCells = brushCells(mouse);
-    ov.brushMode = tool === 'floor-remove' ? 'remove' : 'add';
-  } else if (isLineTool()) {
-    ov.edgeMode = tool === 'wall' ? 'wall' : 'remove';
-    if (line) {
-      ov.edgePreview = line.edges;
-      ov.latticeMarker = line.start;
-    } else {
-      ov.latticeMarker = nearestLattice(mouse[0], mouse[1]);
-      ov.edgePreview = [nearestEdge(mouse[0], mouse[1])];
-    }
   } else if (tool === 'door' || tool === 'door-remove') {
     ov.edgeMode = tool === 'door' ? 'door' : 'remove';
     ov.edgePreview = [nearestEdge(mouse[0], mouse[1])];
+  } else if (isCellTool()) {
+    if (shape === 'brush') ov.brushCells = brushCells(mouse, brushSize);
+    else if (SHAPES[shape].fixed) ov.brushCells = shapeTarget(shape, mouse, mouse, opts).cells ?? [];
+    else if (SHAPES[shape].lines) ov.brushCells = edgesToCells([nearestEdge(mouse[0], mouse[1])]);
+  } else if (isWallTool()) {
+    if (shape === 'free' || SHAPES[shape].lines) {
+      ov.latticeMarker = nearestLattice(mouse[0], mouse[1]);
+      ov.edgePreview = [nearestEdge(mouse[0], mouse[1])];
+    } else if (SHAPES[shape].fixed) {
+      ov.edgePreview = boundaryEdges(shapeTarget(shape, mouse, mouse, opts).cells ?? []);
+    }
   }
   return ov;
 }

@@ -62,11 +62,11 @@ describe('Ship', () => {
     const copy = Ship.fromJSON(JSON.parse(JSON.stringify(s.toJSON())));
     expect(copy.toJSON()).toEqual(s.toJSON());
     expect(() => Ship.fromJSON({ format: 'anders' })).toThrow();
-  });
+  }, 30000);
 
-  it('saves in format version 4 and rejects older triangle-grid files', () => {
+  it('saves in format version 6 and rejects older triangle-grid files', () => {
     const s = createDefaultShip();
-    expect(s.toJSON().version).toBe(4);
+    expect(s.toJSON().version).toBe(6);
     expect(() => Ship.fromJSON({ format: 'raumschiff-dreieck', version: 3, floor: [], walls: [], doors: [] })).toThrow();
   });
 

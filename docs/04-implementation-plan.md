@@ -36,17 +36,21 @@ mockups/      Visual drafts
 | Indev 0.1 | M0 and M1: grid, floor, walls, doors, saving | ✅ |
 | Indev 0.2 | M2 part 1: area tool, machines with room types, save format v2 | ✅ |
 | Indev 0.3 | M2 rest (rotation, cooling loop, sizes checked), M3 complete, M4 complete without crew | ✅ |
-| Indev 0.4 | open: remaining points from M3 and M4 (see below) | planned |
+| Indev 0.4 | remaining points from M3 and M4, brush shapes, problem view | ✅ implemented, balance to be checked in play |
 | M5 | Crew | not yet designed (team ideas pending) |
 
 **Deviation from the plan:** Originally M3 was meant to be finished only in 0.4. In 0.3, M3 and M4 were implemented in one go because the tests were green. What exactly is in 0.3 is described in the change log in [README.md](../README.md).
 
-**Open remaining points** (for Indev 0.4):
+**Done in Indev 0.4:** cable cuts and repair, biomass and wastewater, oxygen outlets fed by pipes from the algae tanks, connectors routed only where machines need them, repairable breaches, ice chunks within reach, a Problems view with reasons in the status bar, the side panels placed below the top bar.
+
+**Not done:** ring circuits for power (one cut cable still switches off the machines behind it). It was on the original 0.4 list and is open.
+
+**Still open after 0.4:**
 - M2: The machine facing is only a display; the footprint stays the same. A real effect (e.g. connection side for pipes) is missing.
-- M3: Cable repair and ring circuits are missing. The reason for a failure (no power, cooling missing) only appears as text in the info panel and status bar, not in the overlay.
-- M4: Biomass and wastewater are missing. Vents are missing; a hull breach can only be simulated with leaks, not repaired. Ice chunks within reach are missing; only the starting supply exists. The countdown to water shortage appears in the info panel, not as an overlay.
-- Numbers (output, consumption, air production) are placeholders and need to be balanced.
-- Interface: the top bar wraps onto four lines and hides the ship on narrow windows.
+- Repairs are instant for now. They should take time and need crew (M5).
+- The grab tool works anywhere in reach. A hangar with an airlock and a grabber arm comes with the crew.
+- Air above 100 % (over-pressure) is kept and spreads out; it is not vented.
+- Numbers are a first balance pass (30-day run of the example ship in the tests). They still need playtesting.
 
 ## Milestones
 

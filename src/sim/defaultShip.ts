@@ -2,6 +2,7 @@
 // Room polygons use whole-square coordinates (x, y), converted to lattice points (2x, 2y).
 
 import { cellKey, cellsInPolygon, centroid, EDGE_INDICES, edgeKey, edgeWorld, type Lattice, neighbor, parseCell } from './grid';
+import { machineCells } from './machines';
 import { Ship } from './ship';
 
 /** Rectangle in whole-square coordinates → lattice polygon. */
@@ -53,11 +54,6 @@ export function createDefaultShip(): Ship {
   }
   const ship = new Ship();
   for (const k of label.keys()) ship.setFloor(k, true);
-  // Start: one continuous cable and pipe network across all cells
-  for (const k of label.keys()) {
-    ship.setCable(k, true);
-    ship.setPipe(k, true);
-  }
 
   // Walls between different rooms, doors to the corridor
   const toCorridor = new Map<string, { edge: string; x: number }[]>();
@@ -98,7 +94,114 @@ export function createDefaultShip(): Ship {
       if (ship.placeMachine(k, type)) placed++;
     }
   }
+
+  // Oxygen outlets: one per room (not the corridor), on the free square nearest to the room center
+  for (const name of Object.keys(DEFAULT_LAYOUT)) {
+    if (name === 'c') continue;
+    const cells = [...label].filter(([, n]) => n === name).map(([k]) => k);
+    let sx = 0, sy = 0;
+    for (const k of cells) { const [x, y] = centroid(...parseCell(k)); sx += x; sy += y; }
+    const mx = sx / cells.length, my = sy / cells.length;
+    const sorted = cells
+      .map((k) => { const [x, y] = centroid(...parseCell(k)); return { k, d: Math.hypot(x - mx, y - my) }; })
+      .sort((a, b) => a.d - b.d);
+    for (const { k } of sorted) if (ship.placeMachine(k, 'o2auslass')) break;
+  }
+
+  // Connectors: only where a machine needs them. Power runs from the reactor to every other machine as
+  // one tree of cables; oxygen runs from the first algae tank to every other tank and every outlet.
+  const reactor = [...ship.machines].find(([, t]) => t === 'reaktor')?.[0];
+  if (reactor) routeLayer(ship, 'cable', reactor, new Set());
+  const tank = [...ship.machines].find(([, t]) => t === 'algentank')?.[0];
+  if (tank) routeLayer(ship, 'pipe', tank, new Set());
   return ship;
+}
+
+type Layer = 'cable' | 'pipe';
+
+/** Which machines conduct a layer: every machine for power; algae tanks and outlets for oxygen. */
+function conducts(layer: Layer, type: string): boolean {
+  return layer === 'cable' || type === 'algentank' || type === 'o2auslass';
+}
+
+/**
+ * Connects the conducting machines to one network by laying a shortest path of the layer from the
+ * network to each machine: a tree, one path per machine. Paths run over free floor triangles that are
+ * not in `avoid`, never through machine footprints or walls. A machine only joins the network through
+ * its own cells touching the network, so a second network built with `avoid` = the first network's
+ * cables shares no cable with it.
+ */
+function routeLayer(ship: Ship, layer: Layer, startAnchor: string, avoid: Set<string>): void {
+  const occ = ship.derive().occ;
+  const net = new Set<string>(machineCells(ship.machines.get(startAnchor)!, startAnchor));
+  const pending = new Map<string, string[]>();
+  for (const [a, t] of ship.machines) {
+    if (a !== startAnchor && conducts(layer, t)) pending.set(a, machineCells(t, a));
+  }
+  const free = (k: string): boolean => ship.floor.has(k) && !occ.has(k) && !avoid.has(k);
+  const place = (k: string): void => { if (layer === 'cable') ship.setCable(k, true); else ship.setPipe(k, true); };
+  const touches = (cells: string[]): boolean => cells.some((k) => {
+    const [i, j, d] = parseCell(k);
+    return EDGE_INDICES.some((e) => net.has(cellKey(...neighbor(i, j, d, e))));
+  });
+
+  for (;;) {
+    for (const [a, cells] of pending) {
+      if (!touches(cells)) continue;
+      for (const k of cells) net.add(k);
+      pending.delete(a);
+    }
+    if (!pending.size) return;
+
+    // Breadth-first search from the network over free triangles
+    const dist = new Map<string, number>();
+    const parent = new Map<string, string>();
+    const queue: string[] = [];
+    for (const k of net) { dist.set(k, 0); queue.push(k); }
+    for (let h = 0; h < queue.length; h++) {
+      const k = queue[h];
+      const [i, j, d] = parseCell(k);
+      for (const e of EDGE_INDICES) {
+        if (ship.walls.has(edgeKey(i, j, d, e))) continue;
+        const n = cellKey(...neighbor(i, j, d, e));
+        if (dist.has(n) || !free(n)) continue;
+        dist.set(n, dist.get(k)! + 1);
+        parent.set(n, k);
+        queue.push(n);
+      }
+    }
+
+    // For each pending machine, its free neighbor closest to the network
+    const cands: { anchor: string; cell: string; d: number }[] = [];
+    for (const [a, cells] of pending) {
+      let best: { anchor: string; cell: string; d: number } | null = null;
+      for (const k of cells) {
+        const [i, j, d] = parseCell(k);
+        for (const e of EDGE_INDICES) {
+          const n = cellKey(...neighbor(i, j, d, e));
+          const nd = dist.get(n);
+          if (nd !== undefined && nd > 0 && (!best || nd < best.d)) best = { anchor: a, cell: n, d: nd };
+        }
+      }
+      if (best) cands.push(best);
+    }
+    if (!cands.length) return; // the rest cannot be reached on this layer
+
+    // Shortest first. Every path follows the same search tree, which stays valid while the network grows,
+    // so one search serves all paths of this round.
+    cands.sort((x, y) => x.d - y.d);
+    for (const c of cands) {
+      if (!pending.has(c.anchor)) continue;
+      if (!touches(pending.get(c.anchor)!)) {
+        for (let cur = c.cell; dist.get(cur)! > 0; cur = parent.get(cur)!) {
+          place(cur);
+          net.add(cur);
+        }
+      }
+      for (const k of pending.get(c.anchor)!) net.add(k);
+      pending.delete(c.anchor);
+    }
+  }
 }
 
 /** Center of the example ship (for the camera). */
