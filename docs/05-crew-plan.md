@@ -4,6 +4,8 @@ Plan for the crew milestone. The design decisions come from the crew discussion;
 The detailed rules and the technical design are in [Crew mechanics.md](Crew%20mechanics.md).
 Numbers are placeholders, like everywhere else in the simulation.
 
+**Status:** M5a, M5b and M5c are built. The notes under each phase say what differs from the plan. Mechanics as built: [Crew mechanics.md](Crew%20mechanics.md).
+
 **M5 is done when** a crew member independently rebuilds a relocated algae tank, and the crew eats and sleeps in between.
 
 ## Design summary
@@ -84,6 +86,8 @@ M5 is too large for one step. It is split into three phases. Each ends with some
 
 ### M5a · Crew that lives on the ship
 
+**Status: done** (commit `dc7e8e2`).
+
 Goal: crew members walk the ship, eat, drink, breathe, sleep and can die.
 
 1. **Crew model** (`src/sim/crew.ts`): id, name, position (a triangle), path, needs, body state, conditions, traits, state (awake, asleep, unconscious, dead).
@@ -100,6 +104,8 @@ Done when: the example ship runs 10 game days with a crew that eats, drinks, sle
 
 ### M5b · Orders and the M5 goal
 
+**Status: done.** Built: build, repair, relocate, bury and jettison jobs; priorities 0 to 4 (0 = never); nine skills with a soft maximum at 30; Jobs tab in the crew panel; sarcophagus and pressure pump. Not built: the equipment slot, the airlock doors and cycle (the pressure pump jettisons directly), job markers on the map, and undo does not revert queued jobs.
+
 Goal: the crew works on the ship, and the M5 done-when is met.
 
 1. **Jobs:** build, carry, repair, operate, relocate a machine. A job has a place, a duration and a skill.
@@ -113,6 +119,8 @@ Goal: the crew works on the ship, and the M5 done-when is met.
 Done when: the player relocates an algae tank, the crew dismantles, carries and rebuilds it on its own, and eats and sleeps in between. **This completes M5.**
 
 ### M5c · Body depth and fever
+
+**Status: done.** Built: contamination per triangle with spread and fade; fever with severity, consciousness loss and death; sickbay treatment; metabolic overdrive gene and frail/sturdy traits in the model; a prosthetic fitting function. Not built: no crew member has a gene or trait yet, nothing in the game gives prosthetics, and psychological traits are missing.
 
 Goal: the body systems that make stories.
 

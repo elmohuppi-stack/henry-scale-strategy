@@ -49,7 +49,7 @@ mockups/      Visual drafts
 
 **Still open after 0.4:**
 - M2: The machine facing is only a display; the footprint stays the same. A real effect (e.g. connection side for pipes) is missing.
-- Repairs are instant for now. They should take time and need crew (M5).
+- Repairs take crew time (M5b): cut cables and breaches are queued as jobs, and the Repair tool queues them instead of fixing them at once.
 - The grab tool works anywhere in reach. A hangar with an airlock and a grabber arm comes with the crew.
 - Air above 100 % (over-pressure) is kept and spreads out; it is not vented.
 - Numbers are a first balance pass (30-day run of the example ship in the tests). They still need playtesting.

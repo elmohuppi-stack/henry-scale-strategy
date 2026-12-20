@@ -100,6 +100,8 @@ This lets you already test the hangar, airlock, carrying and the water cycle. La
 - Below 60 % the crew becomes slow; below 30 % they lose consciousness.
 
 ## 6. Crew
+
+**Status (M5):** built as described here: orders and priorities, jobs, relocation, burial, fever and the sickbay. Not built: the airlock doors and cycle (one pressure pump jettisons corpses) and the equipment slot. Details in [Crew mechanics.md](Crew%20mechanics.md).
 - 6–10 people at the start. Each has 2–3 **skills** (engineering, medicine, research, piloting, weapons) and **needs** (air, food, sleep, mood).
 - **Indirect control:** orders (build, carry, repair, operate, relocate) and priorities per person, as in RimWorld.
 - Captain's commands act directly: alert level, power priorities, system states.

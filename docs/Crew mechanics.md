@@ -2,6 +2,15 @@
 
 How the crew works, and how it will be built. The phases and their order are in [05-crew-plan.md](05-crew-plan.md).
 
+> **Status (as built, M5a to M5c):** the sections below are the design. Where the code differs, the status is:
+> - **Contamination** is per second, not per day: corpses add 0, 4, 8 and 12 percent per second in stages 1 to 4, spread moves 30 % of the difference per second, and the value fades 1 % per second. Values below 0.000001 are dropped.
+> - **Burial** takes 3 seconds of work per stage (the crew needs the Construction skill). Burial needs a powered sarcophagus, jettison a powered pressure pump.
+> - **Airlock doors and cycle (section 7)** are not built. One pressure pump jettisons corpses.
+> - **Fever** uses the numbers in section 8 as corrected there. The three stages (mild, severe, critical) are not shown in the code; only the severity and its effects are.
+> - **Paths** are recomputed when needed, with no cache. Crew can walk out through the machine footprint they stand in (a bunk covers its whole square).
+> - **Save format** is 8 (jobs, contamination and skills added). Older saves load with defaults.
+> - **Tests** are in `body`, `crew`, `path`, `jobs` (with the fever and relocation tests) and the older suites.
+
 All numbers here are **placeholders** for trying things out. Rates are given **per game day**, so they still work if the day length changes (it is 60 seconds today; see Open points).
 
 ---
@@ -209,8 +218,8 @@ A crew member eats once, drinks about twice and sleeps once per game day.
 ### 8. Fever (placeholder infection)
 
 - **Fever** is the only infection for now.
-- **Catching it:** a crew member on a contaminated triangle has a chance per hour to catch fever: contamination / 100 × 0.1 × (1 − immunity × 0.9).
-- **Course:** severity from 0 to 1, rising 0.3 per day. Immunity slows it, and lets it fall again once immunity wins.
+- **Catching it (as built):** a crew member on a contaminated triangle has a chance per real second of contamination / 100 × 0.05 × (1 − immunity × 0.9). A healthy crew member (immunity 1) still has a tenth of the chance.
+- **Course (as built):** severity starts at 0.2 and rises 0.5 per day untreated. Immunity does not change the course. Consciousness is multiplied by (1 − 0.5 × severity). Death at severity 1. Crew with severity 0.2 or more walk to a sickbay.
 
 | Stage | Severity | Consciousness |
 |---|---|---|
@@ -219,7 +228,7 @@ A crew member eats once, drinks about twice and sleeps once per game day.
 | Critical | 0.66 – 1 | −60 % |
 
 - Death at severity 1.
-- **Treatment:** lying in a powered med bed lowers the severity by 0.5 per day.
+- **Treatment:** standing in a sickbay (a room with a powered med bed) lowers the severity by 0.8 per day, and the crew member stays until it is gone.
 - It spreads **only through contamination**, not from person to person. Medicine and more detailed infections come later.
 
 ### 9. Jobs (M5b)
@@ -228,8 +237,8 @@ A crew member eats once, drinks about twice and sleeps once per game day.
 - Each job has a place, an amount of work and a skill.
 - **Building takes work:** what the player places in build mode becomes a **plan**. The crew builds it. Repairs (cut cables, breaches) also become jobs instead of being instant.
 - **Relocate a machine:** dismantle, carry, rebuild at the new place.
-- **Priorities:** a grid of crew × job type, values 1 (first) to 4 (last), or off.
-- **Competency:** each skill (construction, repair, medicine, operation) has a level from 0 to 10. Work speed = base × (0.5 + 0.1 × level) × manipulation.
+- **Priorities (as built):** a grid of crew × job kind, values 0 (never) to 4 (first), default 2.
+- **Competency (as built):** nine skills (piloting, data processing, research, doctoring, bio-culturing, refinement, gunnery, construction, repair) start at 0 and rise with work time. Each level needs more experience than the last, linearly up to 30 and then exponentially. Work speed = 1 + level / 30. Build, relocate, bury and jettison train Construction; repair trains Repair.
 
 ---
 

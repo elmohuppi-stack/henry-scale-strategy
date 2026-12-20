@@ -19,6 +19,8 @@ A build-and-survival game seen from above. You build a spaceship out of **square
 The first phase is **only about the ship**. Star system, asteroid mining, enemies, research and a game goal come once the ship works well as a system. Until then, ice comes from a simple placeholder: a starting supply and occasional ice chunks within reach.
 
 ## Status
+**M5 (crew, three phases, done):** Nine crew members live on the ship. They eat, drink, sleep, breathe from their room and walk on their own (doors and machines block the way). Each has a body with parts and a physiology panel. Crew can die and leave corpses. Crew do jobs by priority and skill: build the machines placed with the tool, repair cut cables and breaches, relocate machines with the Relocate tool, and bury or jettison corpses. Contamination from corpses can cause fever, which the sickbay treats. Not built yet: the equipment slot, psychological traits, airlock doors and cycle (one pressure pump jettisons corpses). See [docs/05-crew-plan.md](docs/05-crew-plan.md) and [docs/Crew mechanics.md](docs/Crew%20mechanics.md).
+
 **Indev 0.4:** Brush shapes (lines, rectangles, grids, checkerboards, circles, ellipses, arcs), cut and repairable cables, oxygen outlets fed by pipes, connectors laid only where machines need them, biomass and wastewater in the cycle, repairable hull breaches, ice chunks that drift within reach and have to be grabbed, and a Problems view that explains why a machine does not work. The numbers are balanced against a 30-day run of the example ship in the tests. Playtesting is still open.
 
 **Indev 0.3:** Build the ship (floor, walls, doors, rooms), machines with rotation and state (Off, Standby, Active), cables and pipes. Simulation with a power grid (reactor with cooling loop, battery, shutdown by priority), oxygen via algae tanks, air with bulkheads and leaks, water and food. No crew yet, no sickbay, no events.
@@ -51,6 +53,8 @@ npm run build    # type check and production build
 | [docs/02-vision.md](docs/02-vision.md) | Vision, pillars, look, references |
 | [docs/03-game-design.md](docs/03-game-design.md) | Triangle grid, rooms, energy, cycle, air, crew, controls |
 | [docs/04-implementation-plan.md](docs/04-implementation-plan.md) | Technology (browser, later Godot), milestones M0–M6, first tasks |
+| [docs/05-crew-plan.md](docs/05-crew-plan.md) | Crew plan in three phases (M5a–M5c), with status |
+| [docs/Crew mechanics.md](docs/Crew%20mechanics.md) | How the crew works: body, needs, death, fever, jobs, and what is built |
 
 ## Viewing the mockup (concept stage)
 Open `mockups/ship-topdown.html` in a browser; no installation is needed.
@@ -65,4 +69,4 @@ The mockup is not a simulation; the values are examples.
 - **Later:** A switch to Godot 4 is possible. That is why the simulation stays free of browser code, and data and save games are stored as JSON.
 
 ## Next steps
-See [Sprint 1](docs/04-implementation-plan.md#first-tasks-sprint-1): set up the project, triangle math with tests, grid with camera, place floor cells.
+Milestone M6, the playable ship: events inside the ship (fire, reactor fluctuation, algae die-off, clogged filter), a ship log and warnings, a 30-day sandbox, and a playtest with someone new. See [docs/04-implementation-plan.md](docs/04-implementation-plan.md#m6--playable-ship-approx-23-weeks).
