@@ -6,10 +6,11 @@
 
 import { cellKey, edgeCells } from './grid';
 import { MACHINES } from './machines';
+import { CULTURE_START, RESEED_BIOMASS } from './constants';
 import type { Ship } from './ship';
 import type { Corpse, CrewMember, CrewRoster } from './crew';
 
-export type JobKind = 'build' | 'repair' | 'relocate' | 'bury' | 'jettison' | 'haul';
+export type JobKind = 'build' | 'repair' | 'relocate' | 'bury' | 'jettison' | 'haul' | 'maintain' | 'fix' | 'reseed';
 
 /** The nine skills (competency). Each starts at 0; a level of 30 is the soft maximum. */
 export type Skill =
@@ -26,14 +27,18 @@ export const SKILL_NAMES: Record<Skill, string> = {
 };
 export const JOB_NAMES: Record<JobKind, string> = {
   build: 'Build', repair: 'Repair', relocate: 'Relocate', bury: 'Bury', jettison: 'Jettison', haul: 'Haul ice',
+  maintain: 'Maintain', fix: 'Repair machine', reseed: 'Reseed',
 };
 /** Which skill a job trains and speeds up. Hauling and burial count as construction work. */
 export const JOB_SKILL: Record<JobKind, Skill> = {
   build: 'construction', repair: 'repair', relocate: 'construction', bury: 'construction', jettison: 'construction',
   haul: 'construction',
+  maintain: 'repair', fix: 'repair', reseed: 'bioCulturing',
 };
 /** Work per stage in real seconds at level 0 */
-export const WORK_S: Record<JobKind, number> = { build: 6, repair: 4, relocate: 3, bury: 3, jettison: 3, haul: 3 };
+export const WORK_S: Record<JobKind, number> = {
+  build: 6, repair: 4, relocate: 3, bury: 3, jettison: 3, haul: 3, maintain: 4, fix: 6, reseed: 4,
+};
 
 /** Experience (work seconds) needed to go from level L to L+1: linear up to the soft maximum, exponential above. */
 export const SOFT_MAX = 30;
@@ -83,11 +88,13 @@ export interface Job {
   /** Work done in the current stage, real seconds */
   done: number;
   assignee: number | null;
+  /** Work per stage in real seconds, when not WORK_S[kind] (a repair of a wrecked machine) */
+  work?: number;
 }
 
 /** Something the crew carries between the two stages of a carrying job. */
 export type Carried =
-  | { kind: 'machine'; type: string; facing: number; from: string }
+  | { kind: 'machine'; type: string; facing: number; from: string; condition: number; culture?: number }
   | { kind: 'corpse'; corpse: Corpse };
 
 /** What a job completion may change: the ship's breaches and the powered machines. */
@@ -96,6 +103,10 @@ export interface JobWorld {
   powered: Set<string>;
   /** Chunk ids whose haul job was finished this step; the sim takes their ice in */
   hauled?: number[];
+  /** Biomass in the hangar (the sim's own value; a reseed takes it) */
+  biomass?: number;
+  /** Messages of finished upkeep and reseed jobs, logged by the sim (SM6 phase 3) */
+  finished?: { title: string; text: string }[];
 }
 
 export type NewJob = Omit<Job, 'id' | 'stage' | 'done' | 'assignee'>;
@@ -168,6 +179,14 @@ export function releaseJobs(jobs: Job[], c: CrewMember, dead: boolean): void {
   }
 }
 
+/** Gives a moved machine its condition and culture back, once it stands again (SM6 phase 3). */
+export function restoreMachine(ship: Ship, cell: string, m: { condition: number; culture?: number }): void {
+  const at = ship.machineAt(cell);
+  if (!at) return;
+  ship.setCondition(at.anchor, m.condition);
+  if (m.culture !== undefined) ship.setCulture(at.anchor, m.culture);
+}
+
 /**
  * Puts what a crew member carries back on the ship, where they stand (or at the pick-up place).
  * Used when the crew member dies with an item in hand.
@@ -178,7 +197,12 @@ export function dropCarried(ship: Ship, corpses: Corpse[], c: CrewMember): void 
   if (carried.kind === 'corpse') {
     corpses.push({ ...carried.corpse, cell: c.cell });
   } else {
-    if (!ship.placeMachine(c.cell, carried.type, carried.facing)) ship.placeMachine(carried.from, carried.type, carried.facing);
+    let at = c.cell;
+    if (!ship.placeMachine(at, carried.type, carried.facing)) {
+      at = carried.from;
+      ship.placeMachine(at, carried.type, carried.facing);
+    }
+    restoreMachine(ship, at, carried);
   }
   c.carrying = null;
 }
@@ -196,10 +220,38 @@ export function finishStage(ship: Ship, roster: CrewRoster, world: JobWorld, c: 
     notes.push(text);
     return remove();
   };
+  const done = (title: string, text: string): boolean => {
+    (world.finished ??= []).push({ title, text });
+    return remove();
+  };
   switch (job.kind) {
     case 'haul':
       (world.hauled ??= []).push(job.chunk ?? -1);
       return remove();
+    case 'maintain':
+    case 'fix': {
+      const type = ship.machines.get(job.cell);
+      if (!type) return fail(`${job.kind === 'fix' ? 'Repair' : 'Maintenance'} stopped: the machine is no longer there.`);
+      ship.setCondition(job.cell, 1);
+      const name = MACHINES[type].name;
+      return job.kind === 'fix'
+        ? done('Repaired', `${c.name} repaired the ${name}.`)
+        : done('Maintained', `${c.name} maintained the ${name}.`);
+    }
+    case 'reseed': {
+      const type = ship.machines.get(job.cell);
+      if (!type) return fail('Reseeding stopped: the tank is no longer there.');
+      const biomass = world.biomass ?? 0;
+      if (biomass < RESEED_BIOMASS) {
+        // Tries again after about a second of work
+        job.done = WORK_S.reseed - 1;
+        notes.push(`Reseed waits: not enough biomass (needs ${RESEED_BIOMASS}).`);
+        return false;
+      }
+      world.biomass = biomass - RESEED_BIOMASS;
+      ship.setCulture(job.cell, CULTURE_START);
+      return done('Reseeded', `${c.name} reseeded the ${MACHINES[type].name}.`);
+    }
     case 'build': {
       if (ship.placeMachine(job.cell, job.machine!, job.facing ?? 0)) return remove();
       return fail(`Build of ${MACHINES[job.machine!]?.name ?? job.machine} failed: the spot is not free any more.`);
@@ -213,14 +265,17 @@ export function finishStage(ship: Ship, roster: CrewRoster, world: JobWorld, c: 
       if (job.stage === 0) {
         if (ship.machines.get(job.from!) !== job.machine) return fail('Relocation stopped: the machine is no longer there.');
         const facing = ship.facing.get(job.from!) ?? 0;
+        const condition = ship.conditionOf(job.from!);
+        const culture = ship.culture.get(job.from!);
         ship.removeMachineAt(job.from!);
-        c.carrying = { kind: 'machine', type: job.machine!, facing, from: job.from! };
+        c.carrying = { kind: 'machine', type: job.machine!, facing, from: job.from!, condition, culture };
         job.stage = 1;
         job.done = 0;
         return false;
       }
       if (!c.carrying || c.carrying.kind !== 'machine') return fail('Relocation stopped: nothing to place.');
       if (ship.placeMachine(job.to!, c.carrying.type, c.carrying.facing)) {
+        restoreMachine(ship, job.to!, c.carrying);
         c.carrying = null;
         return remove();
       }
@@ -257,7 +312,7 @@ export function finishStage(ship: Ship, roster: CrewRoster, world: JobWorld, c: 
 
 /** Crew members' priorities per job kind: 0 = never, 4 = first. Default 2. */
 export function defaultPriorities(): Record<JobKind, number> {
-  return { build: 2, repair: 2, relocate: 2, bury: 2, jettison: 2, haul: 2 };
+  return { build: 2, repair: 2, relocate: 2, bury: 2, jettison: 2, haul: 2, maintain: 2, fix: 3, reseed: 3 };
 }
 /** Experience per skill (work seconds), all 0 at the start. */
 export function defaultSkills(): Record<Skill, number> {

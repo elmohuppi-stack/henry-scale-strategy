@@ -49,3 +49,27 @@ export const MAX_LOSS = 95;
 export const VACUUM_KPA = 2;
 /** Gas flow through an open door, per second, per kPa of level difference (scaled by room sizes) */
 export const DOOR_FLOW_K = 0.5;
+
+// ---------- Machine condition and culture (SM6 phase 3) ----------
+/** Condition (0..1) below which a maintenance job is queued */
+export const MAINTAIN_AT = 0.7;
+/** Condition below which a machine's output starts to fall */
+export const DEGRADE_AT = 0.5;
+/** A machine at or below this condition is broken: it stops and draws no power */
+export const BROKEN_AT = 0.2;
+/** Share of the wear while a machine stands ready (Bereit) and powered */
+export const IDLE_WEAR_SHARE = 0.25;
+/** Repair work multiplier when the machine's condition is exactly 0 */
+export const WRECKED_WORK_FACTOR = 3;
+/** Biomass a reseed uses */
+export const RESEED_BIOMASS = 5;
+/** Culture after a reseed */
+export const CULTURE_START = 0.1;
+/** Culture regrown per game day (0.1 to 1 in one day) */
+export const CULTURE_REGROW_PER_DAY = 0.9;
+/** Game days without water, CO2 (algae) or power before the culture dies */
+export const CULTURE_STARVE_DAYS = 1;
+/** Culture lost per game day once starving */
+export const CULTURE_DIE_PER_DAY = 1;
+/** Culture lost per sim second in a vacuum room */
+export const CULTURE_VACUUM_PER_S = 0.2;

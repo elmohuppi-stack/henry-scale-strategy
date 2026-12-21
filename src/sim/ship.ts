@@ -18,13 +18,13 @@ import type { Job } from './jobs';
 import { type Order, orderId, readOrder } from './orders';
 
 export const SHIP_FORMAT = 'raumschiff-dreieck';
-/** Version 7 adds the crew and corpses. Version 8 adds jobs, contamination, crew skills, genes and traits. Version 9 adds planned construction (orders). Version 10 adds the CO2 pipes. Version 11 adds the log. Version 12 adds the hull plating. */
-export const SHIP_VERSION = 12;
+/** Version 7 adds the crew and corpses. Version 8 adds jobs, contamination, crew skills, genes and traits. Version 9 adds planned construction (orders). Version 10 adds the CO2 pipes. Version 11 adds the log. Version 12 adds the hull plating. Version 13 adds machine condition and culture. */
+export const SHIP_VERSION = 13;
 /**
  * Older saves that still load. Version 5 had vents: each one becomes an oxygen outlet on load.
  * Versions 4 to 6 have no crew: a new crew is spawned on the bunks.
  */
-const LOADABLE_VERSIONS = [4, 5, 6, 7, 8, 9, 10, 11, 12];
+const LOADABLE_VERSIONS = [4, 5, 6, 7, 8, 9, 10, 11, 12, 13];
 
 /** Machine in the save format: [anchor, type, facing 0–7, state] */
 export type MachineRecord = [string, string, number, MachineState];
@@ -57,6 +57,9 @@ export interface ShipData {
   orders?: Order[];
   /** Version 12: plated outer edges (older saves: every outer edge is plated) */
   hull?: string[];
+  /** Version 13: machine condition and culture, only the values below 1 (older saves: all 1) */
+  condition?: [string, number][];
+  culture?: [string, number][];
 }
 
 export interface Room {
@@ -99,6 +102,9 @@ export class Ship {
   readonly doors = new Set<string>();
   /** Plated outer edges. Every member is an edge with floor on exactly one side (see setFloor). */
   readonly hull = new Set<string>();
+  /** Machine condition (0..1) and culture (0..1, algae tanks and hydroponic beds). Missing = 1. */
+  readonly condition = new Map<string, number>();
+  readonly culture = new Map<string, number>();
   /** Anchor key → machine type */
   readonly machines = new Map<string, string>();
   /** Anchor key → state (default: type default) */
@@ -152,6 +158,26 @@ export class Ship {
   /** Outer edges without plating: open to space (cached with the rooms). */
   openEdges(): string[] {
     return this.derive().open;
+  }
+
+  /** Condition of the machine at an anchor (1 when none is stored). */
+  conditionOf(anchor: string): number {
+    return this.condition.get(anchor) ?? 1;
+  }
+  /** Culture of the machine at an anchor (1 when none is stored). */
+  cultureOf(anchor: string): number {
+    return this.culture.get(anchor) ?? 1;
+  }
+  setCondition(anchor: string, v: number): void {
+    this.setPart(this.condition, anchor, v);
+  }
+  setCulture(anchor: string, v: number): void {
+    this.setPart(this.culture, anchor, v);
+  }
+  private setPart(map: Map<string, number>, anchor: string, v: number): void {
+    const x = Math.min(1, Math.max(0, v));
+    if (x >= 1) map.delete(anchor);
+    else map.set(anchor, x);
   }
 
   edgeKind(edge: string): EdgeKind {
@@ -305,6 +331,8 @@ export class Ship {
     this.machines.delete(anchor);
     this.states.delete(anchor);
     this.facing.delete(anchor);
+    this.condition.delete(anchor);
+    this.culture.delete(anchor);
   }
 
   machineAt(cell: string): MachineInst | undefined {
@@ -422,6 +450,8 @@ export class Ship {
       co2Pipes: [...this.co2Pipes].sort(),
       brokenCables: [...this.brokenCables].sort(),
       hull: [...this.hull].sort(),
+      condition: [...this.condition].filter(([, v]) => v < 1).map(([a, v]) => [a, Math.round(v * 1000) / 1000] as [string, number]).sort((x, y) => (x[0] < y[0] ? -1 : 1)),
+      culture: [...this.culture].filter(([, v]) => v < 1).map(([a, v]) => [a, Math.round(v * 1000) / 1000] as [string, number]).sort((x, y) => (x[0] < y[0] ? -1 : 1)),
       orders: [...this.orders.values()],
       ...(this.crewState ? {
         crew: this.crewState.crew,
@@ -443,7 +473,7 @@ export class Ship {
     const ship = new Ship();
     for (const k of d.floor ?? []) ship.floor.add(String(k));
     // Version 12 stores the plating. Older saves load fully plated (every outer edge).
-    if (version === 12) {
+    if ((version as number) >= 12) {
       for (const k of d.hull ?? []) if (ship.edgeKind(String(k)) === 'hull') ship.hull.add(String(k));
     } else {
       for (const e of ship.hullEdges()) ship.hull.add(e);
@@ -462,6 +492,8 @@ export class Ship {
       ship.facing.set(a, typeof dir === 'number' ? dir : 0);
       ship.states.set(a, state ?? MACHINES[type].defState);
     }
+    for (const [a, v] of d.condition ?? []) ship.setCondition(String(a), Number(v));
+    for (const [a, v] of d.culture ?? []) ship.setCulture(String(a), Number(v));
     for (const k of d.cables ?? []) if (ship.floor.has(String(k))) ship.cables.add(String(k));
     for (const k of d.pipes ?? []) if (ship.floor.has(String(k))) ship.pipes.add(String(k));
     for (const k of d.co2Pipes ?? []) if (ship.floor.has(String(k))) ship.co2Pipes.add(String(k));
@@ -503,6 +535,8 @@ export class Ship {
   clear(): void {
     this.floor.clear();
     this.hull.clear();
+    this.condition.clear();
+    this.culture.clear();
     this.orders.clear();
     this.walls.clear();
     this.doors.clear();

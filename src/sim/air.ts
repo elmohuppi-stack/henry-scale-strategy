@@ -12,6 +12,7 @@ import {
   CO2_SUFFOCATE, DAY_SECONDS, DOOR_CLOSE_KPA, DOOR_FLOW_K, O2_SAFE_MAX, O2_STANDARD, O2_SUFFOCATE, O2_TARGET_MIN,
   START_CO2_TANK, START_O2_TANK, TANK_CAPACITY, MAX_LOSS, OPEN_EDGE_LOSS, VACUUM_KPA,
 } from './constants';
+import { outputFactor } from './health';
 import { cellKey, edgeCells } from './grid';
 
 export type Gas = 'o2' | 'co2';
@@ -249,8 +250,10 @@ export function stepAir(
     const size = room.cells.length;
     const co2 = levelOf(sim, 'co2', room.anchor, size);
     if (co2 < ALGAE_CO2_LOW) setIssue(m, 'warn', `missing CO2 (${co2.toFixed(2)} kPa in the room): the algae need more.`);
+    // Condition and culture scale what the tank makes (SM6 phase 3)
+    const eff = outputFactor(ship.conditionOf(m.anchor)) * ship.cultureOf(m.anchor);
     const full = (ALGAE_RATE_PER_DAY * dt) / DAY_SECONDS;
-    const want = full * Math.min(1, co2 / ALGAE_CO2_TARGET_MIN);
+    const want = full * eff * Math.min(1, co2 / ALGAE_CO2_TARGET_MIN);
     const take = Math.min(want, sim.co2[room.anchor] ?? 0);
     sim.co2[room.anchor] = (sim.co2[room.anchor] ?? 0) - take;
     sim.o2[room.anchor] = (sim.o2[room.anchor] ?? 0) + take;

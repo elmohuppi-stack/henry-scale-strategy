@@ -20,6 +20,8 @@ import { MACHINES, machineLoad, type MachineState } from './machines';
 import type { MachineInst, Ship } from './ship';
 import { CREW_SIZE, type Corpse, type CrewMember, decayName, isAlive, spawnCrew, stepCrew } from './crew';
 import { addCorpseJobs, addRepairJobs, type Job } from './jobs';
+import { addMaintenanceJobs, recordCondition, stepCulture, stepWear } from './condition';
+import { outputFactor } from './health';
 import { stepContamination } from './contam';
 import { DAY_SECONDS, FOOD_PER_PERSON_DAY, TANK_CAPACITY } from './constants';
 import { ISSUE_LOG_COOLDOWN_S, recordChanges, recordVacuum, writeLog, type LogEntry } from './log';
@@ -122,6 +124,12 @@ export interface SimState {
   vacuum: string[];
   /** Rooms in vacuum as of the last step, to log changes (not saved) */
   vacuumSeen?: string[];
+  /** Machine conditions as of the last step, to log breakdowns (not saved) */
+  seenCond: Record<string, number>;
+  /** Seconds each living machine has gone without what it needs (not saved) */
+  starve: Record<string, number>;
+  /** Finished upkeep jobs to log at the end of the step (not saved) */
+  finished: { title: string; text: string }[];
   /** Ship warnings as of the last step: a warning is logged when it first appears (not saved) */
   warnSeen: string[];
   /** The last game day logged (not saved) */
@@ -209,6 +217,8 @@ export function createSim(ship: Ship, rng: () => number = Math.random): SimState
     stats: roster.stats, powered: new Set(), notes: [],
     log: roster.log ?? (roster.log = []), logRev: 0, seenOpen: ship.openEdges(), vacuum: [],
     warnSeen: [], lastDay: 0, issueLogAt: {},
+    seenCond: Object.fromEntries(ship.machineList().map((m) => [m.anchor, ship.conditionOf(m.anchor)])),
+    starve: {}, finished: [],
     chunks: [], nextChunkAt: FIRST_CHUNK_S, nextChunkId: 1, rng,
   };
   syncSim(ship, sim);
@@ -384,7 +394,7 @@ function hasCooler(ship: Ship, m: MachineInst): boolean {
   const room = ship.roomAt(m.anchor);
   return !!room && room.machines.some((a) => {
     const x = ship.machineAt(a);
-    return x?.type === 'kuehler' && x.state !== 'aus';
+    return x?.type === 'kuehler' && x.state !== 'aus' && outputFactor(ship.conditionOf(x.anchor)) > 0;
   });
 }
 
@@ -421,12 +431,16 @@ export function stepSim(ship: Ship, sim: SimState, dt = DT): Report {
     for (const m of members) {
       if (m.type === 'reaktor') {
         if (m.state === 'aus') continue;
-        if (hasCooler(ship, m)) supply += REACTOR_MW;
+        const f = outputFactor(ship.conditionOf(m.anchor));
+        if (f === 0) setIssue(m, 'fail', 'broken: it stopped and needs a repair.');
+        else if (hasCooler(ship, m)) supply += REACTOR_MW * f;
         else setIssue(m, 'fail', 'no cooling loop in its room, so it gives no power.');
       } else if (m.type === 'batterie') {
-        bats.push(m);
+        if (outputFactor(ship.conditionOf(m.anchor)) > 0) bats.push(m);
       } else if (machineLoad(m.type, m.state) > 0) {
-        consumers.push(m);
+        // A broken machine stops and draws no power
+        if (outputFactor(ship.conditionOf(m.anchor)) > 0) consumers.push(m);
+        else setIssue(m, 'fail', 'broken: it stopped and needs a repair.');
       }
     }
     const stored = bats.reduce((s, b) => s + (sim.charge[b.anchor] ?? 0), 0);
@@ -478,11 +492,15 @@ export function stepSim(ship: Ship, sim: SimState, dt = DT): Report {
   sim.powered = powered;
   sim.notes = [];
   recordChanges(ship, sim);
+  recordCondition(ship, sim);
   const closed = closedDoorSet(topo.doorRooms, sim, ship);
   addRepairJobs(ship, sim, sim.jobs);
   addCorpseJobs(ship, sim.corpses, sim.jobs);
+  addMaintenanceJobs(ship, sim.jobs);
   stepCrew(ship, sim, dt, closed);
   for (const n of sim.notes) writeLog(sim, { cat: 'job', sev: 'warn', title: 'Job failed', text: n });
+  for (const f of sim.finished) writeLog(sim, { cat: 'job', sev: 'info', title: f.title, text: f.text });
+  sim.finished = [];
   // Hauled ice chunks go into the hangar (their haul jobs finished this step)
   for (const id of sim.hauled ?? []) {
     const i = sim.chunks.findIndex((c) => c.id === id);
@@ -491,21 +509,23 @@ export function stepSim(ship: Ship, sim: SimState, dt = DT): Report {
   sim.hauled = [];
 
   const recyclers = insts.filter((m) => m.type === 'aufbereiter' && m.state === 'aktiv' && powered.has(m.anchor));
-  const processed = Math.min(sim.wastewater, (recyclers.length * RECYCLE_CAP_PER_DAY * dt) / DAY_SECONDS);
+  const recycling = recyclers.reduce((s, m) => s + outputFactor(ship.conditionOf(m.anchor)), 0);
+  const processed = Math.min(sim.wastewater, (recycling * RECYCLE_CAP_PER_DAY * dt) / DAY_SECONDS);
   sim.wastewater -= processed;
   sim.water += processed * RECYCLE_RATE;
 
   for (const m of insts) {
     if (!powered.has(m.anchor) || m.state !== 'aktiv') continue;
     if (m.type === 'hydro') {
-      const want = (HYDRO_BIOMASS_PER_DAY * dt) / DAY_SECONDS;
+      const eff = outputFactor(ship.conditionOf(m.anchor)) * ship.cultureOf(m.anchor);
+      const want = (HYDRO_BIOMASS_PER_DAY * dt * eff) / DAY_SECONDS;
       const use = Math.min(sim.biomass, want);
       sim.biomass -= use;
       sim.food += use * (HYDRO_FOOD_PER_DAY / HYDRO_BIOMASS_PER_DAY);
-      sim.water -= (HYDRO_WATER_PER_DAY * dt) / DAY_SECONDS;
+      sim.water -= (HYDRO_WATER_PER_DAY * dt * eff) / DAY_SECONDS;
       if (sim.biomass < want) setIssue(m, 'warn', 'no biomass: the algae tanks must run to feed it.');
     } else if (m.type === 'schmelzer') {
-      const amt = Math.min(sim.ice, (SMELT_L_PER_DAY * dt) / DAY_SECONDS);
+      const amt = Math.min(sim.ice, (SMELT_L_PER_DAY * dt * outputFactor(ship.conditionOf(m.anchor))) / DAY_SECONDS);
       sim.ice -= amt;
       sim.water += amt;
       if (sim.ice <= 0) setIssue(m, 'warn', 'no ice in the hangar: grab an ice chunk.');
@@ -522,6 +542,8 @@ export function stepSim(ship: Ship, sim: SimState, dt = DT): Report {
   const air = stepAir(ship, sim, { o2: topo.o2Net, co2: topo.co2Net }, topo.doorRooms, powered, setIssue, dt, sim.breaches);
   sim.vacuum = air.vacuum;
   recordVacuum(ship, sim);
+  stepCulture(ship, sim, powered, dt);
+  stepWear(ship, powered, dt);
   const closedDoors = air.closedDoors;
   // Algae tanks: their water and biomass follow how fully they ran (CO2 available in their room)
   for (const f of air.algae.values()) {

@@ -395,16 +395,21 @@ function die(ship: Ship, sim: CrewWorld, c: CrewMember): void {
   sim.corpses.push({ id, name: c.name, cell: c.cell, age: 0 });
 }
 
+/** A crew member's priority for a job kind; saves from before a kind existed get the default. */
+function prio(c: CrewMember, k: JobKind): number {
+  return c.priority[k] ?? defaultPriorities()[k];
+}
+
 /** The open job of the highest priority that the crew member can reach (nearest first). Takes it. */
 function pickJob(ship: Ship, sim: CrewWorld, c: CrewMember, walk: Walkable): boolean {
-  const open = sim.jobs.filter((j) => j.assignee === null && c.priority[j.kind] > 0);
+  const open = sim.jobs.filter((j) => j.assignee === null && prio(c, j.kind) > 0);
   if (!open.length) return false;
   const dist = (k: string): number => {
     const [x, y] = centroid(...parseCell(k));
     const [cx, cy] = centroid(...parseCell(c.cell));
     return Math.hypot(x - cx, y - cy);
   };
-  open.sort((a, b) => c.priority[b.kind] - c.priority[a.kind] || dist(jobTarget(a)) - dist(jobTarget(b)));
+  open.sort((a, b) => prio(c, b.kind) - prio(c, a.kind) || dist(jobTarget(a)) - dist(jobTarget(b)));
   // Paths are searched for the first few only (performance)
   for (const j of open.slice(0, 4)) {
     const t = jobTarget(j);
@@ -615,7 +620,7 @@ function jobStep(ship: Ship, sim: CrewWorld, c: CrewMember, jobId: number, dt: n
   const skill = jobSkill(job);
   job.done += dt * skillSpeed(c.skills[skill]);
   c.skills[skill] += dt;
-  if (job.done >= WORK_S[job.kind]) {
+  if (job.done >= (job.work ?? WORK_S[job.kind])) {
     const finished = finishStage(ship, sim, sim, c, job, sim.notes);
     if (finished) c.action = null;
   }
