@@ -10,7 +10,7 @@ import type { MachineInst, Room, Ship } from './ship';
 import {
   ALGAE_CO2_LOW, ALGAE_CO2_ON, ALGAE_CO2_TARGET_MIN, ALGAE_RATE_PER_DAY, BREACH_LOSS, CO2_STANDARD, CO2_SAFE_MAX,
   CO2_SUFFOCATE, DAY_SECONDS, DOOR_CLOSE_KPA, DOOR_FLOW_K, O2_SAFE_MAX, O2_STANDARD, O2_SUFFOCATE, O2_TARGET_MIN,
-  START_CO2_TANK, START_O2_TANK, TANK_CAPACITY,
+  START_CO2_TANK, START_O2_TANK, TANK_CAPACITY, MAX_LOSS, OPEN_EDGE_LOSS, VACUUM_KPA,
 } from './constants';
 import { cellKey, edgeCells } from './grid';
 
@@ -94,6 +94,24 @@ export function breachedRooms(ship: Ship, breaches: string[]): Set<string> {
     const inside = ship.floor.has(cellKey(...p)) ? p : q;
     const room = ship.roomAt(cellKey(...inside));
     if (room) out.add(room.anchor);
+  }
+  return out;
+}
+
+/**
+ * Exposure per room: the breaches on its edges and its open (unplated) outer edges. Only rooms with at least one
+ * hole appear. A breach is always on a plated edge (see syncSim); an open edge is outer with no plating.
+ */
+export function exposureOf(ship: Ship, breaches: string[]): Map<string, { breaches: number; open: number }> {
+  const out = new Map<string, { breaches: number; open: number }>();
+  for (const room of ship.rooms()) if (room.open.length) out.set(room.anchor, { breaches: 0, open: room.open.length });
+  for (const e of breaches) {
+    const [p, q] = edgeCells(e);
+    const room = ship.roomAt(cellKey(...(ship.floor.has(cellKey(...p)) ? p : q)));
+    if (!room) continue;
+    const ex = out.get(room.anchor) ?? { breaches: 0, open: 0 };
+    ex.breaches++;
+    out.set(room.anchor, ex);
   }
   return out;
 }
@@ -205,6 +223,10 @@ export interface AirStep {
   avgCO2: number;
   /** Warnings for the ship about the System Terminals */
   notes: string[];
+  /** Rooms with a breach or open plating (anchors) */
+  exposed: string[];
+  /** Rooms in vacuum at the end of the step (anchors): total pressure below VACUUM_KPA */
+  vacuum: string[];
 }
 
 /**
@@ -237,7 +259,8 @@ export function stepAir(
 
   // ---------- System Terminals: seal breached rooms against injection; warn when missing or offline ----------
   const notes: string[] = [];
-  const breached = breachedRooms(ship, breaches);
+  const exposure = exposureOf(ship, breaches);
+  const breached = new Set(exposure.keys());
   const working = new Map<Gas, Set<number>>();
   for (const gas of ['o2', 'co2'] as Gas[]) {
     const t = terminalsOn(machines, nets[gas], powered);
@@ -259,15 +282,13 @@ export function stepAir(
 
   const rooms = roomsByAnchor(ship);
 
-  // ---------- Breaches: the room behind a breach leaks both gases ----------
-  const leak = Math.max(0, 1 - (BREACH_LOSS / 100) * dt);
-  for (const e of breaches) {
-    const [p, q] = edgeCells(e);
-    const inside = ship.floor.has(cellKey(...p)) ? p : q;
-    const room = ship.roomAt(cellKey(...inside));
-    if (!room) continue;
-    sim.o2[room.anchor] = (sim.o2[room.anchor] ?? 0) * leak;
-    sim.co2[room.anchor] = (sim.co2[room.anchor] ?? 0) * leak;
+  // ---------- Exposed rooms leak both gases: each breach and each open edge takes its share per sim second ----------
+  for (const [anchor, ex] of exposure) {
+    const keep = (1 - BREACH_LOSS / 100) ** ex.breaches * (1 - OPEN_EDGE_LOSS / 100) ** ex.open;
+    const loss = Math.min(MAX_LOSS, 100 * (1 - keep)); // % per sim second
+    const f = (1 - loss / 100) ** dt;
+    sim.o2[anchor] = (sim.o2[anchor] ?? 0) * f;
+    sim.co2[anchor] = (sim.co2[anchor] ?? 0) * f;
   }
 
   // ---------- Open doors exchange gas between the two rooms ----------
@@ -295,6 +316,12 @@ export function stepAir(
     sim.co2[k] = Math.max(0, (sim.co2[k] ?? 0) + f.co2);
   }
 
+  const vacuum: string[] = [];
+  for (const room of rooms.values()) {
+    const total = ((sim.o2[room.anchor] ?? 0) + (sim.co2[room.anchor] ?? 0)) / room.cells.length;
+    if (total < VACUUM_KPA) vacuum.push(room.anchor);
+  }
+
   let totalO2 = 0, totalCo2 = 0, tri = 0;
   for (const room of rooms.values()) {
     totalO2 += sim.o2[room.anchor] ?? 0;
@@ -303,6 +330,8 @@ export function stepAir(
   }
   return {
     closedDoors: closed.size,
+    exposed: [...exposure.keys()],
+    vacuum,
     algae,
     avgO2: tri ? totalO2 / tri : 0,
     avgCO2: tri ? totalCo2 / tri : 0,

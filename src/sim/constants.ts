@@ -42,5 +42,10 @@ export const START_CO2_TANK = 100;
 export const DOOR_CLOSE_KPA = 6;
 /** Gas loss at a breach in percent per second of the room's gas */
 export const BREACH_LOSS = 20;
+/** Hull plating: % of a room's gas lost per sim second for each open (unplated) outer edge; cap for all holes together */
+export const OPEN_EDGE_LOSS = 60;
+export const MAX_LOSS = 95;
+/** A room below this total pressure (O2 + CO2, kPa) is in vacuum (SM6 phase 2) */
+export const VACUUM_KPA = 2;
 /** Gas flow through an open door, per second, per kPa of level difference (scaled by room sizes) */
 export const DOOR_FLOW_K = 0.5;

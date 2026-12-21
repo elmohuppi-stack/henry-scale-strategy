@@ -79,6 +79,8 @@ export function insideCell(ship: Ship, edge: string): string {
 /** What the log needs to know about breaches and cables between two steps. */
 export interface ChangeTarget extends LogTarget {
   breaches: string[];
+  /** Open-to-space edges as of the last check (absent = none) */
+  seenOpen?: string[];
   seenBreaches?: string[];
   seenCut?: string[];
 }
@@ -121,6 +123,34 @@ export function recordChanges(ship: Ship, target: ChangeTarget): void {
       text: `A cable was repaired in the ${roomName(ship, k)}.`,
     });
   }
+  // Hull plating: an edge that becomes open opens its room; an open edge that gets plated is logged
+  const seenO = target.seenOpen ?? [];
+  const nowO = ship.openEdges();
+  const nowSet = new Set(nowO);
+  for (const e of nowO) {
+    if (seenO.includes(e)) continue;
+    const cell = insideCell(ship, e);
+    writeLog(target, { cat: 'system', sev: 'warn', title: 'Room opened', cell, text: `The ${roomName(ship, cell)} is open to space.` });
+  }
+  for (const e of seenO) {
+    if (nowSet.has(e) || !ship.hull.has(e)) continue;
+    const cell = insideCell(ship, e);
+    writeLog(target, { cat: 'job', sev: 'info', title: 'Hull plated', cell, text: `The hull of the ${roomName(ship, cell)} was plated.` });
+  }
+  target.seenOpen = nowO;
   target.seenBreaches = [...target.breaches];
   target.seenCut = [...ship.brokenCables];
+}
+
+/** Rooms entering and leaving vacuum (SM6 phase 2). `vacuum` holds the rooms in vacuum now (anchors). */
+export function recordVacuum(ship: Ship, target: LogTarget & { vacuum: string[]; vacuumSeen?: string[] }): void {
+  const was = new Set(target.vacuumSeen ?? []);
+  const now = new Set(target.vacuum);
+  for (const a of target.vacuum) {
+    if (!was.has(a)) writeLog(target, { cat: 'damage', sev: 'danger', title: 'Vacuum', cell: a, text: `The ${roomName(ship, a)} is in vacuum.` });
+  }
+  for (const a of was) {
+    if (!now.has(a)) writeLog(target, { cat: 'system', sev: 'info', title: 'Pressure restored', cell: a, text: `The ${roomName(ship, a)} holds air again.` });
+  }
+  target.vacuumSeen = [...target.vacuum];
 }

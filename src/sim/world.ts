@@ -22,7 +22,7 @@ import { CREW_SIZE, type Corpse, type CrewMember, decayName, isAlive, spawnCrew,
 import { addCorpseJobs, addRepairJobs, type Job } from './jobs';
 import { stepContamination } from './contam';
 import { DAY_SECONDS, FOOD_PER_PERSON_DAY, TANK_CAPACITY } from './constants';
-import { ISSUE_LOG_COOLDOWN_S, recordChanges, writeLog, type LogEntry } from './log';
+import { ISSUE_LOG_COOLDOWN_S, recordChanges, recordVacuum, writeLog, type LogEntry } from './log';
 import { explain, machineTitle } from './explain';
 import { closedDoorSet, levelOf, syncGas, stepAir, CO2_NET_TYPES, O2_NET_TYPES } from './air';
 import { CO2_SAFE_MAX, CO2_SUFFOCATE, O2_SUFFOCATE, O2_TARGET_MIN } from './constants';
@@ -116,6 +116,12 @@ export interface SimState {
   /** Breaches and cut cables as of the last step, to find what changed (not saved; absent = as now) */
   seenBreaches?: string[];
   seenCut?: string[];
+  /** Open-to-space edges as of the last step, to log changes (not saved) */
+  seenOpen?: string[];
+  /** Rooms in vacuum (anchors) after the last air step (not saved) */
+  vacuum: string[];
+  /** Rooms in vacuum as of the last step, to log changes (not saved) */
+  vacuumSeen?: string[];
   /** Ship warnings as of the last step: a warning is logged when it first appears (not saved) */
   warnSeen: string[];
   /** The last game day logged (not saved) */
@@ -188,6 +194,9 @@ export interface Report {
   crewTotal: number;
   /** The log revision (see SimState.logRev) */
   logRev: number;
+  /** Rooms with a breach or open plating, and rooms in vacuum (anchors) (SM6 phase 2) */
+  exposed: string[];
+  vacuum: string[];
 }
 
 export function createSim(ship: Ship, rng: () => number = Math.random): SimState {
@@ -198,7 +207,7 @@ export function createSim(ship: Ship, rng: () => number = Math.random): SimState
     o2: {}, co2: {}, roomOf: {}, tanks: {}, tankGas: {}, ventOn: {}, charge: {}, breaches: [], waterRate: 0,
     crew: roster.crew, corpses: roster.corpses, jobs: roster.jobs, contamination: roster.contamination,
     stats: roster.stats, powered: new Set(), notes: [],
-    log: roster.log ?? (roster.log = []), logRev: 0,
+    log: roster.log ?? (roster.log = []), logRev: 0, seenOpen: ship.openEdges(), vacuum: [],
     warnSeen: [], lastDay: 0, issueLogAt: {},
     chunks: [], nextChunkAt: FIRST_CHUNK_S, nextChunkId: 1, rng,
   };
@@ -214,7 +223,7 @@ export function syncSim(ship: Ship, sim: SimState): void {
   for (const a of bats) if (sim.charge[a] === undefined) sim.charge[a] = 0;
   for (const a of Object.keys(sim.charge)) if (!bats.has(a)) delete sim.charge[a];
   if (sim.breaches.length) {
-    const hull = new Set(ship.hullEdges());
+    const hull = new Set(ship.platedEdges());
     sim.breaches = sim.breaches.filter((e) => hull.has(e));
   }
   sim.rev = ship.revision;
@@ -222,7 +231,7 @@ export function syncSim(ship: Ship, sim: SimState): void {
 
 /** Creates a breach on a random hull edge. Returns the edge or null. */
 export function breachRandom(ship: Ship, sim: SimState, rng: () => number = sim.rng): string | null {
-  const hull = ship.hullEdges().filter((e) => !sim.breaches.includes(e));
+  const hull = ship.platedEdges().filter((e) => !sim.breaches.includes(e));
   if (!hull.length) return null;
   const e = hull[Math.floor(rng() * hull.length)];
   sim.breaches.push(e);
@@ -511,6 +520,8 @@ export function stepSim(ship: Ship, sim: SimState, dt = DT): Report {
 
   // ---------- Air: rooms, algae, vents and tanks, breaches, doors (see air.ts) ----------
   const air = stepAir(ship, sim, { o2: topo.o2Net, co2: topo.co2Net }, topo.doorRooms, powered, setIssue, dt, sim.breaches);
+  sim.vacuum = air.vacuum;
+  recordVacuum(ship, sim);
   const closedDoors = air.closedDoors;
   // Algae tanks: their water and biomass follow how fully they ran (CO2 available in their room)
   for (const f of air.algae.values()) {
@@ -602,6 +613,8 @@ export function stepSim(ship: Ship, sim: SimState, dt = DT): Report {
     co2Capacity: co2Tanks.length * TANK_CAPACITY,
     crewTotal: sim.crew.length,
     logRev: sim.logRev,
+    exposed: air.exposed,
+    vacuum: air.vacuum,
   };
 
   if (rep.day !== sim.lastDay) {

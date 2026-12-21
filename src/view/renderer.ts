@@ -96,6 +96,10 @@ export interface Overlay {
   corpses: { cell: string }[];
   /** Warning icons per room, keyed by the room's anchor cell: breach, noPower, badAir (SM6 phase 1) */
   roomFlags?: Map<string, Set<string>>;
+  /** Open-to-space edges (outer, unplated); rooms in vacuum and rooms exposed, by anchor (SM6 phase 2) */
+  openEdges: string[];
+  vacuumRooms: string[];
+  exposedRooms: string[];
   /** Crew member shown in the crew panel (ringed on the map) */
   highlightCrew: number | null;
   /** Chunk under the pointer while grabbing */
@@ -166,7 +170,7 @@ export class Renderer {
     const px = 1 / s; // one screen pixel width in world units
 
     // 2. Hull shadow outside the hull
-    const hullEdges = ship.hullEdges();
+    const hullEdges = ship.platedEdges();
     const hullChains = chainEdges(hullEdges);
     this.strokeChains(hullChains, '#05070a', 0.9, 0.5);
 
@@ -297,6 +301,8 @@ export class Renderer {
 
     this.roomIcons(ov.roomFlags, px);
 
+    this.vacuumLook(ship, ov, px, cam.scale);
+
     // 9. Walls, doors and hull, over the machines
     this.strokeChains(chainEdges(ship.walls), '#1d2126', 0.22, 0.2);
     this.strokeChains(chainEdges(ship.walls), '#737c85', 0.13, 0);
@@ -405,14 +411,74 @@ export class Renderer {
   }
 
   /** Draws a crew member: a figure facing the way they walk, bobbing while they move, lying down when not awake. */
+  /**
+   * Open-to-space edges and rooms in vacuum or exposed (SM6 phase 2). Drawn over the floor, under the hull outline:
+   * exposed rooms get a light tint, vacuum rooms a stronger one with a frost-blue label at zoom 24 and up.
+   */
+  private vacuumLook(ship: Ship, ov: Overlay, px: number, scale: number): void {
+    const { ctx } = this;
+    if (ov.exposedRooms.length) {
+      ctx.fillStyle = 'rgba(120,150,190,0.15)';
+      ctx.beginPath();
+      for (const a of ov.exposedRooms) {
+        if (ov.vacuumRooms.includes(a)) continue;
+        for (const k of ship.roomAt(a)?.cells ?? []) this.tri(k, 1);
+      }
+      ctx.fill();
+    }
+    if (ov.vacuumRooms.length) {
+      ctx.fillStyle = 'rgba(120,150,190,0.35)';
+      ctx.beginPath();
+      for (const a of ov.vacuumRooms) for (const k of ship.roomAt(a)?.cells ?? []) this.tri(k, 1);
+      ctx.fill();
+    }
+    if (ov.openEdges.length) {
+      ctx.strokeStyle = 'rgba(159,176,200,0.8)';
+      ctx.lineWidth = px * 2;
+      ctx.setLineDash([px * 6, px * 4]);
+      ctx.beginPath();
+      for (const e of ov.openEdges) {
+        const [a, b] = edgeWorld(e);
+        ctx.moveTo(a[0], a[1]);
+        ctx.lineTo(b[0], b[1]);
+      }
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = 'rgba(255,255,255,0.6)';
+      ctx.beginPath();
+      for (const e of ov.openEdges) {
+        const [a, b] = edgeWorld(e);
+        for (const t of [1 / 3, 2 / 3]) {
+          const x = a[0] + (b[0] - a[0]) * t, y = a[1] + (b[1] - a[1]) * t;
+          ctx.moveTo(x + px * 1.5, y);
+          ctx.arc(x, y, px * 1.5, 0, 7);
+        }
+      }
+      ctx.fill();
+    }
+    if (scale >= 24 && ov.vacuumRooms.length) {
+      ctx.font = `600 ${px * 11}px system-ui, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.lineWidth = px * 3;
+      ctx.strokeStyle = 'rgba(0,0,0,.75)';
+      ctx.fillStyle = '#9fb0c8';
+      for (const a of ov.vacuumRooms) {
+        const [x, y] = centroid(...parseCell(a));
+        ctx.strokeText('VACUUM', x, y);
+        ctx.fillText('VACUUM', x, y);
+      }
+    }
+  }
+
   /** Warning icons in rooms with a breach, no power or bad air (SM6 phase 1). Sized in screen pixels. */
   private roomIcons(flags: Map<string, Set<string>> | undefined, px: number): void {
     if (!flags || !flags.size) return;
     const { ctx } = this;
     const r = 8 * px;
-    const glyph: Record<string, [string, string]> = { breach: ['!', '#ff7b7b'], noPower: ['P', '#ffb86b'], badAir: ['A', '#ffb86b'] };
+    const glyph: Record<string, [string, string]> = { breach: ['!', '#ff7b7b'], vacuum: ['V', '#9fb0c8'], open: ['O', '#ffb86b'], noPower: ['P', '#ffb86b'], badAir: ['A', '#ffb86b'] };
     for (const [anchor, set] of flags) {
-      const list = ['breach', 'noPower', 'badAir'].filter((f) => set.has(f));
+      const list = ['breach', 'vacuum', 'open', 'noPower', 'badAir'].filter((f) => set.has(f));
       const [x, y] = squareCenter(anchor);
       list.forEach((f, n) => {
         const [g, col] = glyph[f];
@@ -660,7 +726,7 @@ export class Renderer {
       ctx.beginPath();
       for (const o of orders) {
         if (o.mode !== mode) continue;
-        if (o.what === 'wall' || o.what === 'door') {
+        if (o.what === 'wall' || o.what === 'door' || o.what === 'hull') {
           const [a, b] = edgeWorld(o.key);
           ctx.moveTo(a[0], a[1]);
           ctx.lineTo(b[0], b[1]);

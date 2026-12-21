@@ -1,7 +1,8 @@
 // Ship model: floor triangles, walls, doors, machines, cables and pipes on the square grid
 // (each square split into four triangles, see grid.ts). Cells are keys "i,j,d".
 // Rules:
-//  - Hull = every edge with floor on exactly one side (automatic, not stored).
+//  - Hull = every edge with floor on exactly one side. Its plating (the hull set) is stored and follows the floor;
+//    an outer edge without plating is open to space.
 //  - Walls and doors only exist on interior edges (floor on both sides),
 //    and never inside the footprint of one machine.
 //  - Rooms = connected floor triangles, separated by walls and doors.
@@ -17,13 +18,13 @@ import type { Job } from './jobs';
 import { type Order, orderId, readOrder } from './orders';
 
 export const SHIP_FORMAT = 'raumschiff-dreieck';
-/** Version 7 adds the crew and corpses. Version 8 adds jobs, contamination, crew skills, genes and traits. Version 9 adds planned construction (orders). Version 10 adds the CO2 pipes. */
-export const SHIP_VERSION = 11;
+/** Version 7 adds the crew and corpses. Version 8 adds jobs, contamination, crew skills, genes and traits. Version 9 adds planned construction (orders). Version 10 adds the CO2 pipes. Version 11 adds the log. Version 12 adds the hull plating. */
+export const SHIP_VERSION = 12;
 /**
  * Older saves that still load. Version 5 had vents: each one becomes an oxygen outlet on load.
  * Versions 4 to 6 have no crew: a new crew is spawned on the bunks.
  */
-const LOADABLE_VERSIONS = [4, 5, 6, 7, 8, 9, 10, 11];
+const LOADABLE_VERSIONS = [4, 5, 6, 7, 8, 9, 10, 11, 12];
 
 /** Machine in the save format: [anchor, type, facing 0–7, state] */
 export type MachineRecord = [string, string, number, MachineState];
@@ -54,6 +55,8 @@ export interface ShipData {
   stats?: { buried: number; jettisoned: number };
   /** Version 9: planned construction (absent in older saves) */
   orders?: Order[];
+  /** Version 12: plated outer edges (older saves: every outer edge is plated) */
+  hull?: string[];
 }
 
 export interface Room {
@@ -66,6 +69,8 @@ export interface Room {
   machines: string[];
   /** Room type from the machines, "Empty" without a machine */
   type: string;
+  /** Outer edges of the room without plating: open to space */
+  open: string[];
 }
 
 export interface MachineInst {
@@ -84,12 +89,16 @@ interface Derived {
   byCell: Map<string, number>;
   occ: Map<string, string>;
   list: MachineInst[];
+  /** Outer edges without plating, all rooms */
+  open: string[];
 }
 
 export class Ship {
   readonly floor = new Set<string>();
   readonly walls = new Set<string>();
   readonly doors = new Set<string>();
+  /** Plated outer edges. Every member is an edge with floor on exactly one side (see setFloor). */
+  readonly hull = new Set<string>();
   /** Anchor key → machine type */
   readonly machines = new Map<string, string>();
   /** Anchor key → state (default: type default) */
@@ -127,6 +136,24 @@ export class Ship {
     return this.floor.has(cellKey(...a)) && this.floor.has(cellKey(...b));
   }
 
+  /** Plates (on) or unplates (off) one outer edge. Only outer edges can be plated. */
+  setPlate(edge: string, on: boolean): boolean {
+    if (on) {
+      if (this.edgeKind(edge) !== 'hull' || this.hull.has(edge)) return false;
+      this.hull.add(edge);
+    } else if (!this.hull.delete(edge)) return false;
+    this.touch();
+    return true;
+  }
+  /** Outer edges with plating. */
+  platedEdges(): string[] {
+    return this.hullEdges().filter((e) => this.hull.has(e));
+  }
+  /** Outer edges without plating: open to space (cached with the rooms). */
+  openEdges(): string[] {
+    return this.derive().open;
+  }
+
   edgeKind(edge: string): EdgeKind {
     const [a, b] = edgeCells(edge);
     const fa = this.floor.has(cellKey(...a)), fb = this.floor.has(cellKey(...b));
@@ -160,8 +187,18 @@ export class Ship {
       const [i, j, d] = parseCell(cell);
       for (const e of cellEdges(i, j, d)) { this.walls.delete(e); this.doors.delete(e); }
     }
+    this.updateHull(cell);
     this.touch();
     return true;
+  }
+
+  /** Plating follows the floor: an edge is plated when floor lies on exactly one side of it (new outer edges are plated, edges that became interior lose it). */
+  private updateHull(cell: string): void {
+    const [i, j, d] = parseCell(cell);
+    for (const e of cellEdges(i, j, d)) {
+      if (this.edgeKind(e) === 'hull') this.hull.add(e);
+      else this.hull.delete(e);
+    }
   }
 
   setWall(edge: string, on: boolean): boolean {
@@ -316,9 +353,23 @@ export class Ship {
           stack.push(n);
         }
       }
-      rooms.push({ id, cells, doors: [...doors], anchor: start, machines: [], type: 'Empty' });
+      rooms.push({ id, cells, doors: [...doors], anchor: start, machines: [], type: 'Empty', open: [] });
     }
 
+    // Open edges per room: outer edges (no floor beyond) without plating
+    const openAll: string[] = [];
+    for (const room of rooms) {
+      for (const k of room.cells) {
+        const [i, j, d] = parseCell(k);
+        for (const e of EDGE_INDICES) {
+          if (this.floor.has(cellKey(...neighbor(i, j, d, e)))) continue;
+          const ek = edgeKey(i, j, d, e);
+          if (this.hull.has(ek)) continue;
+          room.open.push(ek);
+          openAll.push(ek);
+        }
+      }
+    }
     const occ = new Map<string, string>();
     const list: MachineInst[] = [];
     for (const [anchor, type] of this.machines) {
@@ -343,7 +394,7 @@ export class Ship {
       let best = 0;
       for (const [name, n] of counts) if (n > best) { best = n; room.type = name; }
     }
-    return { rooms, byCell, occ, list };
+    return { rooms, byCell, occ, list, open: openAll };
   }
 
   rooms(): Room[] {
@@ -370,6 +421,7 @@ export class Ship {
       pipes: [...this.pipes].sort(),
       co2Pipes: [...this.co2Pipes].sort(),
       brokenCables: [...this.brokenCables].sort(),
+      hull: [...this.hull].sort(),
       orders: [...this.orders.values()],
       ...(this.crewState ? {
         crew: this.crewState.crew,
@@ -390,6 +442,12 @@ export class Ship {
     }
     const ship = new Ship();
     for (const k of d.floor ?? []) ship.floor.add(String(k));
+    // Version 12 stores the plating. Older saves load fully plated (every outer edge).
+    if (version === 12) {
+      for (const k of d.hull ?? []) if (ship.edgeKind(String(k)) === 'hull') ship.hull.add(String(k));
+    } else {
+      for (const e of ship.hullEdges()) ship.hull.add(e);
+    }
     for (const k of d.walls ?? []) if (ship.isInterior(String(k))) ship.walls.add(String(k));
     for (const k of d.doors ?? []) if (ship.isInterior(String(k))) ship.doors.add(String(k));
     const used = new Set<string>();
@@ -444,6 +502,7 @@ export class Ship {
 
   clear(): void {
     this.floor.clear();
+    this.hull.clear();
     this.orders.clear();
     this.walls.clear();
     this.doors.clear();

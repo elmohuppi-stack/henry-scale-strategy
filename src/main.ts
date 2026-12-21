@@ -3,11 +3,11 @@
 // Grid: squares, each split into four triangles (see sim/grid.ts).
 
 import { createDefaultShip, defaultShipCenter } from './sim/defaultShip';
-import { levelAt } from './sim/air';
-import { cellKey, centroid, distToSegment, edgeWorld, FIELD_AREA_M2, nearestEdge, nearestLattice, parseCell, pointToCell, type Pt } from './sim/grid';
+import { exposureOf, levelAt } from './sim/air';
+import { cellKey, centroid, distToSegment, edgeCells, edgeWorld, FIELD_AREA_M2, nearestEdge, nearestLattice, parseCell, pointToCell, type Pt } from './sim/grid';
 import { recordChanges, type LogEntry } from './sim/log';
 import { explain, roomFlags } from './sim/explain';
-import { CO2_SAFE_MAX, O2_TARGET_MIN } from './sim/constants';
+import { CO2_SAFE_MAX, O2_TARGET_MIN, VACUUM_KPA } from './sim/constants';
 import { renderResourceBar, type ResItem, type Trend } from './ui/resourceBar';
 import { renderLog, type LogFilter } from './ui/logPanel';
 import { renderAlerts } from './ui/alerts';
@@ -26,18 +26,20 @@ import { ACTIONS, actionForKey, assignKey, clashOf, defaultKeyMap, keyLabel, loa
 import './style.css';
 
 type ToolId =
-  | 'select' | 'floor' | 'floor-remove' | 'wall' | 'wall-remove' | 'door' | 'door-remove'
+  | 'select' | 'floor' | 'floor-remove' | 'wall' | 'wall-remove' | 'door' | 'door-remove' | 'hull' | 'hull-remove'
   | 'machine' | 'machine-remove' | 'cable' | 'pipe' | 'co2pipe' | 'cut' | 'repair' | 'grab';
 interface Tool { id: ToolId; name: string; color: string; hint: string }
 
 const TOOLS: Tool[] = [
   { id: 'select', name: 'Select', color: '#4fd1ff', hint: 'Click a room to show its data.' },
-  { id: 'floor', name: 'Place floor', color: '#5fe08a', hint: 'Paint floor with the shape below. Shift removes. The hull forms automatically.' },
+  { id: 'floor', name: 'Place floor', color: '#5fe08a', hint: 'Paint floor with the shape below. Shift removes. The crew plates the hull as it builds.' },
   { id: 'floor-remove', name: 'Remove floor', color: '#ff5d5d', hint: 'Removes floor with the shape below, together with walls, doors, machines, cables and pipes on it.' },
   { id: 'wall', name: 'Draw wall', color: '#a0dcff', hint: 'Walls on edges between two floor cells. Lines or outlines of the shape below. Shift removes.' },
   { id: 'wall-remove', name: 'Remove wall', color: '#ff8a6d', hint: 'Removes walls and doors on the edges of the shape below.' },
   { id: 'door', name: 'Place door', color: '#e0b13a', hint: 'Click an interior edge to place a door (replaces the wall).' },
   { id: 'door-remove', name: 'Remove door', color: '#ff8a6d', hint: 'Click a door to remove it. An open edge remains.' },
+  { id: 'hull', name: 'Plate hull', color: '#a8b1ba', hint: 'Plate open edges of the outer hull. The crew does the work.' },
+  { id: 'hull-remove', name: 'Remove hull plating', color: '#ff5d5d', hint: 'Open edges of the outer hull to space. The room behind them loses its air.' },
   { id: 'machine', name: 'Place machine', color: '#ffb86b', hint: 'Click to queue the machine selected below: the crew builds it. Green = fits, red = not possible.' },
   { id: 'machine-remove', name: 'Remove machine', color: '#ff8a6d', hint: 'Click to remove the machine under the pointer (or a planned build on that square).' },
   { id: 'cable', name: 'Lay cable', color: '#ffd24d', hint: 'Cables carry power. A cut cable carries nothing. Shift removes.' },
@@ -49,7 +51,7 @@ const TOOLS: Tool[] = [
 ];
 /** Tools that paint triangles (floor, cables, pipes, cut, repair) and tools that paint walls */
 const CELL_TOOLS: ToolId[] = ['floor', 'floor-remove', 'cable', 'pipe', 'co2pipe', 'cut', 'repair'];
-const WALL_TOOLS: ToolId[] = ['wall', 'wall-remove'];
+const WALL_TOOLS: ToolId[] = ['wall', 'wall-remove', 'hull', 'hull-remove'];
 const VIEWS: { id: ViewMode; name: string }[] = [
   { id: 'normal', name: 'Normal' },
   { id: 'energie', name: 'Power' },
@@ -296,6 +298,19 @@ function applyCells(t: ToolId, cells: string[], remove: boolean): void {
     }
   }
 }
+/** Plating on outer edges (SM6 phase 2). Edges that cannot take the change (not outer, already so) are skipped. */
+function applyHull(edges: string[], remove: boolean): void {
+  let openRoom: string | null = null;
+  for (const e of edges) {
+    if (!remove) { construct('build', 'hull', e); continue; }
+    if (ship.edgeKind(e) !== 'hull' || !ship.hull.has(e)) continue;
+    const [p, q] = edgeCells(e);
+    const room = ship.roomAt(cellKey(...(ship.floor.has(cellKey(...p)) ? p : q)));
+    if (room && ((sim.o2[room.anchor] ?? 0) + (sim.co2[room.anchor] ?? 0)) / room.cells.length > VACUUM_KPA) openRoom ??= room.type;
+    construct('decon', 'hull', e);
+  }
+  if (openRoom) flashMsg(`Removing plating opens the ${openRoom} to space.`);
+}
 /** Walls on edges. Removing also removes doors. */
 function applyWalls(edges: string[], remove: boolean): void {
   for (const e of edges) {
@@ -306,7 +321,9 @@ function applyWalls(edges: string[], remove: boolean): void {
 }
 /** Lines and areas: walls use the edges (or the outline of an area), other tools use the triangles. */
 function applyTarget(t: ToolId, target: ShapeTarget, remove: boolean): void {
-  if (WALL_TOOLS.includes(t)) applyWalls(target.edges ?? boundaryEdges(target.cells ?? []), remove);
+  const edges = target.edges ?? boundaryEdges(target.cells ?? []);
+  if (t === 'hull' || t === 'hull-remove') applyHull(edges, remove);
+  else if (WALL_TOOLS.includes(t)) applyWalls(edges, remove);
   else applyCells(t, target.cells ?? edgesToCells(target.edges ?? []), remove);
 }
 function paintAt(p: Pt, remove: boolean): void {
@@ -902,7 +919,7 @@ function toggleHelp(): void { $('help').hidden = !$('help').hidden; }
 
 renderKeySettings();
 const TOOL_GROUPS: [string, ToolId[]][] = [
-  ['Structure', ['floor', 'floor-remove', 'wall', 'wall-remove', 'door', 'door-remove']],
+  ['Structure', ['floor', 'floor-remove', 'wall', 'wall-remove', 'door', 'door-remove', 'hull', 'hull-remove']],
   ['Machines', ['machine', 'machine-remove']],
   ['Networks', ['cable', 'pipe', 'co2pipe']],
   ['Tools', ['select', 'repair', 'grab', 'cut']],
@@ -1185,6 +1202,14 @@ function renderCrewPanel(): void {
     ${crewTabHtml(c)}`;
 }
 
+/** Hull and pressure rows of the room panel (SM6 phase 2). */
+function roomHullRows(room: Room): string {
+  const ex = exposureOf(ship, sim.breaches).get(room.anchor);
+  const hull = ex ? `<span style="color:#ff7b7b">Open to space: ${ex.open} open edge(s), ${ex.breaches} breach(es)</span>` : 'Sealed';
+  const kpa = ((sim.o2[room.anchor] ?? 0) + (sim.co2[room.anchor] ?? 0)) / room.cells.length;
+  const vac = kpa < VACUUM_KPA ? ' · <span style="color:#9fb0c8">vacuum</span>' : '';
+  return `<tr><td>Hull</td><td>${hull}</td></tr><tr><td>Pressure</td><td>${kpa.toFixed(1)} kPa${vac}</td></tr>`;
+}
 function renderInfo(): void {
   renderCrewPanel();
   renderCommandBar();
@@ -1206,6 +1231,7 @@ function renderInfo(): void {
         <tr><td>Floor triangles</td><td>${sel.cells.length}</td></tr>
         <tr><td>Area</td><td>${(sel.cells.length * FIELD_AREA_M2).toFixed(0)} m²</td></tr>
         <tr><td>Doors</td><td>${sel.doors.length}</td></tr>
+        ${roomHullRows(sel)}
         ${machineRows || '<tr><td>Machines</td><td>none</td></tr>'}
       </table>`;
     if (sel.type === 'Empty') html += '<div class="warn">⚠ No machine: the room has no type yet (tool "Place machine", key 8).</div>';
@@ -1223,7 +1249,7 @@ function renderInfo(): void {
     <tr><td>CO2 pipe triangles</td><td>${ship.co2Pipes.size}</td></tr>
     <tr><td>Wall edges</td><td>${ship.walls.size}</td></tr>
     <tr><td>Doors</td><td>${ship.doors.size}</td></tr>
-    <tr><td>Hull edges</td><td>${ship.hullEdges().length}</td></tr>
+    <tr><td>Hull edges</td><td>${ship.platedEdges().length} plated, ${ship.openEdges().length} open</td></tr>
     <tr><td>Breaches</td><td>${breaches}</td></tr></table>`;
   if (rooms.length > 1 && noDoor.length) html += `<div class="warn">⚠ ${noDoor.length} room(s) without a door</div>`;
   else if (rooms.length) html += '<div class="ok">✓ All rooms reachable through doors</div>';
@@ -1322,6 +1348,9 @@ function overlay(): Overlay {
     brushCells: [], brushMode: 'add', edgePreview: [], edgeMode: 'wall', latticeMarker: null,
     hoverRoom: null, selectedRoom: null, machinePreview: null,
     roomFlags: roomFlagCache,
+    openEdges: ship.openEdges(),
+    vacuumRooms: lastReport?.vacuum ?? [],
+    exposedRooms: lastReport?.exposed ?? [],
     mode: autoView(),
     powered: lastReport?.powered ?? NO_SET,
     unpowered: lastReport?.unpowered ?? NO_SET,

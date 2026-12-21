@@ -66,7 +66,7 @@ describe('Ship', () => {
 
   it('saves in format version 10 and rejects older triangle-grid files', () => {
     const s = createDefaultShip();
-    expect(s.toJSON().version).toBe(11);
+    expect(s.toJSON().version).toBe(12);
     expect(() => Ship.fromJSON({ format: 'raumschiff-dreieck', version: 3, floor: [], walls: [], doors: [] })).toThrow();
   });
 

@@ -19,7 +19,7 @@ import {
   type Carried, defaultPriorities, defaultSkills, dropCarried, finishStage, type Job, type JobKind,
   jobSkill, jobTarget, releaseJobs, type Skill, skillSpeed, WORK_S, type JobWorld,
 } from './jobs';
-import { applyOrder, ORDER_NAMES, ORDER_WORK_S, orderStand } from './orders';
+import { applyOrder, ORDER_NAMES, orderStand, orderWork } from './orders';
 
 /** Crew members at the start of a new ship (one per bunk, up to this number) */
 export const CREW_SIZE = 9;
@@ -75,7 +75,7 @@ export type Action =
   | { kind: 'drink'; left: number }
   | { kind: 'sleep'; bunk: string | null }
   | { kind: 'job'; jobId: number }
-  | { kind: 'order'; id: string; done: number }
+  | { kind: 'order'; id: string; done: number; need?: number }
   | { kind: 'treat' };
 
 export interface CrewMember {
@@ -485,7 +485,7 @@ function pickOrder(ship: Ship, sim: CrewWorld, c: CrewMember, walk: Walkable): b
   cands.sort((a, b) => a.d - b.d);
   for (const k of cands.slice(0, 6)) {
     if (k.stand !== c.cell && findPath(ship, c.cell, k.stand, walk) === null) continue;
-    c.action = { kind: 'order', id: k.id, done: 0 };
+    c.action = { kind: 'order', id: k.id, done: 0, need: orderWork(ship, ship.orders.get(k.id)!) };
     return true;
   }
   // Something was waiting but none is reachable: look again in a few seconds (path searches are not free)
@@ -504,7 +504,7 @@ function orderStep(ship: Ship, sim: CrewWorld, c: CrewMember, a: Extract<Action,
   if (r !== 'arrived') return;
   c.skills.construction += dt;
   a.done += dt * skillSpeed(c.skills.construction);
-  if (a.done < ORDER_WORK_S[o.what]) return;
+  if (a.done < (a.need ?? orderWork(ship, o))) return;
   ship.removeOrder(a.id);
   if (!applyOrder(ship, o)) sim.notes.push(`A ${ORDER_NAMES[o.what]} order was dropped: the ship does not allow it there.`);
   c.action = null;

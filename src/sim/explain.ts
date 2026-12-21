@@ -35,7 +35,7 @@ export function explain(ship: Ship, sim: SimState, rep: Report, anchor: string):
 }
 
 /** Warning flags per room (keyed by the room's anchor): a breach, no power, or bad air (SM6 spec p01 §4.4). */
-export type RoomFlag = 'breach' | 'noPower' | 'badAir';
+export type RoomFlag = 'breach' | 'noPower' | 'badAir' | 'vacuum' | 'open';
 
 export function roomFlags(ship: Ship, sim: SimState, rep: Report): Map<string, Set<RoomFlag>> {
   const out = new Map<string, Set<RoomFlag>>();
@@ -45,6 +45,10 @@ export function roomFlags(ship: Ship, sim: SimState, rep: Report): Map<string, S
     out.set(anchor, s);
   };
   for (const a of breachedRooms(ship, sim.breaches)) flag(a, 'breach');
+  // Vacuum, and exposed by open plating (no breach): the room has no hull where it is open (SM6 phase 2)
+  const breachRooms = breachedRooms(ship, sim.breaches);
+  for (const a of rep.vacuum) flag(a, 'vacuum');
+  for (const a of rep.exposed) if (!breachRooms.has(a) && !rep.vacuum.includes(a)) flag(a, 'open');
   for (const room of ship.rooms()) {
     if (room.machines.some((a) => rep.unpowered.has(a))) flag(room.anchor, 'noPower');
     const size = room.cells.length;
