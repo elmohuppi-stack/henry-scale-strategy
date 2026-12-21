@@ -10,7 +10,8 @@ import {
   DAY_SECONDS, FOOD_PER_PERSON_DAY, O2_PER_PERSON_DAY, CO2_SUFFOCATE, O2_SAFE_MAX, O2_SUFFOCATE, RESP_QUOTIENT, WATER_PER_PERSON_DAY,
 } from './constants';
 import { badAir, breathable, levelAt, type AirState } from './air';
-import { capacities, freshBody, immunity, type Body, vitalDestroyed } from './body';
+import { capacities, freshBody, healedEnough, healStep, immunity, injured, PARTS, pain, type Body, vitalDestroyed } from './body';
+import { partName } from '../ui/format';
 import { canStep, findNearest, findPath, type Walkable } from './path';
 import { cellKey, centroid, EDGE_INDICES, edgeKey, neighbor, parseCell } from './grid';
 import type { Ship } from './ship';
@@ -60,6 +61,14 @@ const FEVER_RISE_PER_DAY = 0.5;
 const FEVER_TREAT_PER_DAY = 0.8;
 /** A crew member with at least this fever goes to the sickbay */
 const FEVER_SEEK = 0.2;
+
+/** Healing on a working med bed is this much faster (SM6 phase 4) */
+export const MEDBED_HEAL_FACTOR = 3;
+/** Pain lowers consciousness by this share at full pain */
+const PAIN_CONSCIOUSNESS = 0.5;
+/** From this pain on, work is slower by PAIN_WORK_FACTOR */
+const PAIN_SLOW_AT = 0.5;
+const PAIN_WORK_FACTOR = 0.7;
 
 /** Genes (M5c). Metabolic overdrive doubles food, water and oxygen use. */
 export const GENE_NAMES: Record<string, string> = { metabolic_overdrive: 'Metabolic overdrive' };
@@ -142,6 +151,11 @@ export interface CrewWorld extends CrewRoster, JobWorld, AirState {
   water: number;
   wastewater: number;
   rng: () => number;
+  /** Last seen health per crew member and part, to log losses (SM6 phase 4; not saved) */
+  seenHealth?: Record<number, Record<string, number>>;
+  /** Crew members with an injury, and those being treated for one (SM6 phase 4; not saved) */
+  hurt?: number[];
+  treating?: number[];
   /** Notes about what went wrong (failed builds, waiting relocations); cleared every step by the simulation */
   notes: string[];
 }
@@ -227,6 +241,7 @@ export function stepCrew(ship: Ship, sim: CrewWorld, dt: number, closedDoors: Se
     const stages = STAGES.map((id) => condition(c, id));
     breathe(ship, sim, c, dt);
     needsAndConditions(ship, c, sim, dt, sick);
+    bodyChanges(sim, c);
     stageChanges(sim, c, stages);
     if (!isAlive(c)) { die(ship, sim, c); continue; }
     const before = c.state;
@@ -310,9 +325,16 @@ function needsAndConditions(ship: Ship, c: CrewMember, sim: CrewWorld, dt: numbe
     c.rest = clamp01(c.rest + perDay(bunk ? REST_GAIN_BUNK_PER_DAY : REST_GAIN_FLOOR_PER_DAY, dt));
   } else if (c.state === 'unconscious') {
     c.rest = clamp01(c.rest + perDay(REST_GAIN_FLOOR_PER_DAY, dt));
+  } else if (c.action?.kind === 'treat') {
+    // Resting in the sickbay: the bunk rate, so a long treatment does not exhaust them
+    c.rest = clamp01(c.rest + perDay(REST_GAIN_BUNK_PER_DAY, dt));
   } else {
     c.rest = clamp01(c.rest - perDay(REST_FALL_PER_DAY, dt));
   }
+
+  // Healing: a treated crew member on a working med bed heals faster (SM6 phase 4)
+  const onMedBed = c.action?.kind === 'treat' && sick.has(c.cell);
+  healStep(c.body, dt, onMedBed ? MEDBED_HEAL_FACTOR : 1);
 
   // Malnourished: rises while there is no food, falls once there is
   const mal = condition(c, 'malnourished');
@@ -357,6 +379,46 @@ function needsAndConditions(ship: Ship, c: CrewMember, sim: CrewWorld, dt: numbe
   if (fatal) c.state = 'dead';
 }
 
+/** Work speed factor: slower in pain (SM6 phase 4). */
+function painSpeed(body: Body): number {
+  return pain(body) >= PAIN_SLOW_AT ? PAIN_WORK_FACTOR : 1;
+}
+
+/**
+ * Logs parts that were lost, the start of treatment for injuries and the end of an injury (SM6 phase 4).
+ */
+function bodyChanges(sim: CrewWorld, c: CrewMember): void {
+  const seen = ((sim.seenHealth ??= {})[c.id] ??= {});
+  for (const p of PARTS) {
+    const now = c.body[p.id].health;
+    const prev = seen[p.id] ?? now;
+    seen[p.id] = now;
+    if (prev > 0 && now === 0) {
+      const name = partName(p.id);
+      writeLog(sim, {
+        cat: 'crew', sev: 'danger', title: `${c.name}: ${name} lost`, cell: c.cell, crew: c.id,
+        text: `${c.name} lost the ${name.toLowerCase()} (${c.body[p.id].cause ?? 'other'}).`,
+      });
+    }
+  }
+  const hurt = (sim.hurt ??= []);
+  const treating = (sim.treating ??= []);
+  const damaged = PARTS.some((p) => !c.body[p.id].missing && c.body[p.id].health < 1);
+  if (damaged && !hurt.includes(c.id)) hurt.push(c.id);
+  if (!damaged && hurt.includes(c.id)) {
+    hurt.splice(hurt.indexOf(c.id), 1);
+    writeLog(sim, { cat: 'crew', sev: 'info', title: `${c.name} healed`, cell: c.cell, crew: c.id, text: `${c.name}'s injuries have healed.` });
+  }
+  const now = c.action?.kind === 'treat' && injured(c.body);
+  const was = treating.includes(c.id);
+  if (now && !was) {
+    treating.push(c.id);
+    writeLog(sim, { cat: 'crew', sev: 'info', title: `${c.name} in the sickbay`, cell: c.cell, crew: c.id, text: `${c.name} is being treated for injuries.` });
+  } else if (!now && was) {
+    treating.splice(treating.indexOf(c.id), 1);
+  }
+}
+
 function goUnconscious(sim: CrewWorld, c: CrewMember): void {
   c.state = 'unconscious';
   c.action = null;
@@ -368,7 +430,8 @@ function goUnconscious(sim: CrewWorld, c: CrewMember): void {
 /** Unconsciousness from low consciousness (suffocation, oxygen poisoning, fever) and from sleep deprivation. */
 function consciousness(sim: CrewWorld, c: CrewMember, dt: number): void {
   const cons = capacities(c.body, c.traits).consciousness
-    * (1 - 0.8 * condition(c, 'suffocation')) * (1 - 0.3 * condition(c, 'poisoning')) * (1 - 0.5 * condition(c, 'fever'));
+    * (1 - 0.8 * condition(c, 'suffocation')) * (1 - 0.3 * condition(c, 'poisoning')) * (1 - 0.5 * condition(c, 'fever'))
+    * (1 - PAIN_CONSCIOUSNESS * pain(c.body));
   if (c.state !== 'unconscious' && cons < 0.1) { goUnconscious(sim, c); return; }
   if (c.state === 'unconscious') {
     if (cons >= 0.3 && c.rest >= 0.5) c.state = 'awake';
@@ -455,7 +518,7 @@ function decide(ship: Ship, sim: CrewWorld, c: CrewMember, walk: Walkable, sick:
     sleepHere(c, null); // no bunk or no way to it: sleep on the floor
     return;
   }
-  if (condition(c, 'fever') >= FEVER_SEEK && sick.size) {
+  if ((condition(c, 'fever') >= FEVER_SEEK || injured(c.body)) && sick.size) {
     if (sick.has(c.cell)) { c.action = { kind: 'treat' }; return; }
     const p = findNearest(ship, c.cell, (k) => sick.has(k), walk);
     if (p && p.length) {
@@ -508,7 +571,7 @@ function orderStep(ship: Ship, sim: CrewWorld, c: CrewMember, a: Extract<Action,
   if (r === 'blocked') { c.action = null; c.cooldown = RETRY_S; return; }
   if (r !== 'arrived') return;
   c.skills.construction += dt;
-  a.done += dt * skillSpeed(c.skills.construction);
+  a.done += dt * skillSpeed(c.skills.construction) * painSpeed(c.body);
   if (a.done < (a.need ?? orderWork(ship, o))) return;
   ship.removeOrder(a.id);
   if (!applyOrder(ship, o)) sim.notes.push(`A ${ORDER_NAMES[o.what]} order was dropped: the ship does not allow it there.`);
@@ -536,7 +599,7 @@ function runAction(ship: Ship, sim: CrewWorld, c: CrewMember, dt: number, walk: 
     orderStep(ship, sim, c, a, dt, walk);
   } else if (a.kind === 'treat') {
     // Stays in the sickbay until the fever is gone; a hungry or thirsty crew member goes to eat or drink first
-    if (condition(c, 'fever') < 0.05 || c.food < NEED_LOW || c.water < NEED_LOW) c.action = null;
+    if ((condition(c, 'fever') < 0.05 && healedEnough(c.body)) || c.food < NEED_LOW || c.water < NEED_LOW) c.action = null;
   } else if (a.kind === 'eat') {
     a.left -= dt;
     if (a.left <= 0) {
@@ -618,7 +681,7 @@ function jobStep(ship: Ship, sim: CrewWorld, c: CrewMember, jobId: number, dt: n
   }
   if (r !== 'arrived') return;
   const skill = jobSkill(job);
-  job.done += dt * skillSpeed(c.skills[skill]);
+  job.done += dt * skillSpeed(c.skills[skill]) * painSpeed(c.body);
   c.skills[skill] += dt;
   if (job.done >= (job.work ?? WORK_S[job.kind])) {
     const finished = finishStage(ship, sim, sim, c, job, sim.notes);

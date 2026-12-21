@@ -15,6 +15,12 @@ export function formatTime(t: number): { short: string; full: string } {
   return { short: `D${day} ${hh}:${mm}`, full: `Day ${day}, ${hh}:${mm}` };
 }
 
+/** Name of a body part for the panels and the log: "lung_l" is "Lung (left)" (SM6 phase 4). */
+export function partName(id: string): string {
+  const s = id.replace(/_l$/, ' (left)').replace(/_r$/, ' (right)').replace(/_/g, ' ');
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
 /** Whole numbers with thin-space thousands: 12 000 */
 export function fmtNum(n: number): string {
   return String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, '\u2009');

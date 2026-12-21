@@ -11,14 +11,14 @@ import { CO2_SAFE_MAX, O2_TARGET_MIN, VACUUM_KPA } from './sim/constants';
 import { renderResourceBar, type ResItem, type Trend } from './ui/resourceBar';
 import { renderLog, type LogFilter } from './ui/logPanel';
 import { renderAlerts } from './ui/alerts';
-import { esc, fmtNum, formatTime } from './ui/format';
+import { esc, fmtNum, formatTime, partName } from './ui/format';
 import { MACHINE_STATES, MACHINES, machineCells } from './sim/machines';
 import { type MachineInst, type Room, Ship, type ShipData } from './sim/ship';
 import { BRUSH_SIZES, boundaryEdges, brushCells, type BrushSize, DEFAULT_OPTS, edgesToCells, SHAPE_GROUPS, SHAPES, type ShapeKind, type ShapeOpts, type ShapeTarget, shapeTarget } from './sim/shapes';
 import { breachRandom, createSim, cutRandomCable, DT, grabChunkAt, type Report, sealBreaches, type SimState, stateLabel, stepSim } from './sim/world';
 import { isAlive, type CrewMember } from './sim/crew';
 import { addJob, breachCell, JOB_NAMES, WORK_S, SKILL_NAMES, SKILLS, skillLevel, type JobKind, xpForLevel, xpToNext } from './sim/jobs';
-import { capacities, efficiency, immunity, PARTS } from './sim/body';
+import { capacities, efficiency, immunity, injured, injureRandomOuter, PARTS, pain } from './sim/body';
 import { type Camera, type CrewView, type Ghost, type Overlay, Renderer, type ViewMode } from './view/renderer';
 import { crewPoint, extrapolate } from './view/glide';
 import { applyOrder, ORDER_NAMES, orderId, orderProblem, type Order, type OrderMode, type OrderWhat } from './sim/orders';
@@ -1014,9 +1014,16 @@ $('import').onclick = () => $('file').click();
 };
 // Crew panel: tabs and close button (one listener, so it survives the panel being redrawn)
 $('crew-panel').addEventListener('click', (e) => {
-  const el = (e.target as HTMLElement).closest<HTMLElement>('[data-tab],[data-close],[data-cancel]');
+  const el = (e.target as HTMLElement).closest<HTMLElement>('[data-tab],[data-close],[data-cancel],[data-allparts],[data-injure]');
   if (!el) return;
   if (el.dataset.close !== undefined) { selectedCrew = null; refreshUi(); return; }
+  if (el.dataset.allparts !== undefined) { showAllParts = !showAllParts; renderCrewPanel(); return; }
+  if (el.dataset.injure !== undefined) {
+    // Debug: 0.4 damage to a random outer part of this crew member (SM6 phase 4)
+    const who = sim.crew.find((x) => x.id === Number(el.dataset.injure));
+    if (who) { injureRandomOuter(who.body, Math.random); renderCrewPanel(); }
+    return;
+  }
   if (el.dataset.cancel !== undefined) { cancelJob(Number(el.dataset.cancel)); return; }
   crewTab = el.dataset.tab as typeof crewTab;
   renderCrewPanel();
@@ -1121,10 +1128,8 @@ function crewAt(p: Pt): CrewMember | undefined {
   return best;
 }
 
-const partName = (id: string): string => {
-  const s = id.replace(/_l$/, ' (left)').replace(/_r$/, ' (right)').replace(/_/g, ' ');
-  return s.charAt(0).toUpperCase() + s.slice(1);
-};
+/** Physiology tab: all parts, or only the injured ones (the default) (SM6 phase 4). */
+let showAllParts = false;
 const pct = (x: number): string => `${Math.round(Math.max(0, Math.min(1, x)) * 100)} %`;
 
 function describeAction(c: CrewMember): string {
@@ -1138,7 +1143,7 @@ function describeAction(c: CrewMember): string {
   }
   if (a.kind === 'eat') return 'eating';
   if (a.kind === 'drink') return 'drinking';
-  if (a.kind === 'treat') return 'being treated in the sickbay';
+  if (a.kind === 'treat') return `being treated in the sickbay (${injured(c.body) ? 'injuries' : 'fever'})`;
   if (a.kind === 'job') {
     const j = ship.crewState?.jobs.find((x) => x.id === a.jobId);
     if (!j) return 'job';
@@ -1161,13 +1166,24 @@ function crewTabHtml(c: CrewMember): string {
       ['Digestion', cap.digestion], ['Blood pumping', cap.bloodPumping], ['Blood filtration', cap.bloodFiltration],
       ['Consciousness', cap.consciousness], ['Immunity', immunity(c.body)],
     ];
-    const capRows = caps.map(([n, v]) => `<tr><td>${n}</td><td>${pct(v)}</td></tr>`).join('');
-    const partRows = PARTS.map((p) => {
+    const pn = pain(c.body);
+    const painColour = pn >= 0.6 ? 'var(--danger)' : pn >= 0.25 ? 'var(--warn)' : '';
+    const capRows = caps.map(([n, v]) => `<tr><td>${n}</td><td>${pct(v)}</td></tr>`).join('')
+      + `<tr><td>Pain</td><td style="color:${painColour}">${pct(pn)}</td></tr>`;
+    // Injuries first: parts that are hurt, missing or replaced, worst first (SM6 phase 4)
+    const hurtParts = PARTS.filter((p) => c.body[p.id].missing || c.body[p.id].replacement || c.body[p.id].health < 1)
+      .sort((a, b) => efficiency(c.body, a.id) - efficiency(c.body, b.id));
+    const shown = showAllParts ? PARTS : hurtParts;
+    const partRows = shown.map((p) => {
       const e = efficiency(c.body, p.id);
       const cls = e === 0 ? 'lost' : e < 1 ? 'hurt' : '';
-      return `<tr class="${cls}"><td>${partName(p.id)}${p.vital ? ' ♥' : ''}</td><td>${pct(e)}</td></tr>`;
+      const cause = c.body[p.id].cause ? `<span style="color:var(--dim)">${c.body[p.id].cause}</span>` : '';
+      return `<tr class="${cls}"><td>${partName(p.id)}${p.vital ? ' ♥' : ''}</td><td>${cause}</td><td>${pct(e)}</td></tr>`;
     }).join('');
-    return `<table>${capRows}</table><h3>Body parts</h3><table>${partRows}</table>
+    const none = !showAllParts && !hurtParts.length ? '<p style="color:var(--dim)">No injuries.</p>' : '';
+    const debugBtn = debugOn ? `<button data-injure="${c.id}">Injure (test)</button>` : '';
+    return `<table>${capRows}</table><h3>${showAllParts ? 'Body parts' : 'Injuries'}</h3>${none}<table>${partRows}</table>
+      <p><button data-allparts="1">${showAllParts ? 'Show injuries only' : 'Show all parts'}</button> ${debugBtn}</p>
       <p>♥ = vital part: losing it is death.</p>`;
   }
   const bar = (label: string, v: number) =>
