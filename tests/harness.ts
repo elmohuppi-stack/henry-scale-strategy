@@ -1,0 +1,80 @@
+// Headless harness (SM6 spec p00 §4.4): runs the ship for many game days without rendering.
+// Test helper only, not shipped. Ice chunks in reach are grabbed each step, as a player with the grab tool would.
+import { createDefaultShip } from '../src/sim/defaultShip';
+import { DAY_SECONDS } from '../src/sim/constants';
+import { createSim, DT, grabChunkAt, stepSim, type Report, type SimState } from '../src/sim/world';
+import { seeded } from '../src/sim/rng';
+import { isAlive, type CrewMember } from '../src/sim/crew';
+import type { Ship } from '../src/sim/ship';
+
+export const HARNESS_DAYS_DEFAULT = 30;
+/** How often the harness samples the stocks, in sim seconds (one game hour) */
+export const HARNESS_SAMPLE_S = 2.5;
+/** The time limit of the 30-day test, in ms */
+// Time budget for a 30-day run. Measured: about 6 s on an idle machine, about 17 s under load (SM6 phase 1).
+export const HARNESS_TIME_LIMIT_MS = 30_000;
+
+export interface RunOptions {
+  ship?: Ship;
+  days?: number;
+  seed?: number;
+}
+
+export interface RunStats {
+  daysRun: number;
+  deaths: { name: string; day: number; cause: string }[];
+  minO2Stored: number;
+  minWater: number;
+  minFood: number;
+  minAvgO2: number;
+  maxAvgCO2: number;
+  /** Game hours (samples) with supply below demand */
+  brownoutHours: number;
+  /** Filled by the event director (later phase) */
+  events: Record<string, number>;
+  /** Log texts (filled from phase 1 on) */
+}
+
+function causeOf(c: CrewMember): string {
+  const worst = c.conditions.find((x) => x.severity >= 1);
+  return worst ? worst.id : 'vital part lost';
+}
+
+function storedO2(sim: SimState): number {
+  return Object.entries(sim.tanks)
+    .filter(([a]) => sim.tankGas[a] === 'o2')
+    .reduce((s, [, v]) => s + v, 0);
+}
+
+export function runShip(o: RunOptions = {}): RunStats {
+  const ship = o.ship ?? createDefaultShip();
+  const days = o.days ?? HARNESS_DAYS_DEFAULT;
+  const sim = createSim(ship, seeded(o.seed ?? 1));
+  const stats: RunStats = {
+    daysRun: 0, deaths: [], minO2Stored: Infinity, minWater: Infinity, minFood: Infinity,
+    minAvgO2: Infinity, maxAvgCO2: -Infinity, brownoutHours: 0, events: {},
+  };
+  const dead = new Set<number>();
+  const steps = Math.round((days * DAY_SECONDS) / DT);
+  const sampleEvery = Math.round(HARNESS_SAMPLE_S / DT);
+  let rep: Report | null = null;
+  for (let n = 0; n < steps; n++) {
+    for (const c of [...sim.chunks]) grabChunkAt(sim, [c.x, c.y], 2);
+    rep = stepSim(ship, sim, DT);
+    for (const c of sim.crew) {
+      if (isAlive(c) || dead.has(c.id)) continue;
+      dead.add(c.id);
+      stats.deaths.push({ name: c.name, day: rep.day, cause: causeOf(c) });
+    }
+    if (n % sampleEvery === 0) {
+      stats.minO2Stored = Math.min(stats.minO2Stored, storedO2(sim));
+      stats.minWater = Math.min(stats.minWater, rep.water);
+      stats.minFood = Math.min(stats.minFood, rep.food);
+      stats.minAvgO2 = Math.min(stats.minAvgO2, rep.avgO2);
+      stats.maxAvgCO2 = Math.max(stats.maxAvgCO2, rep.avgCO2);
+      if (rep.supplyMW < rep.demandMW) stats.brownoutHours += 1;
+    }
+  }
+  stats.daysRun = Math.round(sim.time / DAY_SECONDS); // rounded: the clock sums 0.1 s steps and can fall just short
+  return stats;
+}

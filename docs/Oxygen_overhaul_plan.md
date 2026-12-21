@@ -1,6 +1,8 @@
 # Oxygen overhaul plan
 
-Status: phases 1–4 implemented on branch `oxygen-overhaul` (not committed). What was built, and where it differs from this plan, is in "As built" below. Based on the brainstormed proposal (closed O₂ ↔ CO₂ loop, two pipe networks, vents, System Terminal, new crew conditions) and on the code as of the M5.6 commit: `src/sim/world.ts`, `src/sim/crew.ts`, `src/sim/machines.ts`, `src/sim/ship.ts`, `src/sim/orders.ts`, `src/sim/defaultShip.ts`, `src/view/renderer.ts`, `src/main.ts`.
+Status: phases 1–4 merged into `main` (`54f9d3d`). Docs updated, and the oxygen machine sprites added in SM6 phase 0.
+
+Note: `hypoxia` was renamed `suffocation` in phase 4. The wording of the earlier phases below is historical. What was built, and where it differs from this plan, is in "As built" below. Based on the brainstormed proposal (closed O₂ ↔ CO₂ loop, two pipe networks, vents, System Terminal, new crew conditions) and on the code as of the M5.6 commit: `src/sim/world.ts`, `src/sim/crew.ts`, `src/sim/machines.ts`, `src/sim/ship.ts`, `src/sim/orders.ts`, `src/sim/defaultShip.ts`, `src/view/renderer.ts`, `src/main.ts`.
 
 All numbers below are placeholders, to be tuned in play, like the rest of `world.ts`.
 
@@ -230,7 +232,7 @@ Replace `hypoxia` in `ConditionId` (`crew.ts`) with two conditions.
 - **Phase 3:** the System Terminal (`terminal`, 1 MW, on both networks, placed with the tanks and the pump). A working terminal (powered, active, pipe-connected) stops injection into a breached room; the gas stays in the tanks. Messages: "offline: breach isolation disabled", "No System Terminal on the … pipes", "Room sealed by System Terminal". The problems list is the existing issue list in the info panel, not a new panel.
 - **Phase 4:** hypoxia is replaced by `suffocation` and `poisoning`. Saved crew with `hypoxia` load as `suffocation` (`migrateConditions`, no version bump). "Breathable" for crew is O2 between the suffocation and poisoning limits and CO2 below the suffocation limit.
 - **Differences from the plan:** vents and O2 intakes draw 0.1 MW, not 0.5 (0.5 MW left the example ship short of power and the ice melter shed). Breathing capacity loss from poisoning applies to the suffocation rate only. No sprites yet for the new machines (fallback triangles). The CO2 vent is two machines (CO2 inlet and CO2 intake), as in decision 4.
-- **Not done:** the design docs (`03-game-design.md`, `04-implementation-plan.md`, `Crew mechanics.md`).
+- **Done later:** the design docs (`03-game-design.md`, `04-implementation-plan.md`, `Crew mechanics.md`), and sprites for the eight oxygen machines (SM6 phase 0).
 
 ## Postponed (after phase 4)
 

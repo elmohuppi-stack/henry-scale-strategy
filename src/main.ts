@@ -1303,6 +1303,8 @@ function overlay(): Overlay {
     orders: [...ship.orders.values()],
     ghosts: ghostList(),
     simTime: sim.time,
+    tanks: sim.tanks,
+    ventOn: sim.ventOn,
     relocations: relocationMarks(),
     chunks: sim.chunks,
     crew: crewViews(),

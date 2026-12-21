@@ -20,7 +20,7 @@ A crew member has five sections. Four are built in M5; Sorcery is left out.
 | Equipment | What they carry or wear. |
 | Sorcery | Not included. Only for crew with a base magical connection. |
 
-**One source of truth.** Needs are stored values. Conditions such as malnourished, dehydrated, hypoxia and sleep deprived are *derived* from them and shown in Physiology. Nothing is counted twice.
+**One source of truth.** Needs are stored values. Conditions such as malnourished, dehydrated, suffocation, oxygen poisoning and sleep deprived are *derived* from them and shown in Physiology. Nothing is counted twice.
 
 ### Body
 
@@ -39,7 +39,7 @@ RimWorld's body tree, adjusted:
 | Moving | Spine, legs, feet | Cannot move |
 | Manipulation | Arms, hands | Cannot do anything |
 | Digestion | Stomach, liver | Cannot eat |
-| Breathing | Lungs | Hypoxia builds up as in vacuum |
+| Breathing | Lungs | Suffocation builds up as in vacuum |
 | Blood filtration | Kidneys, liver | Immunity reduced (see above) |
 | Talking | Jaw, neck | Cannot speak |
 | Blood pumping | Heart | Fatal |
@@ -57,7 +57,7 @@ RimWorld's body tree, adjusted:
 |---|---|---|
 | Food | Malnourished | Death |
 | Water | Dehydrated | Death |
-| Oxygen | Hypoxia | Death |
+| Oxygen | Suffocation | Death |
 | Rest | Sleep deprived | Unconscious (a rising random chance before that) |
 
 ### Death, decay, burial
@@ -93,14 +93,14 @@ Goal: crew members walk the ship, eat, drink, breathe, sleep and can die.
 1. **Crew model** (`src/sim/crew.ts`): id, name, position (a triangle), path, needs, body state, conditions, traits, state (awake, asleep, unconscious, dead).
 2. **Body data** (`src/sim/body.ts`): the body tree as data (part, parent, capacities, group, vital, special rule). A function computes each capacity from the parts, with the group, spine and immunity rules. Pure functions, fully tested.
 3. **Needs and conditions:** needs fall over time; conditions are derived from them; fatal and unconsciousness rules.
-4. **Replace `CREW = 9`:** water, food and air use come from the living crew. Air is breathed **where each crew member stands**, not averaged over the ship. Hypoxia comes from the air on their triangle. The 30-day balance tests have to be checked again.
+4. **Replace `CREW = 9`:** water, food and air use come from the living crew. Air is breathed **where each crew member stands**, not averaged over the ship. Suffocation comes from the O₂ and CO₂ of their room. The 30-day balance tests have to be checked again.
 5. **Pathfinding:** A* over floor triangles. Walls block; doors pass unless closed by pressure. Paths are cached and recomputed when the ship changes. Smoothing comes later.
 6. **Simple behavior:** a crew member picks the most urgent need and meets it. Eating and drinking work anywhere, three times faster in crew quarters. Sleep in a bunk; the example ship gets 4 more bunks (9 for 9 crew).
 7. **Death:** a corpse with its decay stage. No contamination yet (it only matters with fever, in M5c).
 8. **Interface:** crew drawn on the ship; a crew list; a crew panel with Needs and a Physiology tab (body list with capacities, conditions). A Crew view (`V`) or a toggle.
 9. **Save format v7:** crew and corpses. v6 files still load and get a default crew.
 
-Done when: the example ship runs 10 game days with a crew that eats, drinks, sleeps and breathes on its own, and a crew member in a room with a hull breach develops hypoxia and dies.
+Done when: the example ship runs 10 game days with a crew that eats, drinks, sleeps and breathes on its own, and a crew member in a room with a hull breach develops suffocation and dies.
 
 ### M5b · Orders and the M5 goal
 

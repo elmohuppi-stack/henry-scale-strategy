@@ -58,9 +58,9 @@ Sickbay, lab and weapons are only **built, supplied and operated** in this phase
 - **Cables** lie on floor cells and connect the systems. Power only flows through cables and machines. A cable may run through a wall; walls do not cut the power. Whoever removes a cable breaks the circuit.
 - A **battery** buffers peaks (200 MWs per battery). It fills gaps until it is empty.
 - **Priorities** per machine: **1 = most important**, it is switched off **last** when power is short. When short, the highest numbers drop first (brownout). Life support has priority 1 to 2.
-- A damaged cable leaves everything behind it without power until it is repaired or rerouted. That is why ring circuits are worthwhile (not yet implemented, see status).
+- A damaged cable leaves everything behind it without power until it is repaired or rerouted. That is why ring circuits are worthwhile (built, see status).
 
-**Status (Indev 0.3):** Cable network, loads, states, batteries and shutdown are implemented. Open: cable repair, ring circuits as a bonus, loads are only placeholders.
+**Status (Indev 0.3, ring circuits in SM6 phase 0):** Cable network, ring circuits, loads, states, batteries and shutdown are implemented. Open: loads are only placeholders.
 
 ## 4. Life support – the cycle (4 parts)
 
@@ -100,8 +100,8 @@ This lets you already test the hangar, airlock, carrying and the water cycle. La
 - A **System Terminal** (powered, active, pipe-connected) seals a breached room against injection: the gas stays in the tanks.
 - Open doors equalize the gas between rooms. **Bulkheads** close automatically when the pressure difference is large. A **hull breach** leaks the room's gas. The crew must get out or repair it.
 
-**Status (oxygen overhaul, branch `oxygen-overhaul`):** the room model, networks, tanks, pump, vents, System Terminal, suffocation and oxygen poisoning are built. Open: sprites for the new machines (they show as plain triangles). Design and as-built notes: [Oxygen_overhaul_plan.md](Oxygen_overhaul_plan.md).
-- Below 60 % the crew becomes slow; below 30 % they lose consciousness.
+**Status (oxygen overhaul, merged into `main`):** the room model, networks, tanks, pump, vents, System Terminal, suffocation and oxygen poisoning are built, with sprites for the eight oxygen machines (SM6 phase 0). Design and as-built notes: [Oxygen_overhaul_plan.md](Oxygen_overhaul_plan.md).
+- Bad air: suffocation (too little O₂ or too much CO₂) and oxygen poisoning (too much O₂). See [Crew mechanics.md](Crew%20mechanics.md).
 
 ## 6. Crew
 
@@ -125,7 +125,7 @@ These events test the ship and need no outside world:
 | Fire | Venting the room, crew |
 
 ## 8. Controls (so that it becomes "reasonably manageable")
-- **Pausable real time**, speed 1× / 2× / 3×.
+- **Pausable real time**, speed 1× / 3× / 9× / 15× (keys 1–4; Space pauses).
 - **Overlays:** power, O₂ and CO₂, water.
 - **Clicking a room** opens an info box: system, state, consumption, assigned crew, buttons Off / Standby / Active.
 - **Build bar** on the left: floor, wall, door, machines, cables.

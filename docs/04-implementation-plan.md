@@ -38,16 +38,20 @@ mockups/      Visual drafts
 | Indev 0.3 | M2 rest (rotation, cooling loop, sizes checked), M3 complete, M4 complete without crew | ✅ |
 | Indev 0.4 | remaining points from M3 and M4, brush shapes, problem view | ✅ implemented, balance to be checked in play |
 | M5 | Crew, in three phases (M5a, M5b, M5c): see [05-crew-plan.md](05-crew-plan.md) | M5a, M5b and M5c done (equipment and psychological traits not built; see [05-crew-plan.md](05-crew-plan.md)) |
+| M5.5 | Revamps: orders, priorities, planned construction ([milestone 5.5 revamps.md](milestone%205.5%20revamps.md)) | ✅ |
+| M5.6 | Visual overhaul ([milestone 5.6 visual overhaul.md](milestone%205.6%20visual%20overhaul.md)) | ✅ |
+| Oxygen overhaul | Gas per room, two pipe networks, System Terminal, suffocation and oxygen poisoning ([Oxygen_overhaul_plan.md](Oxygen_overhaul_plan.md)) | ✅ merged into `main` (`54f9d3d`) |
+| SM6 | Super plan: [SM6_super_plan.md](SM6_super_plan.md) and [docs/SM6/](SM6/) | in progress: phase 0 (housekeeping, test harness) built, not yet committed |
 
 **Deviation from the plan:** Originally M3 was meant to be finished only in 0.4. In 0.3, M3 and M4 were implemented in one go because the tests were green. What exactly is in 0.3 is described in the change log in [README.md](../README.md).
 
 **Done in Indev 0.4:** cable cuts and repair, biomass and wastewater, oxygen outlets fed by pipes from the algae tanks, connectors routed only where machines need them, repairable breaches, ice chunks within reach, a Problems view with reasons in the status bar, the side panels placed below the top bar.
 
-**Oxygen overhaul (branch `oxygen-overhaul`, not yet merged):** gas per closed room (O₂ and CO₂), two pipe networks with air pumps, O₂ and CO₂ tanks, four vents, a System Terminal that seals breaches against injection, and suffocation and oxygen poisoning in place of hypoxia. Design and as-built notes: `Oxygen_overhaul_plan.md`.
+**Oxygen overhaul (merged into `main`, `54f9d3d`):** gas per closed room (O₂ and CO₂), two pipe networks with air pumps, O₂ and CO₂ tanks, four vents, a System Terminal that seals breaches against injection, and suffocation and oxygen poisoning in place of hypoxia. Design and as-built notes: `Oxygen_overhaul_plan.md`.
 
 **M4 complete:** the Water view (`V`) highlights the water-cycle machines (ice melter, recycler, hydroponic bed, algae tank) by state, and the Air view shows oxygen in the pipes and per-room air.
 
-**Not done:** ring circuits for power (one cut cable still switches off the machines behind it). It was on the original 0.4 list and is open.
+**Ring circuits:** done in SM6 phase 0 (`tests/power.test.ts`). A ring of cables keeps the power on after one cut; a single line does not.
 
 **Still open after 0.4:**
 - M2: The machine facing is only a display; the footprint stays the same. A real effect (e.g. connection side for pipes) is missing.

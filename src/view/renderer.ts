@@ -6,7 +6,7 @@
 import type { Order } from '../sim/orders';
 import { cellCorners, cellKey, centroid, EDGE_INDICES, edgeKey, edgeWorld, LATTICE_DIRS, latticeToWorld, neighbor, parseCell, squareCenter, type Lattice, type Pt } from '../sim/grid';
 import { MACHINES } from '../sim/machines';
-import { CO2_SAFE_MAX, CO2_SUFFOCATE, O2_SAFE_MAX, O2_TARGET_MIN } from '../sim/constants';
+import { CO2_SAFE_MAX, CO2_SUFFOCATE, O2_SAFE_MAX, O2_TARGET_MIN, TANK_CAPACITY } from '../sim/constants';
 import type { Room, Ship } from '../sim/ship';
 import { makeBackground } from './background';
 import { buildFloorImage, type FloorImage } from './floorImage';
@@ -102,6 +102,10 @@ export interface Overlay {
   grid: boolean;
   /** Squares of rooms without power: darkened in the normal view */
   dim: Set<string>;
+  /** Gas stored per tank (by anchor): the fill gauges */
+  tanks: Record<string, number>;
+  /** Vents that are moving gas right now (by anchor) */
+  ventOn: Record<string, boolean>;
 }
 
 /** Crew dot colours by state */
@@ -250,7 +254,10 @@ export class Renderer {
         ctx.lineWidth = px * 3.5;
         this.strokeEdges(boundaryEdges(m.cells), status.ring, px * 3.5);
       }
-      if (sprite && m.state === 'aktiv' && ov.powered.has(m.anchor)) this.animate(m.type, box, ov.simTime);
+      if (sprite && m.state === 'aktiv' && ov.powered.has(m.anchor)) this.animate(m.type, box, ov.simTime, ov.ventOn[m.anchor] === true);
+      if (sprite && (m.type === 'o2tank' || m.type === 'co2tank')) {
+        this.gauge(box, m.facing, ov.tanks[m.anchor] ?? 0, m.type === 'o2tank' ? '#7fe6ff' : '#c7b6ff');
+      }
     }
     if (s >= 14) {
       // Facing: line from the square center in the direction the machine faces
@@ -491,7 +498,28 @@ export class Renderer {
   }
 
   /** Moving parts of an active, powered machine (M5.5, section 1). They run on the sim clock. */
-  private animate(type: string, box: Box, t: number): void {
+  /** Tank fill gauge (SM6 spec p00 §4.3): four segments on the right, lit above 12.5, 37.5, 62.5 and 87.5 % full. */
+  private gauge(box: Box, facing: number, stored: number, colour: string): void {
+    const { ctx } = this;
+    const fill = Math.max(0, Math.min(1, stored / TANK_CAPACITY));
+    ctx.save();
+    ctx.translate(box.cx, box.cy);
+    ctx.rotate((facing * Math.PI) / 4);
+    ctx.strokeStyle = colour;
+    ctx.lineWidth = box.size * 0.04;
+    ctx.lineCap = 'round';
+    for (let k = 0; k < 4; k++) {
+      if (fill <= (2 * k + 1) / 8) continue;
+      const a0 = ((-60 + k * 30 + 1) * Math.PI) / 180;
+      const a1 = ((-60 + (k + 1) * 30 - 1) * Math.PI) / 180;
+      ctx.beginPath();
+      ctx.arc(0, 0, box.size * 0.42, a0, a1);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  private animate(type: string, box: Box, t: number, on: boolean): void {
     const { ctx } = this;
     const { cx, cy, size } = box;
     ctx.save();
@@ -524,6 +552,36 @@ export class Renderer {
         ctx.moveTo(cx, cy);
         ctx.lineTo(cx + Math.cos(a) * size * 0.4, cy + Math.sin(a) * size * 0.4);
         ctx.stroke();
+        break;
+      }
+      case 'luftpumpe': {
+        // Fan: five blades turning one turn per sim second
+        const fx = cx - size * 0.14;
+        const r = size * 0.2;
+        ctx.strokeStyle = 'rgba(230,240,248,.85)';
+        ctx.lineWidth = size * 0.04;
+        for (let k = 0; k < 5; k++) {
+          const a = t * Math.PI * 2 + (k * Math.PI * 2) / 5;
+          ctx.beginPath();
+          ctx.moveTo(fx, cy);
+          ctx.lineTo(fx + Math.cos(a) * r * 0.9, cy + Math.sin(a) * r * 0.9);
+          ctx.stroke();
+        }
+        break;
+      }
+      case 'o2auslass':
+      case 'o2ansaug':
+      case 'co2einlass':
+      case 'co2ansaug': {
+        // Vent arrow pulses (opacity 0.4 to 1, period 1.5 sim s) while the vent moves gas
+        if (!on) break;
+        const alpha = 0.7 + 0.3 * Math.sin((t * Math.PI * 2) / 1.5);
+        const o2 = type.startsWith('o2');
+        ctx.fillStyle = o2 ? `rgba(127,230,255,${alpha})` : `rgba(199,182,255,${alpha})`;
+        const square = type.startsWith('co2');
+        ctx.beginPath();
+        ctx.arc(cx, square ? cy - size * 0.42 : cy - size * 0.2, size * 0.04, 0, 7);
+        ctx.fill();
         break;
       }
       case 'schmelzer':

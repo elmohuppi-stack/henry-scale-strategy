@@ -14,6 +14,13 @@ import hydro from './hydro.svg?raw';
 import schmelzer from './schmelzer.svg?raw';
 import aufbereiter from './aufbereiter.svg?raw';
 import o2auslass from './o2auslass.svg?raw';
+import o2ansaug from './o2ansaug.svg?raw';
+import co2einlass from './co2einlass.svg?raw';
+import co2ansaug from './co2ansaug.svg?raw';
+import o2tank from './o2tank.svg?raw';
+import co2tank from './co2tank.svg?raw';
+import luftpumpe from './luftpumpe.svg?raw';
+import terminal from './terminal.svg?raw';
 import sarkophag from './sarkophag.svg?raw';
 import schleuse from './schleuse.svg?raw';
 
@@ -33,6 +40,13 @@ export const SPRITE_SVG: Record<string, string> = {
   schmelzer,
   aufbereiter,
   o2auslass,
+  o2ansaug,
+  co2einlass,
+  co2ansaug,
+  o2tank,
+  co2tank,
+  luftpumpe,
+  terminal,
   sarkophag,
   schleuse,
 };
