@@ -45,6 +45,7 @@ const ROOM_MACHINES: [string, string, number][] = [
   ['A', 'algentank', 4],
   ['F', 'hydro', 4],
   ['H', 'schmelzer', 2],
+  ['H', 'anzugspind', 1],
   ['Y', 'aufbereiter', 2],
   // Air hub: the tanks and the pump share a room (docs/Oxygen_overhaul_plan.md)
   ['Y', 'o2tank', 2],

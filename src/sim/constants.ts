@@ -73,3 +73,37 @@ export const CULTURE_STARVE_DAYS = 1;
 export const CULTURE_DIE_PER_DAY = 1;
 /** Culture lost per sim second in a vacuum room */
 export const CULTURE_VACUUM_PER_S = 0.2;
+
+// Vacuum and the crew (SM6 phase 5)
+/** Total room pressure (O2 + CO2, kPa) below which the air is unsafe. Severity is 1 at VACUUM_KPA. */
+export const LOW_PRESSURE_KPA = 8;
+/** Gas moved through a door when someone passes a pressure-closed door, in triangles' worth */
+export const DOOR_GULP_TRI = 6;
+/** Decompression per sim s at full severity */
+export const DECOMP_PER_S = 0.125;
+/** Decompression lost per sim s in safe air */
+export const DECOMP_RECOVER_PER_S = 0.02;
+/** Consciousness is multiplied by max(0, 1 - this × decompression): they pass out at about 0.5 */
+export const DECOMP_CONSCIOUSNESS = 1.8;
+/** Injury per sim s at full severity, per part group (cause: vacuum) */
+export const DECOMP_INJURY_PER_S = { lungs: 0.04, eyes: 0.02, torso: 0.01 };
+/** Suffocation per sim s at bad air = 1 and breathing 1 (replaces the per-day rate) */
+export const SUFFOCATION_PER_S = 0.08;
+/** Suffocation lost per sim s in good air */
+export const SUFFOCATION_RECOVER_PER_S = 0.1;
+
+// Suits and lockers (SM6 phase 6)
+/** Seconds of breathing one full suit gives */
+export const SUIT_AIR_S = 90;
+/** O2 in a full suit: one person's breathing for SUIT_AIR_S */
+export const SUIT_O2 = (O2_PER_PERSON_DAY * SUIT_AIR_S) / DAY_SECONDS;
+/** O2 per sim s a locker puts into a suit that needs it, from its room's air */
+export const SUIT_REFILL_PER_S = 18;
+/** A suit is taken only with at least this share of full air */
+export const SUIT_START_MIN = 0.5;
+/** Seconds to put a suit on and to take it off */
+export const SUIT_DON_S = 2;
+export const SUIT_DOFF_S = 2;
+/** Work speed and walking speed factors while suited */
+export const SUIT_WORK_FACTOR = 0.7;
+export const SUIT_WALK_FACTOR = 0.85;

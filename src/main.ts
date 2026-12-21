@@ -1080,6 +1080,7 @@ function refreshUi(): void {
 
 const STATE_NAMES: Record<string, string> = { awake: 'awake', asleep: 'asleep', unconscious: 'unconscious' };
 const CONDITION_NAMES: Record<string, string> = {
+  decompression: 'decompression',
   malnourished: 'malnourished', dehydrated: 'dehydrated', suffocation: 'suffocation', poisoning: 'oxygen poisoning', sleepDeprived: 'sleep deprived',
 };
 
@@ -1153,6 +1154,7 @@ function describeAction(c: CrewMember): string {
     const o = ship.orders.get(a.id);
     return o ? `${o.mode === 'build' ? 'building' : 'taking down'} a ${ORDER_NAMES[o.what]}` : 'order';
   }
+  if (a.kind === 'suit') return a.mode === 'don' ? 'putting on a suit' : 'returning a suit';
   return a.bunk ? 'sleeping in the bunk' : 'sleeping on the floor';
 }
 

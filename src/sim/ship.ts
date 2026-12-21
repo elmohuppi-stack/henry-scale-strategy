@@ -19,12 +19,12 @@ import { type Order, orderId, readOrder } from './orders';
 
 export const SHIP_FORMAT = 'raumschiff-dreieck';
 /** Version 7 adds the crew and corpses. Version 8 adds jobs, contamination, crew skills, genes and traits. Version 9 adds planned construction (orders). Version 10 adds the CO2 pipes. Version 11 adds the log. Version 12 adds the hull plating. Version 13 adds machine condition and culture. Version 14 adds injury causes. */
-export const SHIP_VERSION = 14;
+export const SHIP_VERSION = 15;
 /**
  * Older saves that still load. Version 5 had vents: each one becomes an oxygen outlet on load.
  * Versions 4 to 6 have no crew: a new crew is spawned on the bunks.
  */
-const LOADABLE_VERSIONS = [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14];
+const LOADABLE_VERSIONS = [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
 
 /** Machine in the save format: [anchor, type, facing 0–7, state] */
 export type MachineRecord = [string, string, number, MachineState];
@@ -60,6 +60,8 @@ export interface ShipData {
   /** Version 13: machine condition and culture, only the values below 1 (older saves: all 1) */
   condition?: [string, number][];
   culture?: [string, number][];
+  /** Version 15: the suits held in each suit locker (anchor → O2 per suit) */
+  lockers?: Record<string, number[]>;
 }
 
 export interface Room {
@@ -417,7 +419,7 @@ export class Ship {
       const counts = new Map<string, number>();
       for (const a of room.machines) {
         const rt = MACHINES[this.machines.get(a)!].roomType;
-        counts.set(rt, (counts.get(rt) ?? 0) + 1);
+        if (rt) counts.set(rt, (counts.get(rt) ?? 0) + 1);
       }
       let best = 0;
       for (const [name, n] of counts) if (n > best) { best = n; room.type = name; }
@@ -457,6 +459,7 @@ export class Ship {
         crew: this.crewState.crew,
         corpses: this.crewState.corpses,
         jobs: this.crewState.jobs,
+        lockers: this.crewState.lockers ?? {},
         contamination: this.crewState.contamination,
         stats: this.crewState.stats,
         log: this.crewState.log ?? [],
@@ -511,6 +514,7 @@ export class Ship {
         crew,
         corpses: Array.isArray(d.corpses) ? d.corpses : [],
         jobs: Array.isArray(d.jobs) ? d.jobs : [],
+        lockers: d.lockers && typeof d.lockers === 'object' ? d.lockers : {},
         contamination: d.contamination ?? {},
         stats: d.stats ?? { buried: 0, jettisoned: 0 },
         log: Array.isArray(d.log) ? d.log : [],

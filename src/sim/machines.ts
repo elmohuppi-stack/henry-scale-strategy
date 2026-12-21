@@ -16,8 +16,8 @@ export const MACHINE_STATES: MachineState[] = ['aus', 'bereit', 'aktiv'];
 export interface MachineType {
   id: string;
   name: string;
-  /** Room type this machine determines */
-  roomType: string;
+  /** Room type this machine determines; fittings such as lockers determine none */
+  roomType?: string;
   /** Footprint radius in squares (distance between square centers) */
   radius: number;
   color: string;
@@ -64,6 +64,8 @@ export const MACHINES: Record<string, MachineType> = {
   // Storage tanks. No power; they only hold gas and are filled and emptied by the vents on their pipe network.
   o2tank: { id: 'o2tank', name: 'O2 tank', roomType: 'Recycling', radius: 0, color: '#bfe9ff', short: 'O2 tank', base: 0, act: 0, prio: 1, wear: 0.005, life: false, defState: 'aktiv' },
   co2tank: { id: 'co2tank', name: 'CO2 tank', roomType: 'Recycling', radius: 0, color: '#a99be0', short: 'CO2 tank', base: 0, act: 0, prio: 1, wear: 0.005, life: false, defState: 'aktiv' },
+  // Holds two full suits when built; a powered locker refills them from the air of its room (SM6 phase 6)
+  anzugspind: { id: 'anzugspind', name: 'Suit locker', radius: 0, color: '#4fd1ff', short: 'Suits', base: 0.5, act: 0, prio: 2, wear: 0.01, defState: 'aktiv' },
   // Moves the gas of both pipe networks. Without a powered, active pump on a network, its vents do nothing.
   luftpumpe: { id: 'luftpumpe', name: 'Air pump', roomType: 'Recycling', radius: 0, color: '#d8e6f0', short: 'Pump', base: 2, act: 3, prio: 1, wear: 0.03, life: true, defState: 'aktiv' },
   // Seals a breached room against injection (the gas is kept) while it works; on both gas networks. Needs power.

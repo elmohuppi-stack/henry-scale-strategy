@@ -14,6 +14,8 @@ import {
 } from './constants';
 import { outputFactor } from './health';
 import { cellKey, edgeCells } from './grid';
+import type { Gulp } from './path';
+import { DOOR_GULP_TRI } from './constants';
 
 export type Gas = 'o2' | 'co2';
 export type AirIssueLevel = 'warn' | 'fail';
@@ -234,6 +236,23 @@ export interface AirStep {
  * One air step (after the crew has breathed). `powered` is the set of anchors with power this step.
  * `doorRooms` lists each door with the rooms on both sides.
  */
+/** Moves the gas of the gulps made at pressure-closed doors: from the higher-pressure room to the lower (SM6 phase 5). */
+export function applyGulps(ship: Ship, sim: AirState, gulps: Gulp[]): void {
+  for (const g of gulps) {
+    const ra = ship.roomAt(g.from);
+    const rb = ship.roomAt(g.to);
+    if (!ra || !rb || ra.anchor === rb.anchor) continue;
+    const pa = levelOf(sim, 'o2', ra.anchor, ra.cells.length) + levelOf(sim, 'co2', ra.anchor, ra.cells.length);
+    const pb = levelOf(sim, 'o2', rb.anchor, rb.cells.length) + levelOf(sim, 'co2', rb.anchor, rb.cells.length);
+    const [from, to] = pa >= pb ? [ra, rb] : [rb, ra];
+    for (const gas of ['o2', 'co2'] as Gas[]) {
+      const move = Math.min(levelOf(sim, gas, from.anchor, from.cells.length) * DOOR_GULP_TRI, sim[gas][from.anchor] ?? 0);
+      sim[gas][from.anchor] = (sim[gas][from.anchor] ?? 0) - move;
+      sim[gas][to.anchor] = (sim[gas][to.anchor] ?? 0) + move;
+    }
+  }
+}
+
 export function stepAir(
   ship: Ship, sim: AirState, nets: AirNets, doorRooms: [string, string, string][],
   powered: Set<string>, setIssue: AirSetIssue, dt: number, breaches: string[],

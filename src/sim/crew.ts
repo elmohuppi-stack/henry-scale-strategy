@@ -8,11 +8,13 @@
 
 import {
   DAY_SECONDS, FOOD_PER_PERSON_DAY, O2_PER_PERSON_DAY, CO2_SUFFOCATE, O2_SAFE_MAX, O2_SUFFOCATE, RESP_QUOTIENT, WATER_PER_PERSON_DAY,
+  LOW_PRESSURE_KPA, VACUUM_KPA, DECOMP_PER_S, DECOMP_RECOVER_PER_S, DECOMP_CONSCIOUSNESS, DECOMP_INJURY_PER_S, SUFFOCATION_PER_S,
+  SUFFOCATION_RECOVER_PER_S, SUIT_O2, SUIT_START_MIN, SUIT_DON_S, SUIT_DOFF_S, SUIT_WORK_FACTOR, SUIT_WALK_FACTOR, SUIT_REFILL_PER_S,
 } from './constants';
-import { badAir, breathable, levelAt, type AirState } from './air';
-import { capacities, freshBody, healedEnough, healStep, immunity, injured, PARTS, pain, type Body, vitalDestroyed } from './body';
+import { badAir, breathable, levelAt, levelOf, type AirState } from './air';
+import { capacities, freshBody, healedEnough, healStep, immunity, injure, injured, PARTS, pain, type Body, vitalDestroyed } from './body';
 import { partName } from '../ui/format';
-import { canStep, findNearest, findPath, type Walkable } from './path';
+import { canStep, findNearest, findPath, type Gulp, type Walkable } from './path';
 import { cellKey, centroid, EDGE_INDICES, edgeKey, neighbor, parseCell } from './grid';
 import type { Ship } from './ship';
 import { roomName, writeLog, type LogEntry } from './log';
@@ -75,7 +77,7 @@ export const GENE_NAMES: Record<string, string> = { metabolic_overdrive: 'Metabo
 const OVERDRIVE = 2;
 
 export type CrewState = 'awake' | 'asleep' | 'unconscious' | 'dead';
-export type ConditionId = 'malnourished' | 'dehydrated' | 'suffocation' | 'poisoning' | 'sleepDeprived' | 'fever';
+export type ConditionId = 'malnourished' | 'dehydrated' | 'suffocation' | 'poisoning' | 'sleepDeprived' | 'fever' | 'decompression';
 export interface Condition { id: ConditionId; severity: number }
 
 export type Action =
@@ -85,7 +87,13 @@ export type Action =
   | { kind: 'sleep'; bunk: string | null }
   | { kind: 'job'; jobId: number }
   | { kind: 'order'; id: string; done: number; need?: number }
+  | { kind: 'suit'; locker: string; mode: 'don' | 'doff'; done: number }
   | { kind: 'treat' };
+
+/** A suit worn by a crew member: the O2 left in it (SM6 phase 6). */
+export interface SuitState {
+  air: number;
+}
 
 export interface CrewMember {
   id: number;
@@ -118,6 +126,8 @@ export interface CrewMember {
   traits: string[];
   /** Genes (see GENE_NAMES) */
   genes: string[];
+  /** The suit worn, or null (SM6 phase 6) */
+  suit: SuitState | null;
 }
 
 export interface Corpse {
@@ -140,6 +150,8 @@ export interface CrewRoster {
   stats: { buried: number; jettisoned: number };
   /** The ship log (SM6 phase 1); absent in older saves */
   log?: LogEntry[];
+  /** Suits held in each suit locker, by anchor: the O2 in each suit (SM6 phase 6); absent in older saves */
+  lockers?: Record<string, number[]>;
 }
 
 /** Everything a crew step reads and changes: the roster and the parts of the simulation it uses. */
@@ -175,7 +187,7 @@ export function newMember(id: number, name: string, cell: string, bunk: string |
   return {
     id, name, state: 'awake', cell, bunk, path: [], progress: 0, action: null,
     food: 1, water: 1, rest: 1, conditions: [], body: freshBody(), cooldown: 0,
-    carrying: null, priority: defaultPriorities(), skills: defaultSkills(), traits: [], genes: [],
+    carrying: null, priority: defaultPriorities(), skills: defaultSkills(), traits: [], genes: [], suit: null,
   };
 }
 
@@ -232,12 +244,19 @@ export function sickbayCells(ship: Ship, powered: Set<string>): Set<string> {
   return out;
 }
 
-/** One simulation step for all crew members and corpses. Mutates the roster, air and stocks. */
-export function stepCrew(ship: Ship, sim: CrewWorld, dt: number, closedDoors: Set<string>): void {
-  const walk: Walkable = { closedDoors, occ: ship.derive().occ };
+/**
+ * One simulation step for all crew members and corpses. Mutates the roster, air and stocks.
+ * Returns the gulps made when crew passed pressure-closed doors; the air step applies them (applyGulps).
+ */
+export function stepCrew(ship: Ship, sim: CrewWorld, dt: number, closedDoors: Set<string>): Gulp[] {
+  const gulps: Gulp[] = [];
+  const unsafe = unsafeCells(ship, sim);
+  const walk: Walkable = { closedDoors, occ: ship.derive().occ, unsafe, gulps };
   const sick = sickbayCells(ship, sim.powered);
+  lockersStep(ship, sim, dt);
   for (const c of sim.crew) {
     if (!isAlive(c)) continue;
+    const cw: Walkable = { ...walk, suited: isSuited(c) };
     const stages = STAGES.map((id) => condition(c, id));
     breathe(ship, sim, c, dt);
     needsAndConditions(ship, c, sim, dt, sick);
@@ -246,10 +265,137 @@ export function stepCrew(ship: Ship, sim: CrewWorld, dt: number, closedDoors: Se
     if (!isAlive(c)) { die(ship, sim, c); continue; }
     const before = c.state;
     consciousness(sim, c, dt);
-    runAction(ship, sim, c, dt, walk, sick);
+    if (c.state !== 'unconscious' && unsafe.has(c.cell) && !cw.suited) {
+      // Unsuited in unsafe air: wake up and leave, dropping the current action (see decide)
+      if (c.state === 'asleep') c.state = 'awake';
+      if (c.action !== null && !(c.action.kind === 'walk' && c.action.goal === 'air')) {
+        releaseJobs(sim.jobs, c, false);
+        c.action = null;
+        c.path = [];
+        c.progress = 0;
+        c.cooldown = 0;
+      }
+    }
+    runAction(ship, sim, c, dt, cw, sick);
     stateChanges(ship, sim, c, before);
   }
-  for (const corpse of sim.corpses) corpse.age += dt;
+  // A corpse in a vacuum room does not decay
+  for (const corpse of sim.corpses) if (!inVacuum(ship, sim, corpse.cell)) corpse.age += dt;
+  return gulps;
+}
+
+// ---------- Vacuum, suits and lockers (SM6 phases 5 and 6) ----------
+const FLEE_RETRY_S = 0.5;
+
+/** Does the crew member wear a suit with air left? */
+export function isSuited(c: CrewMember): boolean {
+  return c.suit !== null && c.suit.air > 0;
+}
+
+/** How bad the air is at a triangle: 0 = safe, 1 = vacuum. 0 outside the ship. */
+export function vacuumSeverity(ship: Ship, sim: AirState, cell: string): number {
+  if (!ship.roomAt(cell)) return 0;
+  const p = levelAt(ship, sim, cell, 'o2') + levelAt(ship, sim, cell, 'co2');
+  return clamp01((LOW_PRESSURE_KPA - p) / (LOW_PRESSURE_KPA - VACUUM_KPA));
+}
+
+/** Triangles of the rooms whose total pressure is below LOW_PRESSURE_KPA (unsafe air). */
+export function unsafeCells(ship: Ship, sim: AirState): Set<string> {
+  const out = new Set<string>();
+  for (const room of ship.rooms()) {
+    const p = levelOf(sim, 'o2', room.anchor, room.cells.length) + levelOf(sim, 'co2', room.anchor, room.cells.length);
+    if (p < LOW_PRESSURE_KPA) for (const k of room.cells) out.add(k);
+  }
+  return out;
+}
+
+/** Is the room at a triangle in vacuum (total pressure below VACUUM_KPA)? */
+export function inVacuum(ship: Ship, sim: AirState, cell: string): boolean {
+  const room = ship.roomAt(cell);
+  if (!room) return false;
+  return levelOf(sim, 'o2', room.anchor, room.cells.length) + levelOf(sim, 'co2', room.anchor, room.cells.length) < VACUUM_KPA;
+}
+
+/**
+ * Lockers (SM6 phase 6): a built locker holds two full suits; a removed one loses them.
+ * A powered locker refills the suits it holds from the O2 of its room, shared between the suits in need.
+ */
+function lockersStep(ship: Ship, sim: CrewWorld, dt: number): void {
+  const lockers = (sim.lockers ??= {});
+  const anchors = [...ship.machines].filter(([, t]) => t === 'anzugspind').map(([a]) => a);
+  for (const k of Object.keys(lockers)) if (!anchors.includes(k)) delete lockers[k];
+  for (const a of anchors) if (lockers[a] === undefined) lockers[a] = [SUIT_O2, SUIT_O2];
+  for (const a of anchors) {
+    if (!sim.powered.has(a)) continue;
+    const room = ship.roomAt(a);
+    if (!room) continue;
+    const list = lockers[a];
+    const need = list.reduce((s, v) => s + Math.max(0, SUIT_O2 - v), 0);
+    if (need <= 0) continue;
+    const have = sim.o2[room.anchor] ?? 0;
+    const give = Math.min(need, have, SUIT_REFILL_PER_S * dt * list.length);
+    if (give <= 0) continue;
+    sim.o2[room.anchor] = have - give;
+    for (let i = 0; i < list.length; i++) list[i] = Math.min(SUIT_O2, list[i] + give * (Math.max(0, SUIT_O2 - list[i]) / need));
+  }
+}
+
+/**
+ * Suits: an unsuited crew member fetches a suit before a job in unsafe air; a suited one returns it when it
+ * has no job and stands in safe air. Returns true if an action was set.
+ */
+function suitTask(ship: Ship, sim: CrewWorld, c: CrewMember, walk: Walkable): boolean {
+  const unsafe = walk.unsafe ?? new Set<string>();
+  const outside = sim.jobs.some((j) => j.assignee === null && prio(c, j.kind) > 0 && unsafe.has(jobTarget(j)));
+  const holding = sim.jobs.some((j) => j.assignee === c.id);
+  let mode: 'don' | 'doff' | null = null;
+  if (c.suit === null && outside) mode = 'don';
+  else if (c.suit !== null && !outside && !holding && !unsafe.has(c.cell)) mode = 'doff';
+  if (mode === null) return false;
+  const lockers = sim.lockers ?? {};
+  const cands = Object.keys(lockers)
+    .filter((a) => ship.machines.get(a) === 'anzugspind' && sim.powered.has(a))
+    .filter((a) => mode === 'doff' || lockers[a].some((v) => v >= SUIT_START_MIN * SUIT_O2))
+    .map((a) => {
+      const [x, y] = centroid(...parseCell(a));
+      const [cx, cy] = centroid(...parseCell(c.cell));
+      return { a, d: Math.hypot(x - cx, y - cy) };
+    })
+    .sort((p, q) => p.d - q.d);
+  for (const { a } of cands.slice(0, 3)) {
+    if (findPath(ship, c.cell, a, walk) === null) continue;
+    c.action = { kind: 'suit', locker: a, mode, done: 0 };
+    c.path = [];
+    c.progress = 0;
+    return true;
+  }
+  if (cands.length) c.cooldown = RETRY_S;
+  return false;
+}
+
+/** Walks to the locker, then puts a suit on (the fullest one) or takes the worn suit off and returns it. */
+function suitStep(ship: Ship, sim: CrewWorld, c: CrewMember, a: Extract<Action, { kind: 'suit' }>, dt: number, walk: Walkable): void {
+  const r = walkTo(ship, c, a.locker, dt, walk);
+  if (r === 'blocked') { c.action = null; c.cooldown = RETRY_S; return; }
+  if (r !== 'arrived') return;
+  a.done += dt;
+  if (a.done < (a.mode === 'don' ? SUIT_DON_S : SUIT_DOFF_S)) return;
+  const lockers = (sim.lockers ??= {});
+  const list = lockers[a.locker] ?? (lockers[a.locker] = []);
+  if (a.mode === 'don') {
+    let best = -1;
+    for (let i = 0; i < list.length; i++) if (best < 0 || list[i] > list[best]) best = i;
+    if (best >= 0) {
+      c.suit = { air: list[best] };
+      list.splice(best, 1);
+      writeLog(sim, { cat: 'crew', sev: 'info', title: c.name + ' suited up', cell: c.cell, crew: c.id, text: c.name + ' puts on a suit.' });
+    }
+  } else if (c.suit !== null) {
+    list.push(c.suit.air);
+    c.suit = null;
+    writeLog(sim, { cat: 'crew', sev: 'info', title: c.name + ' took the suit off', cell: c.cell, crew: c.id, text: c.name + ' returns the suit to the locker.' });
+  }
+  c.action = null;
 }
 
 // ---------- Ship log entries (SM6 phase 1) ----------
@@ -262,6 +408,7 @@ const STAGE_TEXT: Record<string, string> = {
 };
 const CAUSE: Record<string, string> = {
   suffocation: 'suffocation', poisoning: 'oxygen poisoning', fever: 'fever', malnourished: 'starvation', dehydrated: 'dehydration', sleepDeprived: 'exhaustion',
+  decompression: 'decompression',
 };
 
 /** The cause named in the log: the strongest condition, or a destroyed vital part. */
@@ -309,6 +456,11 @@ function breathe(ship: Ship, sim: CrewWorld, c: CrewMember, dt: number): void {
   const rate = c.genes.includes('metabolic_overdrive') ? OVERDRIVE : 1;
   const effort = c.state === 'asleep' ? 0.7 : c.action?.kind === 'job' || c.action?.kind === 'order' ? 1.3 : 1;
   const want = (O2_PER_PERSON_DAY * rate * effort * dt) / DAY_SECONDS;
+  if (c.suit !== null && c.suit.air > 0) {
+    // A suit gives the air to breathe: the room is not touched and no CO2 goes into it
+    c.suit.air = Math.max(0, c.suit.air - want);
+    return;
+  }
   const have = sim.o2[room.anchor] ?? 0;
   const took = Math.min(want, have);
   sim.o2[room.anchor] = have - took;
@@ -348,12 +500,29 @@ function needsAndConditions(ship: Ship, c: CrewMember, sim: CrewWorld, dt: numbe
   const co2 = levelAt(ship, sim, c.cell, 'co2');
   const poison = condition(c, 'poisoning');
   const breathingNow = b.breathing * (1 - 0.4 * poison);
-  const bad = Math.max(
+  const sev = vacuumSeverity(ship, sim, c.cell);
+  const suited = isSuited(c);
+  const bad = suited ? 0 : Math.max(
     Math.max(0, 1 - o2 / O2_SUFFOCATE),
     Math.min(1, Math.max(0, (co2 - CO2_SUFFOCATE) / CO2_SUFFOCATE)),
   );
+  // Decompression (SM6 phase 5): unsuited in thin air, the body loses pressure and the lungs, eyes and torso are hurt
+  const decomp = condition(c, 'decompression');
+  if (sev > 0 && !suited) {
+    setCondition(c, 'decompression', decomp + DECOMP_PER_S * sev * dt);
+    for (const id of ['lung_l', 'lung_r']) injure(c.body, id, DECOMP_INJURY_PER_S.lungs * sev * dt, 'vacuum');
+    for (const id of ['eye_l', 'eye_r']) injure(c.body, id, DECOMP_INJURY_PER_S.eyes * sev * dt, 'vacuum');
+    injure(c.body, 'torso', DECOMP_INJURY_PER_S.torso * sev * dt, 'vacuum');
+  } else {
+    setCondition(c, 'decompression', decomp - DECOMP_RECOVER_PER_S * dt);
+  }
+  // Suffocation is acute (SM6 phase 5). In vacuum the decompression covers it, so it does not rise there.
   const suf = condition(c, 'suffocation');
-  setCondition(c, 'suffocation', bad > 0 ? suf + perDay(24 * bad * (2 - breathingNow) * g, dt) : suf - perDay(6, dt));
+  if (bad > 0) {
+    if (sev === 0) setCondition(c, 'suffocation', suf + SUFFOCATION_PER_S * bad * (2 - breathingNow) * g * dt);
+  } else {
+    setCondition(c, 'suffocation', suf - SUFFOCATION_RECOVER_PER_S * dt);
+  }
   // Oxygen poisoning: builds slowly while O2 is above O2_SAFE_MAX, falls slowly otherwise
   setCondition(c, 'poisoning', o2 > O2_SAFE_MAX
     ? poison + perDay(0.15 * (o2 / O2_SAFE_MAX - 1) * 10, dt)
@@ -375,7 +544,8 @@ function needsAndConditions(ship: Ship, c: CrewMember, sim: CrewWorld, dt: numbe
   }
 
   const fatal = condition(c, 'malnourished') >= 1 || condition(c, 'dehydrated') >= 1
-    || condition(c, 'suffocation') >= 1 || condition(c, 'poisoning') >= 1 || condition(c, 'fever') >= 1 || vitalDestroyed(c.body);
+    || condition(c, 'suffocation') >= 1 || condition(c, 'poisoning') >= 1 || condition(c, 'fever') >= 1
+    || condition(c, 'decompression') >= 1 || vitalDestroyed(c.body);
   if (fatal) c.state = 'dead';
 }
 
@@ -431,7 +601,7 @@ function goUnconscious(sim: CrewWorld, c: CrewMember): void {
 function consciousness(sim: CrewWorld, c: CrewMember, dt: number): void {
   const cons = capacities(c.body, c.traits).consciousness
     * (1 - 0.8 * condition(c, 'suffocation')) * (1 - 0.3 * condition(c, 'poisoning')) * (1 - 0.5 * condition(c, 'fever'))
-    * (1 - PAIN_CONSCIOUSNESS * pain(c.body));
+    * (1 - PAIN_CONSCIOUSNESS * pain(c.body)) * Math.max(0, 1 - DECOMP_CONSCIOUSNESS * condition(c, 'decompression'));
   if (c.state !== 'unconscious' && cons < 0.1) { goUnconscious(sim, c); return; }
   if (c.state === 'unconscious') {
     if (cons >= 0.3 && c.rest >= 0.5) c.state = 'awake';
@@ -486,6 +656,18 @@ function pickJob(ship: Ship, sim: CrewWorld, c: CrewMember, walk: Walkable): boo
 
 /** Chooses what to do next, by urgency: air, water, food, rest, fever, then jobs. */
 function decide(ship: Ship, sim: CrewWorld, c: CrewMember, walk: Walkable, sick: Set<string>): void {
+  if (walk.unsafe?.has(c.cell) && !walk.suited) {
+    // Unsafe air: head for the nearest triangle with safe air (a closed door on the way is an escape)
+    const unsafe = walk.unsafe;
+    const p = findNearest(ship, c.cell, (k) => !unsafe.has(k), walk);
+    if (p && p.length) {
+      c.path = p;
+      c.action = { kind: 'walk', goal: 'air', target: p[p.length - 1] };
+    } else {
+      c.cooldown = FLEE_RETRY_S;
+    }
+    return;
+  }
   if (badAir(ship, sim, c.cell, condition(c, 'poisoning') > 0)) {
     const p = findNearest(ship, c.cell, (k) => breathable(ship, sim, k), walk);
     if (p && p.length) {
@@ -527,6 +709,7 @@ function decide(ship: Ship, sim: CrewWorld, c: CrewMember, walk: Walkable, sick:
       return;
     }
   }
+  if (suitTask(ship, sim, c, walk)) return;
   // A job already in hand comes first (a carrier who was unconscious goes on with it)
   const mine = sim.jobs.find((j) => j.assignee === c.id);
   if (mine) { c.action = { kind: 'job', jobId: mine.id }; return; }
@@ -597,6 +780,8 @@ function runAction(ship: Ship, sim: CrewWorld, c: CrewMember, dt: number, walk: 
     jobStep(ship, sim, c, a.jobId, dt, walk);
   } else if (a.kind === 'order') {
     orderStep(ship, sim, c, a, dt, walk);
+  } else if (a.kind === 'suit') {
+    suitStep(ship, sim, c, a, dt, walk);
   } else if (a.kind === 'treat') {
     // Stays in the sickbay until the fever is gone; a hungry or thirsty crew member goes to eat or drink first
     if ((condition(c, 'fever') < 0.05 && healedEnough(c.body)) || c.food < NEED_LOW || c.water < NEED_LOW) c.action = null;
@@ -638,7 +823,7 @@ function walkTo(ship: Ship, c: CrewMember, target: string, dt: number, walk: Wal
   }
   // The goal machine may be walked on in full (a bunk covers a whole square)
   const stepWalk: Walkable = { ...walk, goalAnchor: walk.occ.get(target) };
-  c.progress += WALK_HOPS_PER_SEC * capacities(c.body, c.traits).moving * dt;
+  c.progress += WALK_HOPS_PER_SEC * capacities(c.body, c.traits).moving * (isSuited(c) ? SUIT_WALK_FACTOR : 1) * dt;
   while (c.progress >= 1 && c.path.length) {
     const next = c.path[0];
     const edge = edgeBetween(c.cell, next);
@@ -648,6 +833,8 @@ function walkTo(ship: Ship, c: CrewMember, target: string, dt: number, walk: Wal
       c.progress = 0;
       return 'moving';
     }
+    // Passing a pressure-closed door moves gas (applied by the air step)
+    if (stepWalk.closedDoors.has(edge)) stepWalk.gulps?.push({ edge, from: c.cell, to: next });
     c.cell = next;
     c.path.shift();
     c.progress -= 1;
@@ -681,7 +868,7 @@ function jobStep(ship: Ship, sim: CrewWorld, c: CrewMember, jobId: number, dt: n
   }
   if (r !== 'arrived') return;
   const skill = jobSkill(job);
-  job.done += dt * skillSpeed(c.skills[skill]) * painSpeed(c.body);
+  job.done += dt * skillSpeed(c.skills[skill]) * painSpeed(c.body) * (isSuited(c) ? SUIT_WORK_FACTOR : 1);
   c.skills[skill] += dt;
   if (job.done >= (job.work ?? WORK_S[job.kind])) {
     const finished = finishStage(ship, sim, sim, c, job, sim.notes);

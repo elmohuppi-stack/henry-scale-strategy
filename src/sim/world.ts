@@ -26,7 +26,7 @@ import { stepContamination } from './contam';
 import { DAY_SECONDS, FOOD_PER_PERSON_DAY, TANK_CAPACITY } from './constants';
 import { ISSUE_LOG_COOLDOWN_S, recordChanges, recordVacuum, writeLog, type LogEntry } from './log';
 import { explain, machineTitle } from './explain';
-import { closedDoorSet, levelOf, syncGas, stepAir, CO2_NET_TYPES, O2_NET_TYPES } from './air';
+import { applyGulps, closedDoorSet, levelOf, syncGas, stepAir, CO2_NET_TYPES, O2_NET_TYPES } from './air';
 import { CO2_SAFE_MAX, CO2_SUFFOCATE, O2_SUFFOCATE, O2_TARGET_MIN } from './constants';
 
 export { BREACH_LOSS, DAY_SECONDS, FOOD_PER_PERSON_DAY, WATER_PER_PERSON_DAY, O2_PER_PERSON_DAY } from './constants';
@@ -103,6 +103,8 @@ export interface SimState {
   corpses: Corpse[];
   /** Jobs of the crew (build, repair, relocate, bury, jettison) */
   jobs: Job[];
+  /** Suits held in each suit locker, by anchor (SM6 phase 6); shared with ship.crewState */
+  lockers: Record<string, number[]>;
   /** Contamination in percent per floor triangle */
   contamination: Record<string, number>;
   /** Counts of corpses buried and jettisoned */
@@ -214,6 +216,7 @@ export function createSim(ship: Ship, rng: () => number = Math.random): SimState
     time: 0, water: START_WATER, wastewater: 0, biomass: 0, ice: 0, food: START_FOOD,
     o2: {}, co2: {}, roomOf: {}, tanks: {}, tankGas: {}, ventOn: {}, charge: {}, breaches: [], waterRate: 0,
     crew: roster.crew, corpses: roster.corpses, jobs: roster.jobs, contamination: roster.contamination,
+    lockers: roster.lockers ?? (roster.lockers = {}),
     stats: roster.stats, powered: new Set(), notes: [],
     log: roster.log ?? (roster.log = []), logRev: 0, seenOpen: ship.openEdges(), vacuum: [],
     warnSeen: [], lastDay: 0, issueLogAt: {},
@@ -497,7 +500,7 @@ export function stepSim(ship: Ship, sim: SimState, dt = DT): Report {
   addRepairJobs(ship, sim, sim.jobs);
   addCorpseJobs(ship, sim.corpses, sim.jobs);
   addMaintenanceJobs(ship, sim.jobs);
-  stepCrew(ship, sim, dt, closed);
+  const gulps = stepCrew(ship, sim, dt, closed);
   for (const n of sim.notes) writeLog(sim, { cat: 'job', sev: 'warn', title: 'Job failed', text: n });
   for (const f of sim.finished) writeLog(sim, { cat: 'job', sev: 'info', title: f.title, text: f.text });
   sim.finished = [];
@@ -540,6 +543,7 @@ export function stepSim(ship: Ship, sim: SimState, dt = DT): Report {
 
   // ---------- Air: rooms, algae, vents and tanks, breaches, doors (see air.ts) ----------
   const air = stepAir(ship, sim, { o2: topo.o2Net, co2: topo.co2Net }, topo.doorRooms, powered, setIssue, dt, sim.breaches);
+  applyGulps(ship, sim, gulps);
   sim.vacuum = air.vacuum;
   recordVacuum(ship, sim);
   stepCulture(ship, sim, powered, dt);

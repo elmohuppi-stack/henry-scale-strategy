@@ -5,6 +5,13 @@
 import { cellKey, centroid, EDGE_INDICES, edgeKey, neighbor, parseCell, type Pt } from './grid';
 import type { Ship } from './ship';
 
+/** Gas that moves when someone passes a pressure-closed door (SM6 phase 5). `from` and `to` are triangles; rooms and direction are resolved when applied. */
+export interface Gulp {
+  edge: string;
+  from: string;
+  to: string;
+}
+
 export interface Walkable {
   /** Door edges that are closed right now (pressure difference) */
   closedDoors: Set<string>;
@@ -12,6 +19,12 @@ export interface Walkable {
   occ: Map<string, string>;
   /** The goal machine (anchor) may be walked on in full, for example a bunk */
   goalAnchor?: string;
+  /** Triangles in unsafe air (total pressure below LOW_PRESSURE_KPA). Without it, only closed doors matter. */
+  unsafe?: Set<string>;
+  /** The crew member wears a working suit: may enter unsafe air, and may pass closed doors both ways */
+  suited?: boolean;
+  /** Gulps made by passing closed doors during this step */
+  gulps?: Gulp[];
 }
 
 const centers = new Map<string, Pt>();
@@ -25,12 +38,22 @@ function center(k: string): Pt {
 export function canStep(ship: Ship, a: string, b: string, edge: string, w: Walkable): boolean {
   if (!ship.floor.has(b)) return false;
   if (ship.walls.has(edge)) return false;
-  if (w.closedDoors.has(edge)) return false;
   const occupant = w.occ.get(b);
   // Inside a machine footprint (a bunk covers the whole square) the crew may walk out through it
   const inside = w.occ.get(a);
   if (occupant !== undefined && occupant !== w.goalAnchor && occupant !== inside) return false;
-  return a !== b;
+  if (a === b) return false;
+  if (!w.unsafe) return !w.closedDoors.has(edge);
+  const ua = w.unsafe.has(a);
+  const ub = w.unsafe.has(b);
+  if (w.closedDoors.has(edge)) {
+    // A pressure-closed door: a suited crew member passes both ways (with a gulp); otherwise only escape
+    // from unsafe air to safe air
+    return w.suited === true || (ua && !ub);
+  }
+  // Unsuited crew may not enter unsafe air from safe air
+  if (!w.suited && ub && !ua) return false;
+  return true;
 }
 
 /** Neighbors of triangle `k` a crew member can step to. */
