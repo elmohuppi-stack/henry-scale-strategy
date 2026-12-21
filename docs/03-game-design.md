@@ -126,6 +126,7 @@ These events test the ship and need no outside world:
 
 ## 8. Controls (so that it becomes "reasonably manageable")
 - **Pausable real time**, speed 1× / 3× / 9× / 15× (keys 1–4; Space pauses).
+- **Ship log** (bottom left) records breaches, cables, crew, deaths, failed jobs and machine failures with their game time. Click an entry to jump to its place. **Alerts** (bottom right) appear for danger entries and pause the game, unless "Pause on danger" is unticked. The **resource bar** under the top bar shows day, power, O₂, CO₂, water, food, ice and crew, with trends.
 - **Overlays:** power, O₂ and CO₂, water.
 - **Clicking a room** opens an info box: system, state, consumption, assigned crew, buttons Off / Standby / Active.
 - **Build bar** on the left: floor, wall, door, machines, cables.

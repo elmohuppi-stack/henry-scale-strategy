@@ -12,17 +12,18 @@
 import { cellEdges, cellKey, edgeCells, edgeKey, neighbor, parseCell, squareAnchor, EDGE_INDICES } from './grid';
 import { MACHINES, machineCells, type MachineState } from './machines';
 import { migrateConditions, newMember, type CrewRoster, type CrewMember, type Corpse } from './crew';
+import type { LogEntry } from './log';
 import type { Job } from './jobs';
 import { type Order, orderId, readOrder } from './orders';
 
 export const SHIP_FORMAT = 'raumschiff-dreieck';
 /** Version 7 adds the crew and corpses. Version 8 adds jobs, contamination, crew skills, genes and traits. Version 9 adds planned construction (orders). Version 10 adds the CO2 pipes. */
-export const SHIP_VERSION = 10;
+export const SHIP_VERSION = 11;
 /**
  * Older saves that still load. Version 5 had vents: each one becomes an oxygen outlet on load.
  * Versions 4 to 6 have no crew: a new crew is spawned on the bunks.
  */
-const LOADABLE_VERSIONS = [4, 5, 6, 7, 8, 9, 10];
+const LOADABLE_VERSIONS = [4, 5, 6, 7, 8, 9, 10, 11];
 
 /** Machine in the save format: [anchor, type, facing 0–7, state] */
 export type MachineRecord = [string, string, number, MachineState];
@@ -44,6 +45,8 @@ export interface ShipData {
   vents?: string[];
   /** Version 7: the crew and the corpses (absent in older saves) */
   crew?: CrewMember[];
+  /** Version 11: the ship log */
+  log?: LogEntry[];
   corpses?: Corpse[];
   /** Version 8: jobs, contamination and counts (absent in version 7 saves) */
   jobs?: Job[];
@@ -374,6 +377,7 @@ export class Ship {
         jobs: this.crewState.jobs,
         contamination: this.crewState.contamination,
         stats: this.crewState.stats,
+        log: this.crewState.log ?? [],
       } : {}),
     };
   }
@@ -419,6 +423,7 @@ export class Ship {
         jobs: Array.isArray(d.jobs) ? d.jobs : [],
         contamination: d.contamination ?? {},
         stats: d.stats ?? { buried: 0, jettisoned: 0 },
+        log: Array.isArray(d.log) ? d.log : [],
       };
     }
     ship.touch();

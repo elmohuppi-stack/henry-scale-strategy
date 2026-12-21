@@ -41,7 +41,7 @@ mockups/      Visual drafts
 | M5.5 | Revamps: orders, priorities, planned construction ([milestone 5.5 revamps.md](milestone%205.5%20revamps.md)) | ✅ |
 | M5.6 | Visual overhaul ([milestone 5.6 visual overhaul.md](milestone%205.6%20visual%20overhaul.md)) | ✅ |
 | Oxygen overhaul | Gas per room, two pipe networks, System Terminal, suffocation and oxygen poisoning ([Oxygen_overhaul_plan.md](Oxygen_overhaul_plan.md)) | ✅ merged into `main` (`54f9d3d`) |
-| SM6 | Super plan: [SM6_super_plan.md](SM6_super_plan.md) and [docs/SM6/](SM6/) | in progress: phase 0 (housekeeping, test harness) built, not yet committed |
+| SM6 | Super plan: [SM6_super_plan.md](SM6_super_plan.md) and [docs/SM6/](SM6/) | in progress: phase 0 (housekeeping, test harness) and phase 1 (ship log, alerts, resource bar) built, not yet committed |
 
 **Deviation from the plan:** Originally M3 was meant to be finished only in 0.4. In 0.3, M3 and M4 were implemented in one go because the tests were green. What exactly is in 0.3 is described in the change log in [README.md](../README.md).
 

@@ -5,6 +5,13 @@
 import { createDefaultShip, defaultShipCenter } from './sim/defaultShip';
 import { levelAt } from './sim/air';
 import { cellKey, centroid, distToSegment, edgeWorld, FIELD_AREA_M2, nearestEdge, nearestLattice, parseCell, pointToCell, type Pt } from './sim/grid';
+import { recordChanges, type LogEntry } from './sim/log';
+import { explain, roomFlags } from './sim/explain';
+import { CO2_SAFE_MAX, O2_TARGET_MIN } from './sim/constants';
+import { renderResourceBar, type ResItem, type Trend } from './ui/resourceBar';
+import { renderLog, type LogFilter } from './ui/logPanel';
+import { renderAlerts } from './ui/alerts';
+import { esc, fmtNum, formatTime } from './ui/format';
 import { MACHINE_STATES, MACHINES, machineCells } from './sim/machines';
 import { type MachineInst, type Room, Ship, type ShipData } from './sim/ship';
 import { BRUSH_SIZES, boundaryEdges, brushCells, type BrushSize, DEFAULT_OPTS, edgesToCells, SHAPE_GROUPS, SHAPES, type ShapeKind, type ShapeOpts, type ShapeTarget, shapeTarget } from './sim/shapes';
@@ -73,6 +80,21 @@ const OPT_FIELDS: Partial<Record<ShapeKind, OptField[]>> = {
 // ---------- State ----------
 let ship: Ship = loadStored() ?? createDefaultShip();
 let sim: SimState = createSim(ship);
+let seenDanger = new WeakSet<LogEntry>(sim.log);
+let alertCards: LogEntry[] = [];
+let trendHist: TrendSample[] = [];
+let roomFlagCache = new Map<string, Set<string>>();
+let logFilter: LogFilter = 'all';
+let logPanelKey = '';
+let alertPanelKey = '';
+let camTween: { from: number[]; to: number[]; t0: number } | null = null;
+const AUTOPAUSE_KEY = 'raumschiff-dreieck:autopause';
+const LOGOPEN_KEY = 'raumschiff-dreieck:logopen';
+const TREND_WINDOW_S = 2.5;
+const TREND_FLAT = 0.01;
+const RUNOUT_RED_DAYS = 2;
+let autopause = localStorage.getItem(AUTOPAUSE_KEY) !== '0';
+let logOpen = (localStorage.getItem(LOGOPEN_KEY) ?? (window.innerWidth > 900 ? '1' : '0')) === '1';
 let lastReport: Report | null = null;
 let paused = true;
 let speedIdx = 0;
@@ -180,6 +202,7 @@ function replaceShip(next: Ship): void {
   commit(ship.toJSON());
   ship = next;
   sim = createSim(ship);
+  resetAlerts();
   reportRev = -1;
   selectedCell = null;
   store();
@@ -209,8 +232,12 @@ function redo(): void {
 // ---------- Simulation ----------
 /** Report for the current state without advancing the simulation (only when paused). */
 function previewReport(): Report {
+  recordChanges(ship, sim); // breaches and cables changed while paused are logged in the real log
+  checkAlerts();
   return stepSim(ship, {
     ...sim,
+    log: sim.log.map((e) => ({ ...e })), // the preview writes into copies, which are thrown away
+    issueLogAt: { ...sim.issueLogAt },
     o2: { ...sim.o2 },
     co2: { ...sim.co2 },
     roomOf: { ...sim.roomOf },
@@ -998,7 +1025,7 @@ $('help-close').onclick = toggleHelp;
 // The side panels start below the top bar, whatever its height (it wraps on narrow windows)
 const topbar = $('topbar');
 const placePanels = (): void => {
-  document.documentElement.style.setProperty('--top', `${topbar.offsetHeight + 16}px`);
+  document.documentElement.style.setProperty('--top', `${topbar.offsetHeight + 50}px`);
 };
 new ResizeObserver(placePanels).observe(topbar);
 placePanels();
@@ -1023,6 +1050,7 @@ function refreshUi(): void {
   $('view-btn').textContent = `View: ${VIEWS.find((v) => v.id === viewMode)!.name}`;
   renderInfo();
   updateStatus();
+  renderPanels();
   dirty = true;
 }
 
@@ -1215,7 +1243,7 @@ function updateStatus(): void {
     if (m) {
       pos += ` · ${MACHINES[m.type].name}: ${stateLabel(m.state)}, facing ${m.facing * 45}°`;
       const iss = lastReport?.issues.get(m.anchor);
-      if (iss) extra = ` · <span style="color:#ffb86b">${iss.text}</span>`;
+      if (iss && lastReport) extra = ` · <span title="${esc(explain(ship, sim, lastReport, m.anchor).join(' '))}" style="color:#ffb86b">${iss.text}</span>`;
     }
     if (tool === 'machine') {
       const problem = ship.machineProblem(cellKey(i, j, d), machineId);
@@ -1293,6 +1321,7 @@ function overlay(): Overlay {
   const ov: Overlay = {
     brushCells: [], brushMode: 'add', edgePreview: [], edgeMode: 'wall', latticeMarker: null,
     hoverRoom: null, selectedRoom: null, machinePreview: null,
+    roomFlags: roomFlagCache,
     mode: autoView(),
     powered: lastReport?.powered ?? NO_SET,
     unpowered: lastReport?.unpowered ?? NO_SET,
@@ -1366,18 +1395,21 @@ function frame(): void {
     while (simAcc >= DT && steps < 500) {
       crewPrev = crewNow;
       lastReport = stepSim(ship, sim, DT);
+      sampleTrend(lastReport);
       crewNow = crewPositions();
       simAcc -= DT;
       steps++;
     }
     if (steps >= 500) simAcc = 0;
+    checkAlerts();
     if (steps) {
       dirty = true;
-      if (now - lastInfo > 400) { lastInfo = now; renderInfo(); updateStatus(); }
+      if (now - lastInfo > 400) { lastInfo = now; renderInfo(); updateStatus(); renderPanels(); }
     }
   } else if (ship.revision !== reportRev) {
     reportRev = ship.revision;
     lastReport = previewReport();
+    renderPanels();
     dirty = true;
   }
   if (ship.revision !== lastRev) {
@@ -1389,6 +1421,20 @@ function frame(): void {
   if (!paused && now - lastAnimDraw >= 1000 / 30 && (ship.machines.size || sim.chunks.length || ship.crewState?.crew.length)) {
     dirty = true;
     lastAnimDraw = now;
+  }
+  if (camTween) {
+    const k = Math.min(1, (now - camTween.t0) / 400);
+    const e = 1 - (1 - k) ** 3;
+    const [fx, fy, fs] = camTween.from;
+    const [tx, ty, ts] = camTween.to;
+    cam.x = fx + (tx - fx) * e;
+    cam.y = fy + (ty - fy) * e;
+    cam.scale = fs + (ts - fs) * e;
+    dirty = true;
+    if (k >= 1) {
+      camTween = null;
+      updateStatus(); // the status line shows the zoom, which has changed
+    }
   }
   if (dirty) {
     renderer.draw(ship, cam, overlay());
@@ -1409,3 +1455,213 @@ requestAnimationFrame(frame);
 
 // Set the debug tools once every declaration above has run
 applyDebug();
+
+// ---------- Ship log, alerts and resource bar (SM6 phase 1) ----------
+type TrendKey = 'o2' | 'co2' | 'water' | 'food' | 'ice' | 'margin';
+type TrendSample = Record<TrendKey, number> & { t: number };
+
+/** Keeps the samples of the last TREND_WINDOW_S sim seconds, plus one before them. */
+function sampleTrend(rep: Report): void {
+  trendHist.push({
+    t: sim.time, o2: rep.o2Stored, co2: rep.co2Stored, water: rep.water, food: rep.food,
+    ice: sim.ice, margin: rep.supplyMW - rep.demandMW,
+  });
+  while (trendHist.length > 2 && trendHist[1].t <= sim.time - TREND_WINDOW_S) trendHist.shift();
+}
+
+/** Compares the value now with the one TREND_WINDOW_S ago (the newest sample at least that old). */
+function trendOf(k: TrendKey, cur: number): Trend {
+  let old: TrendSample | undefined;
+  for (const s of trendHist) if (s.t <= sim.time - TREND_WINDOW_S) old = s;
+  old ??= trendHist[0];
+  if (!old) return 'flat';
+  const d = (cur - old[k]) / Math.max(1, Math.abs(old[k]));
+  return d > TREND_FLAT ? 'up' : d < -TREND_FLAT ? 'down' : 'flat';
+}
+
+function daysLabel(d: number): string {
+  return Number.isFinite(d) ? `${d.toFixed(1)} d` : '∞';
+}
+
+function resourceItems(rep: Report): ResItem[] {
+  const margin = rep.supplyMW - rep.demandMW;
+  const alive = rep.crewTotal - sim.crew.filter((c) => c.state === 'dead').length;
+  return [
+    {
+      key: 'power', label: 'Power', value: `${fmtNum(rep.supplyMW)} / ${fmtNum(rep.demandMW)}`, small: 'MW',
+      color: 'var(--res-power)', trend: trendOf('margin', margin), red: rep.supplyMW < rep.demandMW,
+      title: `Power: supply ${fmtNum(rep.supplyMW)} MW, demand ${fmtNum(rep.demandMW)} MW.`, click: 'energie',
+    },
+    {
+      key: 'o2', label: 'O₂', value: `${fmtNum(rep.o2Stored)} / ${fmtNum(rep.o2Capacity)}`, small: `${rep.avgO2.toFixed(1)} kPa`,
+      color: 'var(--res-o2)', trend: trendOf('o2', rep.o2Stored), red: rep.o2Stored === 0 || rep.avgO2 < O2_TARGET_MIN,
+      title: `Oxygen in the tanks: ${fmtNum(rep.o2Stored)} of ${fmtNum(rep.o2Capacity)}. Average in the ship: ${rep.avgO2.toFixed(1)} kPa.`, click: 'luft',
+    },
+    {
+      key: 'co2', label: 'CO₂', value: `${fmtNum(rep.co2Stored)} / ${fmtNum(rep.co2Capacity)}`, small: `${rep.avgCO2.toFixed(1)} kPa`,
+      color: 'var(--res-co2)', trend: trendOf('co2', rep.co2Stored), red: rep.avgCO2 > CO2_SAFE_MAX,
+      title: `CO₂ in the tanks: ${fmtNum(rep.co2Stored)} of ${fmtNum(rep.co2Capacity)}. Average in the ship: ${rep.avgCO2.toFixed(1)} kPa.`, click: 'co2',
+    },
+    {
+      key: 'water', label: 'Water', value: `${fmtNum(rep.water)} L`, small: daysLabel(rep.waterDays),
+      color: 'var(--res-water)', trend: trendOf('water', rep.water), red: rep.waterDays < RUNOUT_RED_DAYS,
+      title: `Water: ${fmtNum(rep.water)} L, about ${daysLabel(rep.waterDays)} left. Ice in the hangar: ${fmtNum(sim.ice)} L.`, click: 'wasser',
+    },
+    {
+      key: 'food', label: 'Food', value: fmtNum(rep.food), small: daysLabel(rep.foodDays),
+      color: 'var(--res-food)', trend: trendOf('food', rep.food), red: rep.foodDays < RUNOUT_RED_DAYS,
+      title: `Food: ${fmtNum(rep.food)} units, about ${daysLabel(rep.foodDays)} left.`,
+    },
+    {
+      key: 'ice', label: 'Ice', value: `${fmtNum(sim.ice)} L`, small: '',
+      color: 'var(--res-ice)', trend: trendOf('ice', sim.ice), red: sim.ice === 0 && rep.waterDays < 5,
+      title: 'Ice in the hangar. Grab chunks while they are in reach.',
+    },
+    {
+      key: 'crew', label: 'Crew', value: `${alive} / ${rep.crewTotal}`, small: '',
+      color: 'var(--res-crew)', red: alive < rep.crewTotal,
+      title: `${alive} alive of ${rep.crewTotal}. Click: select the first living crew member.`, click: 'crew',
+    },
+  ];
+}
+
+/** Redraws the resource bar, the log, the alert cards and the room icons. Redraws only what changed. */
+function renderPanels(): void {
+  const rep = lastReport;
+  if (!rep) return;
+  roomFlagCache = roomFlags(ship, sim, rep);
+  renderResourceBar($('resbar'), formatTime(sim.time).full, resourceItems(rep));
+  document.body.classList.toggle('log-open', logOpen);
+  const logKey = `${sim.logRev}|${logFilter}|${logOpen}`;
+  if (logKey !== logPanelKey) {
+    logPanelKey = logKey;
+    renderLog($('log'), sim.log, logFilter, logOpen);
+  }
+  const alertKey = `${alertCards.map((c) => `${c.id}:${c.count}`).join(',')}|${autopause}`;
+  if (alertKey !== alertPanelKey) {
+    alertPanelKey = alertKey;
+    renderAlerts($('alerts'), alertCards, autopause);
+  }
+}
+
+/** A danger entry that appears for the first time raises a card and, with auto-pause on, pauses the game. */
+function checkAlerts(): void {
+  let fresh = false;
+  for (const e of sim.log) {
+    if (e.sev !== 'danger' || seenDanger.has(e)) continue;
+    seenDanger.add(e);
+    alertCards.push(e);
+    fresh = true;
+  }
+  if (fresh && autopause && !paused) {
+    paused = true;
+    lastTick = performance.now();
+    reportRev = -1;
+  }
+}
+
+/** A new save or a new ship: the entries already there raise no cards. */
+function resetAlerts(): void {
+  seenDanger = new WeakSet<LogEntry>(sim.log);
+  alertCards = [];
+  trendHist = [];
+  logPanelKey = '';
+  alertPanelKey = '';
+  camTween = null;
+}
+
+/** Moves the camera (400 ms) to where an entry happened, and selects the crew member, machine or room. */
+function jumpTo(e: LogEntry): void {
+  const crew = e.crew !== undefined ? sim.crew.find((c) => c.id === e.crew) : undefined;
+  let where: string | undefined;
+  selectedCrew = null;
+  selectedMachine = null;
+  selectedCell = null;
+  if (crew) {
+    where = crew.cell;
+    selectedCrew = crew.id;
+  } else if (e.anchor && ship.machines.has(e.anchor)) {
+    where = e.anchor;
+    selectedMachine = e.anchor;
+  } else if (e.cell) {
+    where = e.cell;
+    selectedCell = ship.roomAt(e.cell) ? e.cell : null;
+  }
+  if (!where) return;
+  const [x, y] = centroid(...parseCell(where));
+  camTween = { from: [cam.x, cam.y, cam.scale], to: [x, y, Math.max(cam.scale, 24)], t0: performance.now() };
+  refreshUi();
+}
+
+const VIEW_OF_RES: Record<string, ViewMode> = { energie: 'energie', luft: 'luft', co2: 'co2', wasser: 'wasser' };
+$('resbar').addEventListener('click', (ev) => {
+  const el = (ev.target as HTMLElement).closest<HTMLElement>('[data-click]');
+  if (!el) return;
+  const k = el.dataset.click!;
+  if (k === 'crew') {
+    const first = sim.crew.find((c) => c.state !== 'dead');
+    if (first) { selectedCrew = first.id; refreshUi(); }
+    return;
+  }
+  viewMode = VIEW_OF_RES[k];
+  refreshUi();
+});
+
+$('log').addEventListener('click', (ev) => {
+  const t = ev.target as HTMLElement;
+  const f = t.closest<HTMLElement>('[data-filter]');
+  if (f) {
+    logFilter = f.dataset.filter as LogFilter;
+    logPanelKey = '';
+    renderPanels();
+    return;
+  }
+  if (t.closest('[data-logtoggle]')) {
+    logOpen = !logOpen;
+    localStorage.setItem(LOGOPEN_KEY, logOpen ? '1' : '0');
+    logPanelKey = '';
+    renderPanels();
+    return;
+  }
+  const row = t.closest<HTMLElement>('.row[data-id]');
+  if (row) {
+    const entry = sim.log.find((x) => x.id === Number(row.dataset.id));
+    if (entry) jumpTo(entry);
+  }
+});
+
+$('alerts').addEventListener('click', (ev) => {
+  const t = ev.target as HTMLElement;
+  const jump = t.closest<HTMLElement>('[data-jump]');
+  if (jump) {
+    const entry = sim.log.find((x) => x.id === Number(jump.dataset.jump));
+    if (entry) jumpTo(entry);
+    return;
+  }
+  const close = t.closest<HTMLElement>('[data-close]');
+  if (close) {
+    const id = Number(close.dataset.close);
+    alertCards = alertCards.filter((c) => c.id !== id);
+    renderPanels();
+    return;
+  }
+  if (t.closest('[data-more]')) {
+    logFilter = 'danger';
+    logOpen = true;
+    localStorage.setItem(LOGOPEN_KEY, '1');
+    logPanelKey = '';
+    renderPanels();
+    $('log').querySelector<HTMLElement>('.list')?.scrollTo(0, 0);
+  }
+});
+$('alerts').addEventListener('change', (ev) => {
+  const cb = ev.target as HTMLInputElement;
+  if (!cb.hasAttribute('data-autopause')) return;
+  autopause = cb.checked;
+  localStorage.setItem(AUTOPAUSE_KEY, autopause ? '1' : '0');
+  cb.blur(); // so that Space keeps its meaning for the game (pause) instead of toggling the box
+});
+
+// The alert stack's height moves the info panel's top limit (see style.css)
+new ResizeObserver(() => document.documentElement.style.setProperty('--alerts-h', `${$('alerts').offsetHeight + 10}px`)).observe($('alerts'));
+if (lastReport) renderPanels();

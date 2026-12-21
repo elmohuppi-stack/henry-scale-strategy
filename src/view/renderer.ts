@@ -94,6 +94,8 @@ export interface Overlay {
   crew: CrewView[];
   /** Corpses: the triangle where each one died */
   corpses: { cell: string }[];
+  /** Warning icons per room, keyed by the room's anchor cell: breach, noPower, badAir (SM6 phase 1) */
+  roomFlags?: Map<string, Set<string>>;
   /** Crew member shown in the crew panel (ringed on the map) */
   highlightCrew: number | null;
   /** Chunk under the pointer while grabbing */
@@ -293,6 +295,8 @@ export class Renderer {
       }
     }
 
+    this.roomIcons(ov.roomFlags, px);
+
     // 9. Walls, doors and hull, over the machines
     this.strokeChains(chainEdges(ship.walls), '#1d2126', 0.22, 0.2);
     this.strokeChains(chainEdges(ship.walls), '#737c85', 0.13, 0);
@@ -401,6 +405,35 @@ export class Renderer {
   }
 
   /** Draws a crew member: a figure facing the way they walk, bobbing while they move, lying down when not awake. */
+  /** Warning icons in rooms with a breach, no power or bad air (SM6 phase 1). Sized in screen pixels. */
+  private roomIcons(flags: Map<string, Set<string>> | undefined, px: number): void {
+    if (!flags || !flags.size) return;
+    const { ctx } = this;
+    const r = 8 * px;
+    const glyph: Record<string, [string, string]> = { breach: ['!', '#ff7b7b'], noPower: ['P', '#ffb86b'], badAir: ['A', '#ffb86b'] };
+    for (const [anchor, set] of flags) {
+      const list = ['breach', 'noPower', 'badAir'].filter((f) => set.has(f));
+      const [x, y] = squareCenter(anchor);
+      list.forEach((f, n) => {
+        const [g, col] = glyph[f];
+        const cx = x + (n - (list.length - 1) / 2) * r * 2.4;
+        const cy = y + 0.3;
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, 0, 7);
+        ctx.fillStyle = col;
+        ctx.fill();
+        ctx.lineWidth = px * 1.5;
+        ctx.strokeStyle = '#05070b';
+        ctx.stroke();
+        ctx.font = `700 ${r * 1.5}px system-ui, sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = '#05070b';
+        ctx.fillText(g, cx, cy);
+      });
+    }
+  }
+
   private drawCrew(c: CrewView, ov: Overlay, px: number): void {
     const { ctx } = this;
     const lying = c.state !== 'awake';

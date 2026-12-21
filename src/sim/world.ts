@@ -21,7 +21,9 @@ import type { MachineInst, Ship } from './ship';
 import { CREW_SIZE, type Corpse, type CrewMember, decayName, isAlive, spawnCrew, stepCrew } from './crew';
 import { addCorpseJobs, addRepairJobs, type Job } from './jobs';
 import { stepContamination } from './contam';
-import { DAY_SECONDS, FOOD_PER_PERSON_DAY } from './constants';
+import { DAY_SECONDS, FOOD_PER_PERSON_DAY, TANK_CAPACITY } from './constants';
+import { ISSUE_LOG_COOLDOWN_S, recordChanges, writeLog, type LogEntry } from './log';
+import { explain, machineTitle } from './explain';
 import { closedDoorSet, levelOf, syncGas, stepAir, CO2_NET_TYPES, O2_NET_TYPES } from './air';
 import { CO2_SAFE_MAX, CO2_SUFFOCATE, O2_SUFFOCATE, O2_TARGET_MIN } from './constants';
 
@@ -107,6 +109,19 @@ export interface SimState {
   powered: Set<string>;
   /** Notes from the crew about failed jobs; cleared every step */
   notes: string[];
+  /** The ship log (SM6 phase 1): the same array as the crew roster's */
+  log: LogEntry[];
+  /** Increases with every log write, so the UI redraws only then (not saved) */
+  logRev: number;
+  /** Breaches and cut cables as of the last step, to find what changed (not saved; absent = as now) */
+  seenBreaches?: string[];
+  seenCut?: string[];
+  /** Ship warnings as of the last step: a warning is logged when it first appears (not saved) */
+  warnSeen: string[];
+  /** The last game day logged (not saved) */
+  lastDay: number;
+  /** When each machine's failure was last logged, in game seconds (not saved) */
+  issueLogAt: Record<string, number>;
   /** Ice chunks drifting around the ship */
   chunks: IceChunk[];
   /** Chunk ids hauled in this step (see jobs.ts JobWorld) */
@@ -164,6 +179,15 @@ export interface Report {
   /** Corpses with their decay stage */
   corpseInfo: { name: string; decay: string }[];
   warnings: string[];
+  /** Gas stored in the O2 and CO2 tanks, and their capacity */
+  o2Stored: number;
+  o2Capacity: number;
+  co2Stored: number;
+  co2Capacity: number;
+  /** Crew members alive and in all (the dead included) */
+  crewTotal: number;
+  /** The log revision (see SimState.logRev) */
+  logRev: number;
 }
 
 export function createSim(ship: Ship, rng: () => number = Math.random): SimState {
@@ -174,6 +198,8 @@ export function createSim(ship: Ship, rng: () => number = Math.random): SimState
     o2: {}, co2: {}, roomOf: {}, tanks: {}, tankGas: {}, ventOn: {}, charge: {}, breaches: [], waterRate: 0,
     crew: roster.crew, corpses: roster.corpses, jobs: roster.jobs, contamination: roster.contamination,
     stats: roster.stats, powered: new Set(), notes: [],
+    log: roster.log ?? (roster.log = []), logRev: 0,
+    warnSeen: [], lastDay: 0, issueLogAt: {},
     chunks: [], nextChunkAt: FIRST_CHUNK_S, nextChunkId: 1, rng,
   };
   syncSim(ship, sim);
@@ -442,10 +468,12 @@ export function stepSim(ship: Ship, sim: SimState, dt = DT): Report {
   const waterBefore = sim.water;
   sim.powered = powered;
   sim.notes = [];
+  recordChanges(ship, sim);
   const closed = closedDoorSet(topo.doorRooms, sim, ship);
   addRepairJobs(ship, sim, sim.jobs);
   addCorpseJobs(ship, sim.corpses, sim.jobs);
   stepCrew(ship, sim, dt, closed);
+  for (const n of sim.notes) writeLog(sim, { cat: 'job', sev: 'warn', title: 'Job failed', text: n });
   // Hauled ice chunks go into the hangar (their haul jobs finished this step)
   for (const id of sim.hauled ?? []) {
     const i = sim.chunks.findIndex((c) => c.id === id);
@@ -531,9 +559,14 @@ export function stepSim(ship: Ship, sim: SimState, dt = DT): Report {
   if (sim.wastewater > 200) env.push('Wastewater piles up: no recycler is running.');
   if (sim.chunks.length && sim.ice < 20) env.push('Ice chunk within reach: grab it with the grab tool (G).');
 
-  const warnings = [...issues.values()].map((i) => i.text).concat(env);
+  for (const w of env) if (!sim.warnSeen.includes(w)) writeLog(sim, { cat: 'system', sev: 'warn', title: 'Warning', text: w });
+  sim.warnSeen = [...env];
 
-  return {
+  const warnings = [...issues.values()].map((i) => i.text).concat(env);
+  const o2Tanks = Object.entries(sim.tanks).filter(([a]) => sim.tankGas[a] === 'o2');
+  const co2Tanks = Object.entries(sim.tanks).filter(([a]) => sim.tankGas[a] === 'co2');
+
+  const rep: Report = {
     day: Math.floor(sim.time / DAY_SECONDS) + 1,
     powered,
     unpowered,
@@ -563,7 +596,26 @@ export function stepSim(ship: Ship, sim: SimState, dt = DT): Report {
     })),
     corpseInfo: sim.corpses.map((k) => ({ name: k.name, decay: decayName(k.age) })),
     warnings: [...new Set([...sim.notes, ...warnings])],
+    o2Stored: o2Tanks.reduce((s, [, v]) => s + v, 0),
+    o2Capacity: o2Tanks.length * TANK_CAPACITY,
+    co2Stored: co2Tanks.reduce((s, [, v]) => s + v, 0),
+    co2Capacity: co2Tanks.length * TANK_CAPACITY,
+    crewTotal: sim.crew.length,
+    logRev: sim.logRev,
   };
+
+  if (rep.day !== sim.lastDay) {
+    sim.lastDay = rep.day;
+    writeLog(sim, { cat: 'day', sev: 'info', title: `Day ${rep.day}`, text: `Day ${rep.day} begins.` });
+  }
+  // Machine failures, with their cause; the same machine is logged again only after the cooldown
+  for (const [anchor, issue] of issues) {
+    if (issue.level !== 'fail') continue;
+    if (sim.time - (sim.issueLogAt[anchor] ?? -Infinity) < ISSUE_LOG_COOLDOWN_S) continue;
+    sim.issueLogAt[anchor] = sim.time;
+    writeLog(sim, { cat: 'system', sev: 'warn', title: machineTitle(ship, anchor), anchor, text: explain(ship, sim, rep, anchor).slice(0, 2).join(' ') });
+  }
+  return rep;
 }
 
 /** A new chunk outside one of the four sides of the bounding box, drifting slowly. */

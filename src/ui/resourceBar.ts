@@ -1,0 +1,38 @@
+// The resource bar under the top bar (SM6 phase 1, spec §4.5 and §6.1).
+import { esc } from './format';
+
+export type Trend = 'up' | 'down' | 'flat';
+
+export interface ResItem {
+  key: string;
+  label: string;
+  /** Main value */
+  value: string;
+  /** Small text after the value */
+  small: string;
+  /** Swatch colour; none for the crew item */
+  color?: string;
+  /** Arrow; none when there is no trend */
+  trend?: Trend;
+  /** Text turns red */
+  red: boolean;
+  /** Tooltip with the full explanation */
+  title: string;
+  /** Click: the view to switch to, or 'crew' */
+  click?: string;
+}
+
+const ARROW: Record<Trend, string> = { up: '↑', down: '↓', flat: '→' };
+
+export function renderResourceBar(el: HTMLElement, day: string, items: ResItem[]): void {
+  const parts = [
+    `<span class="res day" title="Game day and clock time">${esc(day)}</span>`,
+    ...items.map((it) => `<span class="res${it.red ? ' red' : ''}${it.click ? ' click' : ''}" data-key="${it.key}"${it.click ? ` data-click="${it.click}"` : ''} title="${esc(it.title)}">`
+      + (it.color ? `<i class="sw" style="background:${it.color}"></i>` : '')
+      + `<span class="lbl">${esc(it.label)}</span> <b>${esc(it.value)}</b>`
+      + (it.small ? ` <small>${esc(it.small)}</small>` : '')
+      + (it.trend ? ` <em class="tr ${it.trend}${it.red && it.trend === 'down' ? ' warnt' : ''}">${ARROW[it.trend]}</em>` : '')
+      + '</span>'),
+  ];
+  el.innerHTML = parts.join('');
+}

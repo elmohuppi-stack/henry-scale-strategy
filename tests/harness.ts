@@ -33,6 +33,7 @@ export interface RunStats {
   /** Filled by the event director (later phase) */
   events: Record<string, number>;
   /** Log texts (filled from phase 1 on) */
+  log: string[];
 }
 
 function causeOf(c: CrewMember): string {
@@ -52,7 +53,7 @@ export function runShip(o: RunOptions = {}): RunStats {
   const sim = createSim(ship, seeded(o.seed ?? 1));
   const stats: RunStats = {
     daysRun: 0, deaths: [], minO2Stored: Infinity, minWater: Infinity, minFood: Infinity,
-    minAvgO2: Infinity, maxAvgCO2: -Infinity, brownoutHours: 0, events: {},
+    minAvgO2: Infinity, maxAvgCO2: -Infinity, brownoutHours: 0, events: {}, log: [],
   };
   const dead = new Set<number>();
   const steps = Math.round((days * DAY_SECONDS) / DT);
@@ -75,6 +76,7 @@ export function runShip(o: RunOptions = {}): RunStats {
       if (rep.supplyMW < rep.demandMW) stats.brownoutHours += 1;
     }
   }
+  stats.log = sim.log.map((e) => `${e.sev}: ${e.text}`);
   stats.daysRun = Math.round(sim.time / DAY_SECONDS); // rounded: the clock sums 0.1 s steps and can fall just short
   return stats;
 }

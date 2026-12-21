@@ -273,3 +273,16 @@ Add a row to the controls table: "Ship log entry · Click: jump to the place".
 - Ship log bottom left (as in the mockup); alerts bottom right.
 - Day start shown as a divider, not as an entry.
 - Short time format `D3 14:20` in the list, full format in tooltips.
+
+## Implementation notes (as built)
+
+Where the build differs from the spec above, and why:
+
+- **Repairs without a name:** the "Breach sealed" and "Cable repaired" entries do not name the crew member. They come from a diff of breaches and cut cables between steps (`recordChanges`), so they cover every cause without a hook in each job.
+- **No `logNext`:** entry ids are taken from the last entry, so they still increase after the oldest entries are dropped.
+- **Explanations:** the O₂ outlet and vent cases use the existing issue texts ("No O2 in storage", "not connected to a powered air pump"). The second line for an unpowered vent names the pump's own issue when there is one.
+- **Status line tooltip** shows the explanation (§6.5). The Info panel does not repeat it.
+- **Not built:** clicking a room icon on the map does not select the room (icons are display only). The cause text "{part} destroyed" is not used yet: a death always names the strongest condition.
+- **Small text in the resource bar** (the average kPa and the days left) is hidden below 1400 px wide, so the bar fits on one line. The tooltip still shows it.
+- **Saves:** the log is saved with the crew (version 11). Simulation progress is saved only on build edits (as before), so a debug breach made after the last save is not in a reloaded game.
+- **Timing:** the test timeout is 30 s and the 30-day harness budget is 30 s (was 15 s), because the same run took about 17 s under load. The committed version takes about 10% less per step.

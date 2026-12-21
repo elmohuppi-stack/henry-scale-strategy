@@ -14,6 +14,7 @@ import { capacities, freshBody, immunity, type Body, vitalDestroyed } from './bo
 import { canStep, findNearest, findPath, type Walkable } from './path';
 import { cellKey, centroid, EDGE_INDICES, edgeKey, neighbor, parseCell } from './grid';
 import type { Ship } from './ship';
+import { roomName, writeLog, type LogEntry } from './log';
 import {
   type Carried, defaultPriorities, defaultSkills, dropCarried, finishStage, type Job, type JobKind,
   jobSkill, jobTarget, releaseJobs, type Skill, skillSpeed, WORK_S, type JobWorld,
@@ -128,10 +129,15 @@ export interface CrewRoster {
   contamination: Record<string, number>;
   /** Counts of corpses buried and jettisoned */
   stats: { buried: number; jettisoned: number };
+  /** The ship log (SM6 phase 1); absent in older saves */
+  log?: LogEntry[];
 }
 
 /** Everything a crew step reads and changes: the roster and the parts of the simulation it uses. */
 export interface CrewWorld extends CrewRoster, JobWorld, AirState {
+  /** Game time in seconds, for the log */
+  time?: number;
+  logRev?: number;
   food: number;
   water: number;
   wastewater: number;
@@ -168,7 +174,7 @@ export function spawnCrew(ship: Ship, rng: () => number): CrewRoster {
     [names[i], names[j]] = [names[j], names[i]];
   }
   const crew = bunks.slice(0, CREW_SIZE).map((bunk, i) => newMember(i + 1, names[i], bunk, bunk));
-  return { crew, corpses: [], jobs: [], contamination: {}, stats: { buried: 0, jettisoned: 0 } };
+  return { crew, corpses: [], jobs: [], contamination: {}, stats: { buried: 0, jettisoned: 0 }, log: [] };
 }
 
 export function condition(c: CrewMember, id: ConditionId): number {
@@ -218,13 +224,64 @@ export function stepCrew(ship: Ship, sim: CrewWorld, dt: number, closedDoors: Se
   const sick = sickbayCells(ship, sim.powered);
   for (const c of sim.crew) {
     if (!isAlive(c)) continue;
+    const stages = STAGES.map((id) => condition(c, id));
     breathe(ship, sim, c, dt);
     needsAndConditions(ship, c, sim, dt, sick);
+    stageChanges(sim, c, stages);
     if (!isAlive(c)) { die(ship, sim, c); continue; }
+    const before = c.state;
     consciousness(sim, c, dt);
     runAction(ship, sim, c, dt, walk, sick);
+    stateChanges(ship, sim, c, before);
   }
   for (const corpse of sim.corpses) corpse.age += dt;
+}
+
+// ---------- Ship log entries (SM6 phase 1) ----------
+const STAGES = ['suffocation', 'poisoning', 'fever', 'malnourished', 'dehydrated'] as const;
+const STAGE_LABEL: Record<string, string> = {
+  suffocation: 'suffocation', poisoning: 'oxygen poisoning', fever: 'fever', malnourished: 'malnourished', dehydrated: 'dehydrated',
+};
+const STAGE_TEXT: Record<string, string> = {
+  suffocation: 'suffocating', poisoning: 'suffering from oxygen poisoning', fever: 'feverish', malnourished: 'starving', dehydrated: 'dehydrated',
+};
+const CAUSE: Record<string, string> = {
+  suffocation: 'suffocation', poisoning: 'oxygen poisoning', fever: 'fever', malnourished: 'starvation', dehydrated: 'dehydration', sleepDeprived: 'exhaustion',
+};
+
+/** The cause named in the log: the strongest condition, or a destroyed vital part. */
+function causeOf(c: CrewMember): string {
+  let best: string | null = null;
+  let bestSev = 0;
+  for (const id of Object.keys(CAUSE)) {
+    const s = condition(c, id as ConditionId);
+    if (s > bestSev) { bestSev = s; best = CAUSE[id]; }
+  }
+  return best ?? 'a destroyed vital part';
+}
+
+/** A condition that crossed 0.5 upwards is logged once per crossing. `before` holds the values from before the step. */
+function stageChanges(sim: CrewWorld, c: CrewMember, before: number[]): void {
+  STAGES.forEach((id, i) => {
+    if (before[i] < 0.5 && condition(c, id) >= 0.5) {
+      writeLog(sim, {
+        cat: 'crew', sev: 'warn', title: `${c.name}: ${STAGE_LABEL[id]}`, cell: c.cell, crew: c.id,
+        text: `${c.name} is ${STAGE_TEXT[id]}.`,
+      });
+    }
+  });
+}
+
+/** Unconsciousness and waking up are logged. */
+function stateChanges(ship: Ship, sim: CrewWorld, c: CrewMember, before: CrewState): void {
+  if (before !== 'unconscious' && c.state === 'unconscious') {
+    writeLog(sim, {
+      cat: 'crew', sev: 'danger', title: `${c.name} collapsed`, cell: c.cell, crew: c.id,
+      text: `${c.name} lost consciousness in the ${roomName(ship, c.cell)}: ${causeOf(c)}.`,
+    });
+  } else if (before === 'unconscious' && c.state === 'awake') {
+    writeLog(sim, { cat: 'crew', sev: 'info', title: `${c.name} woke up`, cell: c.cell, crew: c.id, text: `${c.name} is conscious again.` });
+  }
 }
 
 /**
@@ -325,6 +382,10 @@ function consciousness(sim: CrewWorld, c: CrewMember, dt: number): void {
 }
 
 function die(ship: Ship, sim: CrewWorld, c: CrewMember): void {
+  writeLog(sim, {
+    cat: 'death', sev: 'danger', title: `${c.name} died`, cell: c.cell, crew: c.id,
+    text: `${c.name} died in the ${roomName(ship, c.cell)}: ${causeOf(c)}.`,
+  });
   c.state = 'dead';
   c.action = null;
   c.path = [];
