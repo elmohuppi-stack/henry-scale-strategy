@@ -5,10 +5,11 @@ How the crew works, and how it will be built. The phases and their order are in 
 > **Status (as built, M5a to M5c):** the sections below are the design. Where the code differs, the status is:
 > - **Contamination** is per second, not per day: corpses add 0, 4, 8 and 12 percent per second in stages 1 to 4, spread moves 30 % of the difference per second, and the value fades 1 % per second. Values below 0.000001 are dropped.
 > - **Burial** takes 3 seconds of work per stage (the crew needs the Construction skill). Burial needs a powered sarcophagus, jettison a powered pressure pump.
-> - **Airlock doors and cycle (section 7)** are not built. One pressure pump jettisons corpses.
+> - **Airlock doors and cycle (section 7)** are built in the sim (phase 7): two airlock doors and a pressure pump per airlock room, the cycle, the interlock and the corpse jettison through the hull door. No UI yet. See [SM6 phase 7](SM6/p07-airlocks.md).
+> - **Decompression, suffocation, suits, rescue and the path rules** (phases 5 and 6) are built in the sim. Their balance is recorded in [balance-log.md](SM6/balance-log.md). No UI yet.
 > - **Fever** uses the numbers in section 8 as corrected there. The three stages (mild, severe, critical) are not shown in the code; only the severity and its effects are.
 > - **Paths** are recomputed when needed, with no cache. Crew can walk out through the machine footprint they stand in (a bunk covers its whole square).
-> - **Save format** is 8 (jobs, contamination and skills added). Older saves load with defaults.
+> - **Save format** is 18 (the director and the airlock and electrolyser fields are added since 8). Older saves load with defaults.
 > - **Tests** are in `body`, `crew`, `path`, `jobs` (with the fever and relocation tests) and the older suites.
 
 All numbers here are **placeholders** for trying things out. Rates are given **per game day**, so they still work if the day length changes (it is 60 seconds today; see Open points).
@@ -149,6 +150,7 @@ Each need goes from 1 (full) to 0 (empty), and falls over time.
 - **Malnourished:** rises 0.2 per day at 0 food. Death at 1 (about 6 days without food: one day for the food need to empty, then 5 days).
 - **Dehydrated:** rises 0.4 per day at 0 water. Death at 1 (about 3.5 days without water: one day for the water need to empty, then 2.5 days).
 - **Suffocation:** rises while the O₂ in the room is below 16 kPa or the CO₂ is above 3 kPa, faster the worse the air and the lower their breathing capacity. Falls in good air. Death at 1. In vacuum (O₂ 0) or with no breathing capacity, death comes in about one game hour (one twenty-fourth of a day; a few seconds of real time at speed 1×).
+  **As built (phase 5):** `SUFFOCATION_PER_S` is 0.08 per sim second, so a full suffocation is fatal in 12.5 sim s, about 5 game hours. Decompression (`DECOMP_PER_S` 0.125) is fatal in 8 sim s, about 3 game hours. The as-built rates are slower than this text. Open for balance review in [balance-log.md](SM6/balance-log.md).
 - **Oxygen poisoning:** builds slowly while the O₂ is above 24 kPa (several days to full), lowers breathing capacity by up to 40 % and consciousness by up to 30 %, and falls slowly in normal air. Death at 1.
 - **Sleep deprived:** shown once rest is below half. Above 0.2 rest there is no chance to pass out. Below it, an awake crew member has a chance per game hour that rises linearly to 1 at empty rest. Unconscious crew wake when consciousness and rest are back above their limits.
 

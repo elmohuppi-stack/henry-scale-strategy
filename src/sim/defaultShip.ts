@@ -1,7 +1,7 @@
 // Example ship: rectangular rooms on the square grid.
 // Room polygons use whole-square coordinates (x, y), converted to lattice points (2x, 2y).
 
-import { cellKey, cellsInPolygon, centroid, EDGE_INDICES, edgeKey, edgeWorld, type Lattice, neighbor, parseCell } from './grid';
+import { cellKey, cellsInPolygon, centroid, EDGE_INDICES, edgeCells, edgeKey, edgeWorld, type Lattice, neighbor, parseCell, type Pt } from './grid';
 import { machineCells } from './machines';
 import { CO2_NET_TYPES, O2_NET_TYPES } from './air';
 import { Ship } from './ship';
@@ -24,7 +24,9 @@ export const DEFAULT_LAYOUT: Record<string, Lattice[]> = {
   Q: poly([[40, 12], [46, 12], [46, 20], [40, 20]]),
   S: poly([[46, 12], [56, 12], [56, 18], [54, 20], [46, 20]]),
   W: poly([[12, 4], [20, 4], [20, 10], [10, 10], [10, 6]]),
-  H: poly([[20, 2], [28, 2], [28, 10], [20, 10]]),
+  // The hangar, with the hangar airlock (K) cut out of its outer corner (SM6 phase 11)
+  H: poly([[23, 2], [28, 2], [28, 10], [20, 10], [20, 5], [23, 5]]),
+  K: poly([[20, 2], [23, 2], [23, 5], [20, 5]]),
   F: poly([[28, 4], [38, 4], [40, 6], [40, 10], [28, 10]]),
   M: poly([[40, 4], [46, 4], [46, 8], [44, 10], [40, 10]]),
   L: poly([[46, 2], [54, 2], [56, 4], [56, 10], [46, 10]]),
@@ -45,12 +47,13 @@ const ROOM_MACHINES: [string, string, number][] = [
   ['A', 'algentank', 4],
   ['F', 'hydro', 4],
   ['H', 'schmelzer', 2],
-  ['H', 'anzugspind', 1],
   ['Y', 'aufbereiter', 2],
+  ['K', 'schleuse', 1],
   // Air hub: the tanks and the pump share a room (docs/Oxygen_overhaul_plan.md)
   ['Y', 'o2tank', 2],
   ['Y', 'co2tank', 2],
   ['Y', 'luftpumpe', 1],
+  ['Y', 'elektrolyse', 1],
   ['Y', 'terminal', 1],
 ];
 
@@ -90,6 +93,10 @@ export function createDefaultShip(): Ship {
   }
 
   // Machines: per room, cells sorted by distance from the room center, until the count is reached
+  const airlock = hangarAirlock(ship, label);
+  // Squares touching an airlock door stay free: a machine there would block the way through the door
+  const doorSquares = new Set<string>();
+  for (const e of [airlock.inner, airlock.outer]) for (const c of edgeCells(e)) doorSquares.add(squareKey(cellKey(...c)));
   for (const [name, type, count] of ROOM_MACHINES) {
     const cells = [...label].filter(([, n]) => n === name).map(([k]) => k);
     let sx = 0, sy = 0;
@@ -101,13 +108,21 @@ export function createDefaultShip(): Ship {
     let placed = 0;
     for (const { k } of sorted) {
       if (placed >= count) break;
+      if (doorSquares.has(squareKey(k))) continue;
       if (ship.placeMachine(k, type)) placed++;
     }
   }
 
+  // Suit locker in the hangar, one square from the inner airlock door (not in front of it)
+  placeLocker(ship, label, airlock.inner, doorSquares);
+  // Emergency vent in the laboratory, against the outer hull (SM6 phase 10 test room)
+  placeVent(ship, label, 'L');
+
   // Air vents: every room (corridor included) gets an O2 outlet and a CO2 intake. The algae center gets
   // an O2 intake and a CO2 inlet instead, so the algae take CO2 out of the room and put O2 into it.
   for (const name of Object.keys(DEFAULT_LAYOUT)) {
+    // The hangar airlock has no vents of its own: its pump sets its pressure when it cycles (SM6 phase 11)
+    if (name === 'K') continue;
     if (name === 'c') {
       // The corridor is two squares wide: its vents go at different places along it, so that they never block it
       ship.placeMachine(cellKey(14, 10, 0), 'o2auslass');
@@ -127,6 +142,76 @@ export function createDefaultShip(): Ship {
     routeLayer(ship, 'co2pipe', pump, new Set());
   }
   return ship;
+}
+
+/** The square a triangle belongs to: the key of its first two coordinates. */
+function squareKey(cell: string): string {
+  const [i, j] = parseCell(cell);
+  return `${i},${j}`;
+}
+
+/** Midpoint of an edge in world coordinates. */
+function edgeMid(edge: string): Pt {
+  const [a, b] = edgeWorld(edge);
+  return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+}
+
+/**
+ * The hangar airlock (SM6 phase 11): an inner door between the airlock room K and the hangar H, and an outer door on
+ * the hull of K. Each is the middle edge of its kind.
+ */
+function hangarAirlock(ship: Ship, label: Map<string, string>): { inner: string; outer: string } {
+  const kCells = [...label].filter(([, n]) => n === 'K').map(([k]) => k);
+  const inner: string[] = [];
+  const outer: string[] = [];
+  for (const k of kCells) {
+    const [i, j, d] = parseCell(k);
+    for (const e of EDGE_INDICES) {
+      const edge = edgeKey(i, j, d, e);
+      const other = label.get(cellKey(...neighbor(i, j, d, e)));
+      if (other === 'H') inner.push(edge);
+      else if (!other) outer.push(edge);
+    }
+  }
+  const pick = (list: string[]): string => {
+    const sorted = [...list].sort((p, q) => edgeMid(p)[0] - edgeMid(q)[0] || edgeMid(p)[1] - edgeMid(q)[1]);
+    return sorted[sorted.length >> 1];
+  };
+  const innerEdge = pick(inner);
+  // The outer door goes on the top edge of the airlock (lowest y), where the hull is
+  const top = Math.min(...outer.map((e) => edgeMid(e)[1]));
+  const outerEdge = pick(outer.filter((e) => Math.abs(edgeMid(e)[1] - top) < 1e-6));
+  if (!ship.setAirlockDoor(innerEdge, true) || !ship.setAirlockDoor(outerEdge, true)) throw new Error('hangar airlock: no door');
+  return { inner: innerEdge, outer: outerEdge };
+}
+
+/** Places the hangar suit locker on a hangar square two steps from the inner airlock door (not in front of it). */
+function placeLocker(ship: Ship, label: Map<string, string>, innerEdge: string, doorSquares: Set<string>): void {
+  const p = edgeCells(innerEdge).find((c) => label.get(cellKey(...c)) === 'H')!;
+  const door = cellKey(...p);
+  const near = new Set<string>(doorSquares);
+  const [i, j, d] = parseCell(door);
+  for (const e of EDGE_INDICES) near.add(squareKey(cellKey(...neighbor(i, j, d, e))));
+  const [dx, dy] = centroid(...parseCell(door));
+  const cells = [...label].filter(([, n]) => n === 'H').map(([k]) => k).filter((k) => !near.has(squareKey(k)));
+  cells.sort((a, b) => {
+    const [ax, ay] = centroid(...parseCell(a));
+    const [bx, by] = centroid(...parseCell(b));
+    return Math.hypot(ax - dx, ay - dy) - Math.hypot(bx - dx, by - dy);
+  });
+  for (const k of cells) if (ship.placeMachine(k, 'anzugspind')) return;
+}
+
+/** Places an emergency vent on the square of a room nearest its center that stands against the outer hull. */
+function placeVent(ship: Ship, label: Map<string, string>, name: string): void {
+  const cells = [...label].filter(([, n]) => n === name).map(([k]) => k);
+  let sx = 0, sy = 0;
+  for (const k of cells) { const [x, y] = centroid(...parseCell(k)); sx += x; sy += y; }
+  const mx = sx / cells.length, my = sy / cells.length;
+  const sorted = cells
+    .map((k) => { const [x, y] = centroid(...parseCell(k)); return { k, d: Math.hypot(x - mx, y - my) }; })
+    .sort((p, q) => p.d - q.d);
+  for (const { k } of sorted) if (ship.placeMachine(k, 'notventil')) return;
 }
 
 /** Places a machine on the free square of a room nearest to the room's center (no-op when none fits). */

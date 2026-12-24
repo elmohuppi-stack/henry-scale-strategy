@@ -21,6 +21,17 @@ function setup() {
   return { ship, sim };
 }
 
+/**
+ * Turns off the machines that are not the reactor, its cooler, the lockers, the tanks or the air machines, and steps once.
+ * The example ship draws more than its reactor gives, so the grid sheds its lowest priorities (the lockers among them):
+ * these tests of the locker logic need the locker powered.
+ */
+function lockersPowered(ship: Ship, sim: SimState): void {
+  const keep = new Set(['reaktor', 'kuehler', 'anzugspind', 'o2tank', 'co2tank', 'o2auslass', 'co2ansaug', 'o2ansaug', 'co2einlass', 'luftpumpe', 'terminal']);
+  for (const [a, t] of ship.machines) if (!keep.has(t)) ship.setState(a, 'aus');
+  stepSim(ship, sim, DT);
+}
+
 function lockerAnchors(ship: Ship): string[] {
   return [...ship.machines].filter(([, t]) => t === 'anzugspind').map(([a]) => a);
 }
@@ -35,6 +46,7 @@ describe('suit lockers (SM6 phase 6)', () => {
 
   it('a powered locker refills an empty suit from the air of its room', () => {
     const { ship, sim } = setup();
+    lockersPowered(ship, sim);
     const a = lockerAnchors(ship)[0];
     expect(sim.powered.has(a)).toBe(true);
     const room = ship.roomAt(a)!;
@@ -81,5 +93,17 @@ describe('wearing a suit (SM6 phase 6)', () => {
     setAir(ship, sim, c.cell, 0);
     stepSim(ship, sim, DT);
     expect(condition(c, 'decompression')).toBeGreaterThan(0);
+  });
+
+  it('a suit with little air is returned to a locker, which takes it back', () => {
+    const { ship, sim } = setup();
+    lockersPowered(ship, sim);
+    const c = sim.crew[0];
+    const a = lockerAnchors(ship)[0];
+    sim.lockers[a] = [];
+    c.suit = { air: 10 }; // below SUIT_RETURN_AT of a full suit
+    for (let n = 0; n < 600 && c.suit !== null; n++) stepSim(ship, sim, DT);
+    expect(c.suit).toBeNull();
+    expect(sim.lockers[a]?.length).toBe(1);
   });
 });

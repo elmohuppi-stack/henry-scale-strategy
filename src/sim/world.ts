@@ -24,9 +24,14 @@ import { addMaintenanceJobs, recordCondition, stepCulture, stepWear } from './co
 import { outputFactor } from './health';
 import { stepContamination } from './contam';
 import { DAY_SECONDS, FOOD_PER_PERSON_DAY, TANK_CAPACITY } from './constants';
-import { ISSUE_LOG_COOLDOWN_S, recordChanges, recordVacuum, writeLog, type LogEntry } from './log';
+import { ISSUE_LOG_COOLDOWN_S, recordChanges, recordVacuum, roomName, writeLog, type LogEntry } from './log';
 import { explain, machineTitle } from './explain';
 import { applyGulps, closedDoorSet, levelOf, syncGas, stepAir, CO2_NET_TYPES, O2_NET_TYPES } from './air';
+import { airlockStep, type AirlockState } from './airlock';
+import { electrolysisStep } from './electrolysis';
+import { scenarioStep } from './scenario';
+import { directorStep, freshDirector, reactorFactor, type DirectorState } from './events';
+import { fireJobs, fireStep } from './fire';
 import { CO2_SAFE_MAX, CO2_SUFFOCATE, O2_SUFFOCATE, O2_TARGET_MIN } from './constants';
 
 export { BREACH_LOSS, DAY_SECONDS, FOOD_PER_PERSON_DAY, WATER_PER_PERSON_DAY, O2_PER_PERSON_DAY } from './constants';
@@ -71,6 +76,8 @@ export interface IceChunk {
 }
 
 export interface SimState {
+  /** Breach bursts made by events, for the particles: the edge and the sim time (SM6 phase 9). Not saved. */
+  bursts?: { edge: string; t: number }[];
   /** Game time in seconds */
   time: number;
   /** Drinking water in liters */
@@ -105,6 +112,21 @@ export interface SimState {
   jobs: Job[];
   /** Suits held in each suit locker, by anchor (SM6 phase 6); shared with ship.crewState */
   lockers: Record<string, number[]>;
+  /** Airlock cycles by room anchor (SM6 phase 7); not saved */
+  airlocks: Record<string, AirlockState>;
+  /** Airlock doors open now (SM6 phase 7); not saved */
+  airlockOpen: Set<string>;
+  /** Electrolysers running now, by anchor (SM6 phase 8); not saved */
+  electroOn: Record<string, boolean>;
+  /** Electrolysers that the tanks and water ask to run, by anchor (SM6 phase 8); not saved */
+  electroWant: Record<string, boolean>;
+  /** Fire (SM6 phase 10): intensity per burning triangle, scorch marks, burn timers and who was burned this fire (not saved apart from fire and scorch) */
+  fire: Record<string, number>;
+  scorch: Record<string, number>;
+  burnAcc?: Record<number, number>;
+  burnedNow?: number[];
+  /** The event director (SM6 phase 9); saved in the roster */
+  director: DirectorState;
   /** Contamination in percent per floor triangle */
   contamination: Record<string, number>;
   /** Counts of corpses buried and jettisoned */
@@ -138,6 +160,8 @@ export interface SimState {
   lastDay: number;
   /** When each machine's failure was last logged, in game seconds (not saved) */
   issueLogAt: Record<string, number>;
+  /** Machines failing in the last step: a failure is logged when it starts, then once a game day while it lasts (SM6 phase 11) */
+  issueOn: Record<string, boolean>;
   /** Ice chunks drifting around the ship */
   chunks: IceChunk[];
   /** Chunk ids hauled in this step (see jobs.ts JobWorld) */
@@ -166,6 +190,8 @@ export interface Report {
   /** Reason per machine anchor for everything that does not work as expected */
   issues: Map<string, Issue>;
   supplyMW: number;
+  /** Load shed by the grid this step (MW); zero when supply covers demand */
+  shedMW: number;
   demandMW: number;
   closedDoors: number;
   /** Average O2 level (kPa) and CO2 level (kPa) over the ship */
@@ -216,10 +242,10 @@ export function createSim(ship: Ship, rng: () => number = Math.random): SimState
     time: 0, water: START_WATER, wastewater: 0, biomass: 0, ice: 0, food: START_FOOD,
     o2: {}, co2: {}, roomOf: {}, tanks: {}, tankGas: {}, ventOn: {}, charge: {}, breaches: [], waterRate: 0,
     crew: roster.crew, corpses: roster.corpses, jobs: roster.jobs, contamination: roster.contamination,
-    lockers: roster.lockers ?? (roster.lockers = {}),
+    lockers: roster.lockers ?? (roster.lockers = {}), airlocks: {}, airlockOpen: new Set(), electroOn: {}, electroWant: {}, director: roster.director ??= freshDirector(), fire: roster.fire ??= {}, scorch: roster.scorch ??= {}, burnAcc: {}, burnedNow: [],
     stats: roster.stats, powered: new Set(), notes: [],
     log: roster.log ?? (roster.log = []), logRev: 0, seenOpen: ship.openEdges(), vacuum: [],
-    warnSeen: [], lastDay: 0, issueLogAt: {},
+    warnSeen: [], lastDay: 0, issueLogAt: {}, issueOn: {},
     seenCond: Object.fromEntries(ship.machineList().map((m) => [m.anchor, ship.conditionOf(m.anchor)])),
     starve: {}, finished: [],
     chunks: [], nextChunkAt: FIRST_CHUNK_S, nextChunkId: 1, rng,
@@ -380,7 +406,7 @@ function topology(ship: Ship): Topology {
       pairs.push([k, nk, ek, ship.doors.has(ek)]);
     }
   }
-  for (const e of ship.doors) {
+  for (const e of [...ship.doors, ...ship.airlockDoors]) {
     const [p, q] = edgeCells(e);
     const ra = ship.roomAt(cellKey(...p)), rb = ship.roomAt(cellKey(...q));
     if (ra && rb) doorRooms.push([e, ra.anchor, rb.anchor]);
@@ -411,6 +437,8 @@ function boxDistance(x: number, y: number, box: [number, number, number, number]
 /** One simulation step of length dt (seconds). */
 export function stepSim(ship: Ship, sim: SimState, dt = DT): Report {
   syncSim(ship, sim);
+  const prevBreaches = sim.breaches.length;
+  const hadFire = Object.keys(sim.fire ?? {}).length > 0;
   const topo = topology(ship);
   const insts = topo.machines;
   const issues = new Map<string, Issue>();
@@ -422,9 +450,14 @@ export function stepSim(ship: Ship, sim: SimState, dt = DT): Report {
   };
 
   // ---------- Power ----------
+  // An electrolyser draws no power unless the tanks and water ask for O2 (SM6 phase 8)
+  const loadOf = (m: MachineInst): number => (m.type === 'elektrolyse' && !sim.electroWant[m.anchor]
+    ? 0 : machineLoad(m.type, m.state));
   const powered = new Set<string>();
   const unpowered = new Set<string>();
   let supplyTotal = 0;
+  /** Load the grid sheds this step (MW): the demand that could not be supplied (SM6 phase 12 balance metric) */
+  let shedMW = 0;
   let demandTotal = 0;
   const reactorsWorking = insts.some((m) => m.type === 'reaktor' && m.state !== 'aus');
   for (const members of topo.powerMachines.values()) {
@@ -436,25 +469,26 @@ export function stepSim(ship: Ship, sim: SimState, dt = DT): Report {
         if (m.state === 'aus') continue;
         const f = outputFactor(ship.conditionOf(m.anchor));
         if (f === 0) setIssue(m, 'fail', 'broken: it stopped and needs a repair.');
-        else if (hasCooler(ship, m)) supply += REACTOR_MW * f;
+        else if (hasCooler(ship, m)) supply += REACTOR_MW * f * reactorFactor(sim.director, m.anchor);
         else setIssue(m, 'fail', 'no cooling loop in its room, so it gives no power.');
       } else if (m.type === 'batterie') {
         if (outputFactor(ship.conditionOf(m.anchor)) > 0) bats.push(m);
-      } else if (machineLoad(m.type, m.state) > 0) {
+      } else if (loadOf(m) > 0) {
         // A broken machine stops and draws no power
         if (outputFactor(ship.conditionOf(m.anchor)) > 0) consumers.push(m);
         else setIssue(m, 'fail', 'broken: it stopped and needs a repair.');
       }
     }
     const stored = bats.reduce((s, b) => s + (sim.charge[b.anchor] ?? 0), 0);
-    let demand = consumers.reduce((s, m) => s + machineLoad(m.type, m.state), 0);
+    let demand = consumers.reduce((s, m) => s + loadOf(m), 0);
     const available = supply + stored / dt;
     // Shut down: high priority number first, then by anchor for stability
     const order = [...consumers].sort((a, b) => MACHINES[b.type].prio - MACHINES[a.type].prio || (a.anchor < b.anchor ? -1 : 1));
     const shed = new Set<string>();
     for (const m of order) {
       if (demand <= available) break;
-      demand -= machineLoad(m.type, m.state);
+      demand -= loadOf(m);
+      shedMW += loadOf(m);
       shed.add(m.anchor);
     }
     for (const m of consumers) {
@@ -496,10 +530,12 @@ export function stepSim(ship: Ship, sim: SimState, dt = DT): Report {
   sim.notes = [];
   recordChanges(ship, sim);
   recordCondition(ship, sim);
+  airlockStep(ship, sim, dt);
   const closed = closedDoorSet(topo.doorRooms, sim, ship);
   addRepairJobs(ship, sim, sim.jobs);
   addCorpseJobs(ship, sim.corpses, sim.jobs);
   addMaintenanceJobs(ship, sim.jobs);
+  fireJobs(ship, sim, sim.jobs);
   const gulps = stepCrew(ship, sim, dt, closed);
   for (const n of sim.notes) writeLog(sim, { cat: 'job', sev: 'warn', title: 'Job failed', text: n });
   for (const f of sim.finished) writeLog(sim, { cat: 'job', sev: 'info', title: f.title, text: f.text });
@@ -534,6 +570,7 @@ export function stepSim(ship: Ship, sim: SimState, dt = DT): Report {
       if (sim.ice <= 0) setIssue(m, 'warn', 'no ice in the hangar: grab an ice chunk.');
     }
   }
+  electrolysisStep(ship, sim, topo.o2Net, powered, dt);
   sim.water = Math.max(0, sim.water);
   sim.food = Math.max(0, sim.food);
   sim.ice = Math.max(0, sim.ice);
@@ -544,16 +581,23 @@ export function stepSim(ship: Ship, sim: SimState, dt = DT): Report {
   // ---------- Air: rooms, algae, vents and tanks, breaches, doors (see air.ts) ----------
   const air = stepAir(ship, sim, { o2: topo.o2Net, co2: topo.co2Net }, topo.doorRooms, powered, setIssue, dt, sim.breaches);
   applyGulps(ship, sim, gulps);
+  fireStep(ship, sim, dt, closedDoorSet(topo.doorRooms, sim, ship));
+  for (const g of gulps) {
+    if (!g.name) continue;
+    writeLog(sim, { cat: 'system', sev: 'info', title: 'Air lost', cell: g.from, text: `Air escaped from the ${roomName(ship, g.from)} when ${g.name} crossed into the ${roomName(ship, g.to)}.` });
+  }
   sim.vacuum = air.vacuum;
   recordVacuum(ship, sim);
   stepCulture(ship, sim, powered, dt);
   stepWear(ship, powered, dt);
+  directorStep(ship, sim, dt);
   const closedDoors = air.closedDoors;
   // Algae tanks: their water and biomass follow how fully they ran (CO2 available in their room)
   for (const f of air.algae.values()) {
     sim.biomass += (ALGAE_BIOMASS_PER_DAY * dt * f) / DAY_SECONDS;
     sim.water -= (ALGAE_WATER_PER_DAY * dt * f) / DAY_SECONDS;
   }
+  sim.water = Math.max(0, sim.water); // the algae take what is there, never less than zero
 
   // ---------- Contamination from corpses (spreads through rooms and open doors) ----------
   stepContamination(sim.contamination, sim.corpses, topo.pairs, closed, dt);
@@ -591,7 +635,7 @@ export function stepSim(ship: Ship, sim: SimState, dt = DT): Report {
     if (co2 > CO2_SUFFOCATE) env.push(`Room with ${room.cells.length} triangles: CO2 at ${co2.toFixed(1)} kPa.`);
   }
   if (sim.water <= 0) env.push('Out of drinking water.');
-  else if (waterDays < 10) env.push(`Water lasts less than 10 days (${waterDays.toFixed(0)}).`);
+  else if (waterDays < 10) env.push('Water lasts less than 10 days.');
   if (foodDays < 5) env.push('Food lasts less than 5 days.');
   if (sim.wastewater > 200) env.push('Wastewater piles up: no recycler is running.');
   if (sim.chunks.length && sim.ice < 20) env.push('Ice chunk within reach: grab it with the grab tool (G).');
@@ -609,6 +653,7 @@ export function stepSim(ship: Ship, sim: SimState, dt = DT): Report {
     unpowered,
     issues,
     supplyMW: supplyTotal,
+    shedMW,
     demandMW: demandTotal,
     closedDoors,
     avgO2: air.avgO2,
@@ -648,12 +693,19 @@ export function stepSim(ship: Ship, sim: SimState, dt = DT): Report {
     writeLog(sim, { cat: 'day', sev: 'info', title: `Day ${rep.day}`, text: `Day ${rep.day} begins.` });
   }
   // Machine failures, with their cause; the same machine is logged again only after the cooldown
+  const failing: Record<string, boolean> = {};
   for (const [anchor, issue] of issues) {
     if (issue.level !== 'fail') continue;
-    if (sim.time - (sim.issueLogAt[anchor] ?? -Infinity) < ISSUE_LOG_COOLDOWN_S) continue;
+    failing[anchor] = true;
+    const since = sim.time - (sim.issueLogAt[anchor] ?? -Infinity);
+    // A new failure is logged after the short cooldown (no flicker); one that lasts is repeated once per game day
+    if (sim.issueOn[anchor] ? since < DAY_SECONDS : since < ISSUE_LOG_COOLDOWN_S) continue;
     sim.issueLogAt[anchor] = sim.time;
     writeLog(sim, { cat: 'system', sev: 'warn', title: machineTitle(ship, anchor), anchor, text: explain(ship, sim, rep, anchor).slice(0, 2).join(' ') });
   }
+  sim.issueOn = failing;
+  // The scenario checks the goal and the loss after the step (SM6 phase 11); the loss is checked first
+  scenarioStep(ship, sim, rep, prevBreaches, hadFire);
   return rep;
 }
 

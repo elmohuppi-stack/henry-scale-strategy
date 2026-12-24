@@ -66,6 +66,14 @@ export const MACHINES: Record<string, MachineType> = {
   co2tank: { id: 'co2tank', name: 'CO2 tank', roomType: 'Recycling', radius: 0, color: '#a99be0', short: 'CO2 tank', base: 0, act: 0, prio: 1, wear: 0.005, life: false, defState: 'aktiv' },
   // Holds two full suits when built; a powered locker refills them from the air of its room (SM6 phase 6)
   anzugspind: { id: 'anzugspind', name: 'Suit locker', radius: 0, color: '#4fd1ff', short: 'Suits', base: 0.5, act: 0, prio: 2, wear: 0.01, defState: 'aktiv' },
+  // Opens a room to space when set open (its room loses its air). Stands against the outer hull (SM6 phase 10)
+  notventil: { id: 'notventil', name: 'Emergency vent', radius: 0, color: '#ff8a3d', short: 'Vent', base: 0.2, act: 0, prio: 1, wear: 0.005, defState: 'aktiv' },
+  // Splits water into O2 for the O2 tanks of its network, up to a fill target. Plus-shaped, five squares (SM6 phase 8)
+  elektrolyse: {
+    id: 'elektrolyse', name: 'Electrolyser', roomType: 'Recycling', radius: 1, color: '#9fe0ff', short: 'Electro',
+    base: 0, act: 6, prio: 4, wear: 0.03, life: true, defState: 'aktiv',
+    footprint: [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]],
+  },
   // Moves the gas of both pipe networks. Without a powered, active pump on a network, its vents do nothing.
   luftpumpe: { id: 'luftpumpe', name: 'Air pump', roomType: 'Recycling', radius: 0, color: '#d8e6f0', short: 'Pump', base: 2, act: 3, prio: 1, wear: 0.03, life: true, defState: 'aktiv' },
   // Seals a breached room against injection (the gas is kept) while it works; on both gas networks. Needs power.

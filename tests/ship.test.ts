@@ -66,14 +66,14 @@ describe('Ship', () => {
 
   it('saves in format version 10 and rejects older triangle-grid files', () => {
     const s = createDefaultShip();
-    expect(s.toJSON().version).toBe(15);
+    expect(s.toJSON().version).toBe(20);
     expect(() => Ship.fromJSON({ format: 'raumschiff-dreieck', version: 3, floor: [], walls: [], doors: [] })).toThrow();
   });
 
-  it('Example ship has 13 rooms, all with a door', () => {
+  it('Example ship has 14 rooms, all with a door', () => {
     const s = createDefaultShip();
     const rooms = s.rooms();
-    expect(rooms).toHaveLength(13);
+    expect(rooms).toHaveLength(14);
     expect(rooms.every((r) => r.doors.length > 0)).toBe(true);
     expect(s.floor.size).toBeGreaterThan(2000);
   });

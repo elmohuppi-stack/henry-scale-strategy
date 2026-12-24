@@ -208,3 +208,15 @@ All event entries use `cat: 'event'`.
 - The director spends a budget, RimWorld-style but simple. No storyteller personalities in SM6.
 - The first day is always quiet, and the next 2–4 days only bring small events.
 - Reactor fluctuations are shortened by a crew job, not ended by one.
+
+## As built (phase 9, sim only)
+
+Built (`src/sim/events.ts`, `director` in the roster, format 18): the director with the difficulty tuning, the five events (meteor, cable, reactor, dieoff, filter), the reactor factor in the power step, the stabilize job (cell: the reactor; it halves the rest of the fluctuation), and `fireEvent` for a debug menu. Each event writes one summary log entry; the events mark their breaches and cuts as already seen, so the per-breach and per-cable entries are not written. Old saves load with the director off. Default: off (`enabled: false`) until phase 11 turns it on for new games.
+
+**Deviation, budget (needs your review):** the spec values for `DAY_BUDGET` and `BUDGET_CAP` are times 1/4 as built: Calm 0.375 and 1.125, Normal 0.75 and 2.25, Hard 1.25 and 3.75. At the spec values a 30-day Normal run gave about 58 events; at a third, 29. Both are above the spec's 10 to 25. At the values built, Normal gives 22 events in 30 days on every one of seeds 1 to 10. Calm and Hard keep the spec's ratios to Normal.
+
+Other details: the meteor makes its first breach, a second with chance 0.4, and a third with chance 0.15 more (only when the second happened); the shrapnel hits one outer part of each living crew member within 2 squares of a breach, with chance 0.5.
+
+Measured with the harness (which grabs ice in reach, as a player would; the spec’s no-input run is not done): Normal 22 events in 30 days on seeds 1 to 10; Calm 10 or 11 events with 0 deaths on all 10 seeds.
+
+Built later: the debug menu (event select, fire button, Events on/off), the breach particles (12 per breach, 1.5 sim s), the reactor flicker with its alert badge, and the reactor row with the hours left and "(stabilized)". Not built: the fire event, which is phase 10. The harness can run the director: `runShip({ events: true, difficulty: 'normal' })`.

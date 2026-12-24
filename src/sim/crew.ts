@@ -10,16 +10,21 @@ import {
   DAY_SECONDS, FOOD_PER_PERSON_DAY, O2_PER_PERSON_DAY, CO2_SUFFOCATE, O2_SAFE_MAX, O2_SUFFOCATE, RESP_QUOTIENT, WATER_PER_PERSON_DAY,
   LOW_PRESSURE_KPA, VACUUM_KPA, DECOMP_PER_S, DECOMP_RECOVER_PER_S, DECOMP_CONSCIOUSNESS, DECOMP_INJURY_PER_S, SUFFOCATION_PER_S,
   SUFFOCATION_RECOVER_PER_S, SUIT_O2, SUIT_START_MIN, SUIT_DON_S, SUIT_DOFF_S, SUIT_WORK_FACTOR, SUIT_WALK_FACTOR, SUIT_REFILL_PER_S,
+  RESCUE_CARRY_SPEED, SUIT_RETURN_AT, SUITS_PER_LOCKER, SUIT_SLEEP_RANGE,
 } from './constants';
-import { badAir, breathable, levelAt, levelOf, type AirState } from './air';
+import { badAir, breathable, drainTanks, levelAt, levelOf, type AirState } from './air';
+import { avoidSet, burningNear, burningRooms, burnsAdjacent, EXTINGUISH_PER_S, FIRE_AVOID_I } from './fire';
 import { capacities, freshBody, healedEnough, healStep, immunity, injure, injured, PARTS, pain, type Body, vitalDestroyed } from './body';
 import { partName } from '../ui/format';
 import { canStep, findNearest, findPath, type Gulp, type Walkable } from './path';
-import { cellKey, centroid, EDGE_INDICES, edgeKey, neighbor, parseCell } from './grid';
+import { requestAirlock, type AirlockState } from './airlock';
+import type { DirectorState } from './events';
+import { cellKey, centroid, EDGE_INDICES, edgeKey, neighbor, parseCell, squareCenter } from './grid';
+import { heldAirlockDoors } from './airlock';
 import type { Ship } from './ship';
 import { roomName, writeLog, type LogEntry } from './log';
 import {
-  type Carried, defaultPriorities, defaultSkills, dropCarried, finishStage, type Job, type JobKind,
+  addJob, type Carried, defaultPriorities, defaultSkills, dropCarried, finishStage, type Job, type JobKind,
   jobSkill, jobTarget, releaseJobs, type Skill, skillSpeed, WORK_S, type JobWorld,
 } from './jobs';
 import { applyOrder, ORDER_NAMES, orderStand, orderWork } from './orders';
@@ -53,6 +58,8 @@ const PASS_OUT_REST = 0.2;
 const WALK_HOPS_PER_SEC = 6;
 /** Seconds to wait before a failed walk is tried again */
 const RETRY_S = 5;
+/** Seconds an idle crew member waits before searching for a job again (a search costs path searches) */
+const SEARCH_RETRY_S = 3;
 const DECAY_STAGES = ['fresh', 'bloated', 'rotting', 'skeletal'];
 
 /** Fever (M5c): caught on a contaminated triangle, stage severity rises untreated, falls in the sickbay */
@@ -87,7 +94,7 @@ export type Action =
   | { kind: 'sleep'; bunk: string | null }
   | { kind: 'job'; jobId: number }
   | { kind: 'order'; id: string; done: number; need?: number }
-  | { kind: 'suit'; locker: string; mode: 'don' | 'doff'; done: number }
+  | { kind: 'suit'; locker: string; mode: 'don' | 'doff' | 'refill'; done: number }
   | { kind: 'treat' };
 
 /** A suit worn by a crew member: the O2 left in it (SM6 phase 6). */
@@ -116,6 +123,8 @@ export interface CrewMember {
   body: Body;
   /** Seconds to wait before choosing a new action */
   cooldown: number;
+  /** Seconds left before an idle crew member searches for a job again (not saved) */
+  searchWait: number;
   /** Item in hand between the two stages of a carrying job */
   carrying: Carried | null;
   /** Priority per job kind: 0 = never, 4 = first */
@@ -128,6 +137,8 @@ export interface CrewMember {
   genes: string[];
   /** The suit worn, or null (SM6 phase 6) */
   suit: SuitState | null;
+  /** The crew member carrying this one (rescue), or null */
+  carriedBy: number | null;
 }
 
 export interface Corpse {
@@ -140,6 +151,8 @@ export interface Corpse {
 }
 
 /** The crew, corpses, jobs and contamination of a ship. Stored with the ship, so it is saved and kept across undo. */
+import type { ScenarioState } from './scenario';
+
 export interface CrewRoster {
   crew: CrewMember[];
   corpses: Corpse[];
@@ -148,10 +161,17 @@ export interface CrewRoster {
   contamination: Record<string, number>;
   /** Counts of corpses buried and jettisoned */
   stats: { buried: number; jettisoned: number };
+  /** The scenario (SM6 phase 11): survive or build; absent in older saves (build mode) */
+  scenario?: ScenarioState | null;
   /** The ship log (SM6 phase 1); absent in older saves */
   log?: LogEntry[];
   /** Suits held in each suit locker, by anchor: the O2 in each suit (SM6 phase 6); absent in older saves */
   lockers?: Record<string, number[]>;
+  /** The event director (SM6 phase 9); absent in older saves */
+  director?: DirectorState;
+  /** Fire: intensity per burning triangle, and the time each scorch mark was made (SM6 phase 10) */
+  fire?: Record<string, number>;
+  scorch?: Record<string, number>;
 }
 
 /** Everything a crew step reads and changes: the roster and the parts of the simulation it uses. */
@@ -163,6 +183,8 @@ export interface CrewWorld extends CrewRoster, JobWorld, AirState {
   water: number;
   wastewater: number;
   rng: () => number;
+  /** Airlock cycles by room anchor (SM6 phase 7); not saved */
+  airlocks?: Record<string, AirlockState>;
   /** Last seen health per crew member and part, to log losses (SM6 phase 4; not saved) */
   seenHealth?: Record<number, Record<string, number>>;
   /** Crew members with an injury, and those being treated for one (SM6 phase 4; not saved) */
@@ -186,8 +208,8 @@ export function decayName(ageSeconds: number): string {
 export function newMember(id: number, name: string, cell: string, bunk: string | null): CrewMember {
   return {
     id, name, state: 'awake', cell, bunk, path: [], progress: 0, action: null,
-    food: 1, water: 1, rest: 1, conditions: [], body: freshBody(), cooldown: 0,
-    carrying: null, priority: defaultPriorities(), skills: defaultSkills(), traits: [], genes: [], suit: null,
+    food: 1, water: 1, rest: 1, conditions: [], body: freshBody(), cooldown: 0, searchWait: 0,
+    carrying: null, priority: defaultPriorities(), skills: defaultSkills(), traits: [], genes: [], suit: null, carriedBy: null,
   };
 }
 
@@ -251,9 +273,13 @@ export function sickbayCells(ship: Ship, powered: Set<string>): Set<string> {
 export function stepCrew(ship: Ship, sim: CrewWorld, dt: number, closedDoors: Set<string>): Gulp[] {
   const gulps: Gulp[] = [];
   const unsafe = unsafeCells(ship, sim);
-  const walk: Walkable = { closedDoors, occ: ship.derive().occ, unsafe, gulps };
+  const walk: Walkable = {
+    closedDoors, occ: ship.derive().occ, unsafe, gulps, held: heldAirlockDoors(ship, sim), avoid: avoidSet(sim),
+    airlock: ship.airlockDoors, passAirlock: true, onAirlock: (edge) => requestAirlock(ship, sim, edge),
+  };
   const sick = sickbayCells(ship, sim.powered);
   lockersStep(ship, sim, dt);
+  addRescueJobs(ship, sim, unsafe);
   for (const c of sim.crew) {
     if (!isAlive(c)) continue;
     const cw: Walkable = { ...walk, suited: isSuited(c) };
@@ -276,12 +302,181 @@ export function stepCrew(ship: Ship, sim: CrewWorld, dt: number, closedDoors: Se
         c.cooldown = 0;
       }
     }
+    // Suit air running low: stop work and go back to a locker, if one can be reached (SM6 phase 6)
+    if (c.state !== 'unconscious' && c.suit !== null && c.suit.air < SUIT_RETURN_AT * SUIT_O2
+      && (c.action?.kind === 'job' || c.action?.kind === 'order') && findLocker(ship, sim, c, cw, 'doff') !== null) {
+      writeLog(sim, { cat: 'crew', sev: 'warn', title: `${c.name}'s suit low`, cell: c.cell, crew: c.id, text: `${c.name}'s suit is low on air: returning to a locker.` });
+      releaseJobs(sim.jobs, c, false);
+      c.action = null;
+      c.path = [];
+      c.progress = 0;
+      c.cooldown = 0;
+    }
     runAction(ship, sim, c, dt, cw, sick);
     stateChanges(ship, sim, c, before);
   }
+  followVictims(sim);
   // A corpse in a vacuum room does not decay
   for (const corpse of sim.corpses) if (!inVacuum(ship, sim, corpse.cell)) corpse.age += dt;
   return gulps;
+}
+
+// ---------- Rescue (SM6 phase 5, rule 4.6) ----------
+
+/** A rescue job for each unconscious crew member who is in danger, or hurt while a med bed exists. */
+function addRescueJobs(ship: Ship, sim: CrewWorld, unsafe: Set<string>): void {
+  const beds = sickbayCells(ship, sim.powered);
+  for (const v of sim.crew) {
+    if (v.state !== 'unconscious' || v.carriedBy !== null) continue;
+    if (sim.jobs.some((j) => j.kind === 'rescue' && j.crewId === v.id)) continue;
+    const danger = unsafe.has(v.cell) || badAir(ship, sim, v.cell, condition(v, 'poisoning') > 0) || burnsAdjacent(sim, v.cell);
+    if (danger || (injured(v.body) && beds.size > 0)) {
+      addJob(sim.jobs, { kind: 'rescue', cell: v.cell, to: null, crewId: v.id });
+    }
+  }
+}
+
+/** Where a rescued person is taken: a med bed if they are hurt or decompressed, else breathable safe air. */
+/** A drop cell for someone who needs no bed is at least this many squares from unsafe air (SM6 phase 5). */
+const DROP_CLEAR_SQUARES = 3;
+function clearOfUnsafe(k: string, unsafe: Set<string>): boolean {
+  const [x, y] = squareCenter(k);
+  for (const u of unsafe) {
+    const [ux, uy] = squareCenter(u);
+    if (Math.hypot(x - ux, y - uy) < DROP_CLEAR_SQUARES) return false;
+  }
+  return true;
+}
+
+function chooseDropCell(ship: Ship, sim: CrewWorld, v: CrewMember, c: CrewMember, walk: Walkable): string | null {
+  const unsafe = walk.unsafe ?? new Set<string>();
+  const beds = sickbayCells(ship, sim.powered);
+  const needBed = injured(v.body) || condition(v, 'decompression') > 0;
+  const ok = (k: string): boolean => !unsafe.has(k) && !walk.occ.has(k)
+    && (needBed ? beds.has(k) : breathable(ship, sim, k) && clearOfUnsafe(k, unsafe));
+  if (ok(c.cell)) return c.cell;
+  const p = findNearest(ship, c.cell, ok, walk);
+  if (!p) return null;
+  return p.length ? p[p.length - 1] : c.cell;
+}
+
+function removeJob(sim: CrewWorld, job: Job): void {
+  const i = sim.jobs.indexOf(job);
+  if (i >= 0) sim.jobs.splice(i, 1);
+}
+
+/** A crew member on a burning triangle, or in a burning room without a firefighting job, walks to a room without fire (SM6 phase 10). */
+function fleeFire(ship: Ship, sim: CrewWorld, c: CrewMember, walk: Walkable): boolean {
+  const here = sim.fire?.[c.cell] ?? 0;
+  const burn = burningRooms(ship, sim);
+  const room = ship.roomAt(c.cell)?.anchor;
+  const firefighting = sim.jobs.some((j) => j.kind === 'extinguish' && j.assignee === c.id);
+  if (!(here > 0 || (room !== undefined && burn.has(room) && !firefighting))) return false;
+  const p = findNearest(ship, c.cell, (k) => !((sim.fire?.[k] ?? 0) > 0) && !burn.has(ship.roomAt(k)?.anchor ?? ''), walk);
+  if (p && p.length) {
+    releaseJobs(sim.jobs, c, false);
+    c.path = p;
+    c.action = { kind: 'walk', goal: 'air', target: p[p.length - 1] };
+  } else {
+    c.cooldown = FLEE_RETRY_S;
+  }
+  return true;
+}
+
+/** One step of an extinguish job: stand within reach of burning triangles in the room, and put them out (SM6 phase 10). */
+function extinguishStep(ship: Ship, sim: CrewWorld, c: CrewMember, job: Job, dt: number, walk: Walkable): void {
+  const room = job.cell;
+  job.assignee = c.id;
+  const reach = (k: string): boolean => (sim.fire?.[k] ?? 0) <= FIRE_AVOID_I
+    && ship.roomAt(k)?.anchor === room && burningNear(sim, k, room, ship).length > 0;
+  if (!reach(c.cell)) {
+    const p = findNearest(ship, c.cell, reach, walk);
+    if (!p || !p.length) { releaseJobs(sim.jobs, c, false); c.action = null; c.cooldown = RETRY_S; return; }
+    const r = walkTo(ship, c, p[p.length - 1], dt, walk);
+    if (r === 'blocked') { releaseJobs(sim.jobs, c, false); c.action = null; c.cooldown = RETRY_S; }
+    return;
+  }
+  c.skills.repair += dt;
+  const per = EXTINGUISH_PER_S * skillSpeed(c.skills.repair) * dt;
+  const fire: Record<string, number> = sim.fire ?? (sim.fire = {});
+  const scorch: Record<string, number> = sim.scorch ?? (sim.scorch = {});
+  for (const b of burningNear(sim, c.cell, room, ship)) {
+    const I = (fire[b] ?? 0) - per;
+    if (I <= 0) { delete fire[b]; scorch[b] = sim.time ?? 0; } else fire[b] = I;
+  }
+}
+
+/** One step of a rescue job: walk to the victim, pick them up (1 s), carry them to the drop cell, put them down. */
+function rescueStep(ship: Ship, sim: CrewWorld, c: CrewMember, job: Job, dt: number, walk: Walkable): void {
+  const v = sim.crew.find((x) => x.id === job.crewId);
+  if (!v || !isAlive(v) || (job.stage === 0 && (v.state !== 'unconscious' || v.carriedBy !== null))) {
+    removeJob(sim, job);
+    c.action = null;
+    return;
+  }
+  job.assignee = c.id;
+  const r = walkTo(ship, c, job.stage === 0 ? v.cell : (job.to ?? c.cell), dt, walk);
+  if (r === 'blocked') {
+    if (job.stage === 0) job.assignee = null;
+    c.action = null;
+    c.cooldown = RETRY_S;
+    return;
+  }
+  if (r !== 'arrived') return;
+  job.done += dt * skillSpeed(c.skills.doctoring) * painSpeed(c.body);
+  c.skills.doctoring += dt;
+  if (job.done < WORK_S.rescue) return;
+  if (job.stage === 0) {
+    const to = chooseDropCell(ship, sim, v, c, walk);
+    if (to === null) {
+      job.done = 0;
+      c.action = null;
+      c.cooldown = RETRY_S;
+      return;
+    }
+    v.carriedBy = c.id;
+    c.carrying = { kind: 'crew', id: v.id };
+    job.stage = 1;
+    job.to = to;
+    job.done = 0;
+    writeLog(sim, { cat: 'crew', sev: 'info', title: 'Rescue', cell: v.cell, crew: v.id, text: c.name + ' picked up ' + v.name + '.' });
+    return;
+  }
+  v.cell = job.to ?? c.cell;
+  v.carriedBy = null;
+  c.carrying = null;
+  c.action = null;
+  c.path = [];
+  c.progress = 0;
+  removeJob(sim, job);
+  writeLog(sim, { cat: 'crew', sev: 'info', title: 'Rescued', cell: v.cell, crew: v.id, text: c.name + ' brought ' + v.name + ' to safety.' });
+}
+
+/**
+ * A carried person moves with the rescuer. If the rescuer or the person can no longer go on (unconscious, dead,
+ * or awake again), the person is put down where the rescuer is and the job goes back to its first stage.
+ */
+function followVictims(sim: CrewWorld): void {
+  for (const v of sim.crew) {
+    if (v.carriedBy === null) continue;
+    const r = sim.crew.find((x) => x.id === v.carriedBy);
+    const carrying = r !== undefined && r.carrying?.kind === 'crew' && r.carrying.id === v.id;
+    if (r && carrying && isAlive(r) && r.state !== 'unconscious' && v.state === 'unconscious') {
+      v.cell = r.cell;
+      continue;
+    }
+    if (r && carrying) {
+      r.carrying = null;
+      const job = sim.jobs.find((j) => j.kind === 'rescue' && j.crewId === v.id);
+      if (job && job.stage === 1) {
+        job.stage = 0;
+        job.done = 0;
+        job.to = null;
+        job.assignee = null;
+      }
+    }
+    v.carriedBy = null;
+  }
 }
 
 // ---------- Vacuum, suits and lockers (SM6 phases 5 and 6) ----------
@@ -324,18 +519,18 @@ function lockersStep(ship: Ship, sim: CrewWorld, dt: number): void {
   const lockers = (sim.lockers ??= {});
   const anchors = [...ship.machines].filter(([, t]) => t === 'anzugspind').map(([a]) => a);
   for (const k of Object.keys(lockers)) if (!anchors.includes(k)) delete lockers[k];
-  for (const a of anchors) if (lockers[a] === undefined) lockers[a] = [SUIT_O2, SUIT_O2];
+  for (const a of anchors) if (lockers[a] === undefined) lockers[a] = Array.from({ length: SUITS_PER_LOCKER }, () => SUIT_O2);
+  const o2Tanks = ship.machineList().filter((m) => m.type === 'o2tank');
   for (const a of anchors) {
     if (!sim.powered.has(a)) continue;
-    const room = ship.roomAt(a);
-    if (!room) continue;
     const list = lockers[a];
     const need = list.reduce((s, v) => s + Math.max(0, SUIT_O2 - v), 0);
     if (need <= 0) continue;
-    const have = sim.o2[room.anchor] ?? 0;
+    // Suits refill from the O2 tanks (SM6 phase 6), shared in proportion to what each tank holds, as the vents share
+    const have = o2Tanks.reduce((s, t) => s + (sim.tanks[t.anchor] ?? 0), 0);
     const give = Math.min(need, have, SUIT_REFILL_PER_S * dt * list.length);
     if (give <= 0) continue;
-    sim.o2[room.anchor] = have - give;
+    drainTanks(sim as unknown as AirState, o2Tanks, give);
     for (let i = 0; i < list.length; i++) list[i] = Math.min(SUIT_O2, list[i] + give * (Math.max(0, SUIT_O2 - list[i]) / need));
   }
 }
@@ -345,32 +540,70 @@ function lockersStep(ship: Ship, sim: CrewWorld, dt: number): void {
  * has no job and stands in safe air. Returns true if an action was set.
  */
 function suitTask(ship: Ship, sim: CrewWorld, c: CrewMember, walk: Walkable): boolean {
-  const unsafe = walk.unsafe ?? new Set<string>();
-  const outside = sim.jobs.some((j) => j.assignee === null && prio(c, j.kind) > 0 && unsafe.has(jobTarget(j)));
-  const holding = sim.jobs.some((j) => j.assignee === c.id);
-  let mode: 'don' | 'doff' | null = null;
-  if (c.suit === null && outside) mode = 'don';
-  else if (c.suit !== null && !outside && !holding && !unsafe.has(c.cell)) mode = 'doff';
+  const mode = suitMode(ship, sim, c, walk);
   if (mode === null) return false;
+  const a = findLocker(ship, sim, c, walk, mode);
+  if (a === null) {
+    if (mode === 'refill') return shelterLowAir(ship, sim, c, walk);
+    // Outside work and no suit in any locker (SM6 phase 6)
+    if (mode === 'don' && !Object.values(sim.lockers ?? {}).some((l) => l.some((v) => v >= SUIT_START_MIN * SUIT_O2))) {
+      writeLog(sim, { cat: 'crew', sev: 'warn', title: 'No EVA suit', cell: c.cell, crew: c.id, text: 'Needs an EVA suit: none free.' });
+    }
+    return false;
+  }
+  if (mode === 'refill') releaseJobs(sim.jobs, c, false); // progress kept, as for unconsciousness (spec §4.3)
+  c.action = { kind: 'suit', locker: a, mode, done: 0 };
+  c.path = [];
+  c.progress = 0;
+  return true;
+}
+
+/** Low air and no locker with a free slot: the crew member goes to a safe room and keeps the suit until a slot frees (spec §4.3). */
+function shelterLowAir(ship: Ship, sim: CrewWorld, c: CrewMember, walk: Walkable): boolean {
+  const unsafe = walk.unsafe ?? new Set<string>();
+  releaseJobs(sim.jobs, c, false);
+  if (!unsafe.has(c.cell)) { c.action = null; return true; }
+  const p = findNearest(ship, c.cell, (k) => !unsafe.has(k), walk);
+  if (p && p.length) {
+    c.path = p;
+    c.action = { kind: 'walk', goal: 'air', target: p[p.length - 1] };
+  } else {
+    c.cooldown = RETRY_S;
+  }
+  return true;
+}
+
+/** Whether the crew member should take a suit ('don'), take it off ('doff'), refill the one worn ('refill'), or neither (null). */
+function suitMode(ship: Ship, sim: CrewWorld, c: CrewMember, walk: Walkable): 'don' | 'doff' | 'refill' | null {
+  const unsafe = walk.unsafe ?? new Set<string>();
+  const jobOutside = sim.jobs.some((j) => j.assignee === null && prio(c, j.kind) > 0 && unsafe.has(jobTarget(j)));
+  const orderOutside = [...ship.orders.values()].some((o) => {
+    const s = orderStand(ship, o);
+    return s !== null && unsafe.has(s);
+  });
+  const outside = jobOutside || orderOutside;
+  if (c.suit === null) return outside ? 'don' : null;
+  const holding = sim.jobs.some((j) => j.assignee === c.id);
+  const lowAir = c.suit.air < SUIT_RETURN_AT * SUIT_O2;
+  if (lowAir) return 'refill';
+  if (!outside && !holding && !unsafe.has(c.cell)) return 'doff';
+  return null;
+}
+
+/** The nearest reachable locker that can serve the mode (a suit to take, or room to return one). */
+function findLocker(ship: Ship, sim: CrewWorld, c: CrewMember, walk: Walkable, mode: 'don' | 'doff' | 'refill'): string | null {
   const lockers = sim.lockers ?? {};
   const cands = Object.keys(lockers)
     .filter((a) => ship.machines.get(a) === 'anzugspind' && sim.powered.has(a))
-    .filter((a) => mode === 'doff' || lockers[a].some((v) => v >= SUIT_START_MIN * SUIT_O2))
+    .filter((a) => (mode === 'don' ? lockers[a].some((v) => v >= SUIT_START_MIN * SUIT_O2) : lockers[a].length < SUITS_PER_LOCKER))
     .map((a) => {
       const [x, y] = centroid(...parseCell(a));
       const [cx, cy] = centroid(...parseCell(c.cell));
       return { a, d: Math.hypot(x - cx, y - cy) };
     })
     .sort((p, q) => p.d - q.d);
-  for (const { a } of cands.slice(0, 3)) {
-    if (findPath(ship, c.cell, a, walk) === null) continue;
-    c.action = { kind: 'suit', locker: a, mode, done: 0 };
-    c.path = [];
-    c.progress = 0;
-    return true;
-  }
-  if (cands.length) c.cooldown = RETRY_S;
-  return false;
+  for (const { a } of cands.slice(0, 3)) if (findPath(ship, c.cell, a, walk) !== null) return a;
+  return null;
 }
 
 /** Walks to the locker, then puts a suit on (the fullest one) or takes the worn suit off and returns it. */
@@ -378,6 +611,19 @@ function suitStep(ship: Ship, sim: CrewWorld, c: CrewMember, a: Extract<Action, 
   const r = walkTo(ship, c, a.locker, dt, walk);
   if (r === 'blocked') { c.action = null; c.cooldown = RETRY_S; return; }
   if (r !== 'arrived') return;
+  if (a.mode === 'refill') {
+    // The worn suit refills from the O2 tanks at the suit rate, until full or the tanks are empty (spec §4.5)
+    if (c.suit === null) { c.action = null; return; }
+    const o2Tanks = ship.machineList().filter((m) => m.type === 'o2tank');
+    const have = o2Tanks.reduce((s, t) => s + (sim.tanks[t.anchor] ?? 0), 0);
+    const give = Math.min(SUIT_O2 - c.suit.air, have, SUIT_REFILL_PER_S * dt);
+    if (give > 0) {
+      c.suit.air += give;
+      drainTanks(sim as unknown as AirState, o2Tanks, give);
+    }
+    if (c.suit.air >= SUIT_O2 || give <= 0) c.action = null;
+    return;
+  }
   a.done += dt;
   if (a.done < (a.mode === 'don' ? SUIT_DON_S : SUIT_DOFF_S)) return;
   const lockers = (sim.lockers ??= {});
@@ -413,6 +659,9 @@ const CAUSE: Record<string, string> = {
 
 /** The cause named in the log: the strongest condition, or a destroyed vital part. */
 function causeOf(c: CrewMember): string {
+  // A destroyed vital part is the cause (SM6 phase 1: "{part} destroyed")
+  const lost = PARTS.find((p) => p.vital && c.body[p.id].health <= 0);
+  if (lost) return `${partName(lost.id).toLowerCase()} destroyed`;
   let best: string | null = null;
   let bestSev = 0;
   for (const id of Object.keys(CAUSE)) {
@@ -485,7 +734,8 @@ function needsAndConditions(ship: Ship, c: CrewMember, sim: CrewWorld, dt: numbe
   }
 
   // Healing: a treated crew member on a working med bed heals faster (SM6 phase 4)
-  const onMedBed = c.action?.kind === 'treat' && sick.has(c.cell);
+  // A working med bed treats a crew member in treatment, and one who is unconscious (SM6 phase 5)
+  const onMedBed = (c.action?.kind === 'treat' || c.state === 'unconscious') && sick.has(c.cell);
   healStep(c.body, dt, onMedBed ? MEDBED_HEAL_FACTOR : 1);
 
   // Malnourished: rises while there is no food, falls once there is
@@ -646,7 +896,8 @@ function pickJob(ship: Ship, sim: CrewWorld, c: CrewMember, walk: Walkable): boo
   // Paths are searched for the first few only (performance)
   for (const j of open.slice(0, 4)) {
     const t = jobTarget(j);
-    if (t !== c.cell && findPath(ship, c.cell, t, walk) === null) continue;
+    // Firefighters walk to a cell in reach of the fire themselves (extinguishStep); the room anchor may be burning
+    if (j.kind !== 'extinguish' && t !== c.cell && findPath(ship, c.cell, t, walk) === null) continue;
     j.assignee = c.id;
     c.action = { kind: 'job', jobId: j.id };
     return true;
@@ -668,6 +919,7 @@ function decide(ship: Ship, sim: CrewWorld, c: CrewMember, walk: Walkable, sick:
     }
     return;
   }
+  if (fleeFire(ship, sim, c, walk)) return;
   if (badAir(ship, sim, c.cell, condition(c, 'poisoning') > 0)) {
     const p = findNearest(ship, c.cell, (k) => breathable(ship, sim, k), walk);
     if (p && p.length) {
@@ -688,6 +940,20 @@ function decide(ship: Ship, sim: CrewWorld, c: CrewMember, walk: Walkable, sick:
     return;
   }
   if (c.rest < NEED_LOW) {
+    // Going to sleep: the suit is returned first, if a locker is within SUIT_SLEEP_RANGE squares (SM6 phase 6)
+    if (c.suit !== null && !walk.unsafe?.has(c.cell)) {
+      const a = findLocker(ship, sim, c, walk, 'doff');
+      if (a !== null) {
+        const [x, y] = centroid(...parseCell(a));
+        const [cx, cy] = centroid(...parseCell(c.cell));
+        if (Math.hypot(x - cx, y - cy) <= SUIT_SLEEP_RANGE) {
+          c.action = { kind: 'suit', locker: a, mode: 'doff', done: 0 };
+          c.path = [];
+          c.progress = 0;
+          return;
+        }
+      }
+    }
     if (c.bunk !== null && c.cell === c.bunk) { sleepHere(c, c.bunk); return; }
     if (c.bunk !== null) {
       const p = findPath(ship, c.cell, c.bunk, walk);
@@ -713,7 +979,12 @@ function decide(ship: Ship, sim: CrewWorld, c: CrewMember, walk: Walkable, sick:
   // A job already in hand comes first (a carrier who was unconscious goes on with it)
   const mine = sim.jobs.find((j) => j.assignee === c.id);
   if (mine) { c.action = { kind: 'job', jobId: mine.id }; return; }
-  if (!pickJob(ship, sim, c, walk)) pickOrder(ship, sim, c, walk);
+  if (c.searchWait > 0) return;
+  if (!pickJob(ship, sim, c, walk)) {
+    pickOrder(ship, sim, c, walk);
+    // Nothing reachable: wait a moment before searching again (needs are still checked every step)
+    if (c.action === null) c.searchWait = SEARCH_RETRY_S;
+  }
 }
 
 /**
@@ -768,6 +1039,7 @@ function sleepHere(c: CrewMember, bunk: string | null): void {
 
 function runAction(ship: Ship, sim: CrewWorld, c: CrewMember, dt: number, walk: Walkable, sick: Set<string>): void {
   if (c.state === 'unconscious' || c.state === 'dead') return;
+  if (c.searchWait > 0) c.searchWait = Math.max(0, c.searchWait - dt);
   if (c.action === null) {
     if (c.cooldown > 0) { c.cooldown -= dt; return; }
     decide(ship, sim, c, walk, sick);
@@ -823,10 +1095,16 @@ function walkTo(ship: Ship, c: CrewMember, target: string, dt: number, walk: Wal
   }
   // The goal machine may be walked on in full (a bunk covers a whole square)
   const stepWalk: Walkable = { ...walk, goalAnchor: walk.occ.get(target) };
-  c.progress += WALK_HOPS_PER_SEC * capacities(c.body, c.traits).moving * (isSuited(c) ? SUIT_WALK_FACTOR : 1) * dt;
+  c.progress += WALK_HOPS_PER_SEC * capacities(c.body, c.traits).moving * (isSuited(c) ? SUIT_WALK_FACTOR : 1)
+    * (c.carrying?.kind === 'crew' ? RESCUE_CARRY_SPEED : 1) * dt;
   while (c.progress >= 1 && c.path.length) {
     const next = c.path[0];
     const edge = edgeBetween(c.cell, next);
+    if (edge !== null && stepWalk.airlock?.has(edge) && stepWalk.closedDoors.has(edge)) {
+      // A closed airlock door: wait here and ask for it (SM6 phase 7)
+      stepWalk.onAirlock?.(edge);
+      return 'moving';
+    }
     if (edge === null || !canStep(ship, c.cell, next, edge, stepWalk)) {
       // A door closed or the way is blocked: plan again on the next step
       c.path = [];
@@ -834,7 +1112,9 @@ function walkTo(ship: Ship, c: CrewMember, target: string, dt: number, walk: Wal
       return 'moving';
     }
     // Passing a pressure-closed door moves gas (applied by the air step)
-    if (stepWalk.closedDoors.has(edge)) stepWalk.gulps?.push({ edge, from: c.cell, to: next });
+    if (stepWalk.closedDoors.has(edge)) {
+      stepWalk.gulps?.push({ edge, from: c.cell, to: next, name: c.name });
+    }
     c.cell = next;
     c.path.shift();
     c.progress -= 1;
@@ -857,6 +1137,8 @@ function walkAction(ship: Ship, c: CrewMember, a: Extract<Action, { kind: 'walk'
 function jobStep(ship: Ship, sim: CrewWorld, c: CrewMember, jobId: number, dt: number, walk: Walkable): void {
   const job = sim.jobs.find((j) => j.id === jobId);
   if (!job) { c.action = null; return; }
+  if (job.kind === 'rescue') { rescueStep(ship, sim, c, job, dt, walk); return; }
+  if (job.kind === 'extinguish') { extinguishStep(ship, sim, c, job, dt, walk); return; }
   job.assignee = c.id;
   const r = walkTo(ship, c, jobTarget(job), dt, walk);
   if (r === 'blocked') {

@@ -188,3 +188,11 @@ No new ones.
 - Hints are short, one-time cards that don't pause. The log, alerts and explain chains carry the rest.
 - Normal must be survivable with play, and not fully without it.
 - Two testers is the minimum. More is better.
+
+## 12. As built
+
+- Explain chains: every machine issue has at least two lines (a fallback line guarantees it), with specific chains for the common ones (cooling loop, broken machine and its repair job, CO₂ and biomass shortfalls, ice, terminal offline, sealed rooms, full tanks).
+- Hints: `src/ui/hints.ts`, the eight cards of §4.2, shown one at a time after a one-second delay, never pausing; seen hints in the browser only. The suit hint triggers when a locker holds no suits: the sim has no "waiting for a suit" state to read.
+- Balance: `tests/balance.ts` and `npm run balance` (20 seeds per difficulty, events on, 30 days). The balance metric counts the hours in which the grid sheds load (demand above supply, before shedding). Targets and results: [balance-log.md](balance-log.md).
+- Not done: the two playtests (they need people who have not played the game: see [playtest-template.md](playtest-template.md)); the on-screen checks; the graphics checklist (§4.4) is not ticked.
+- Deviation: the harness grabs ice chunks in reach each step (as a player with the grab tool would). The spec's balance runs ask for "no input"; the harness keeps the grab for all its runs.

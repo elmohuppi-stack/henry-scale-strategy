@@ -24,9 +24,11 @@ export interface ResItem {
 
 const ARROW: Record<Trend, string> = { up: '↑', down: '↓', flat: '→' };
 
-export function renderResourceBar(el: HTMLElement, day: string, items: ResItem[]): void {
+/** `progress` (0 to 1) draws a goal bar under the day (survive runs, SM6 phase 11). */
+export function renderResourceBar(el: HTMLElement, day: string, items: ResItem[], progress?: number): void {
+  const bar = progress === undefined ? '' : `<i class="goalbar"><i style="width:${Math.round(Math.max(0, Math.min(1, progress)) * 100)}%"></i></i>`;
   const parts = [
-    `<span class="res day" title="Game day and clock time">${esc(day)}</span>`,
+    `<span class="res day" title="Game day and clock time">${esc(day)}${bar}</span>`,
     ...items.map((it) => `<span class="res${it.red ? ' red' : ''}${it.click ? ' click' : ''}" data-key="${it.key}"${it.click ? ` data-click="${it.click}"` : ''} title="${esc(it.title)}">`
       + (it.color ? `<i class="sw" style="background:${it.color}"></i>` : '')
       + `<span class="lbl">${esc(it.label)}</span> <b>${esc(it.value)}</b>`

@@ -32,6 +32,9 @@
     <button id="breach-btn" title="Random breach in the hull (X)">Breach</button>
     <button id="seal-btn" title="Seal all breaches (C)">Seal all</button>
     <button id="cut-btn" title="Cut a random cable (Y)">Cut cable</button>
+    <button id="events-btn" title="Random events from the director on or off">Events: off</button>
+    <select id="event-select" hidden title="Event to fire (debug)"></select>
+    <button id="event-fire" hidden title="Fire the selected event now (debug)">Fire event</button>
     <button id="debug-btn" title="Show the test tools: breach, seal, cut cable">Debug: off</button>
     <span class="sep"></span>
     <button id="help-btn" title="Controls (?)">?</button>
@@ -59,6 +62,8 @@
   <div id="command-bar" class="panel" hidden></div>
   <footer class="panel" id="status"></footer>
 
+  <div id="modal" class="modal-layer" hidden></div>
+  <div id="hint" class="hint-layer" hidden></div>
   <div id="help" class="panel" hidden>
     <h3>Controls</h3>
     <table>

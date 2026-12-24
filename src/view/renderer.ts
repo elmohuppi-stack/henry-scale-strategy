@@ -6,12 +6,13 @@
 import type { Order } from '../sim/orders';
 import { cellCorners, cellKey, centroid, EDGE_INDICES, edgeKey, edgeWorld, LATTICE_DIRS, latticeToWorld, neighbor, parseCell, squareCenter, type Lattice, type Pt } from '../sim/grid';
 import { MACHINES } from '../sim/machines';
-import { CO2_SAFE_MAX, CO2_SUFFOCATE, O2_SAFE_MAX, O2_TARGET_MIN, TANK_CAPACITY } from '../sim/constants';
+import { CO2_SAFE_MAX, CO2_SUFFOCATE, DAY_SECONDS, O2_SAFE_MAX, O2_TARGET_MIN, TANK_CAPACITY } from '../sim/constants';
+import { SCORCH_FADE_DAYS } from '../sim/fire';
 import type { Room, Ship } from '../sim/ship';
 import { makeBackground } from './background';
 import { buildFloorImage, type FloorImage } from './floorImage';
 import { chainEdges } from './outlines';
-import { SpriteCache } from './spriteCache';
+import { SpriteCache, type SpriteLook } from './spriteCache';
 
 export interface Camera {
   /** World point at the center of the screen */
@@ -30,13 +31,27 @@ const WATER_CYCLE = new Set(['schmelzer', 'aufbereiter', 'hydro', 'algentank']);
 export interface Ghost { type: string; cells: string[]; facing: number; progress: number }
 
 /** A crew member as drawn: a position between two steps (see glide.ts), the way they face, and what they carry. */
-export interface CrewView { id: number; x: number; y: number; dx: number; dy: number; moving: boolean; state: string; carry: string | null }
+export interface CrewView { id: number; x: number; y: number; dx: number; dy: number; moving: boolean; state: string; carry: string | null; /** Hurt: drawn with a red cross (SM6 phase 4) */ injured: boolean; /** Wearing a working suit: drawn with a ring (SM6 phase 6) */ suited: boolean; /** Decompressing: a pulsing vacuum ring (SM6 phase 5) */ decompressing: boolean; /** A rescue job for this crew member waits for someone: alert badge (SM6 phase 5) */ rescueWait: boolean; /** Suit air below SUIT_RETURN_AT: the ring blinks (SM6 phase 6) */ suitLow: boolean }
 
 /** Sprites are drawn only when zoomed in this far (scale in pixels per square); further out, plain triangles. */
 const SPRITE_MIN_SCALE = 12;
 
 /** Centre and side of the square box that covers a machine's squares. */
 interface Box { cx: number; cy: number; size: number }
+/** A deterministic pseudo-random number in [0, 1) for a text key. */
+function hash01(text: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
+  return ((h >>> 0) % 10000) / 10000;
+}
+
+/** A pseudo-random number in [0, 1) for a text key (flame phases). */
+function fireHash(text: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
+  return ((h >>> 0) % 10000) / 10000;
+}
+
 function machineBox(cells: string[]): Box {
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   for (const k of cells) {
@@ -80,6 +95,23 @@ export interface Overlay {
   issues: Map<string, { level: 'warn' | 'fail' }>;
   /** Hull edges with a breach */
   breaches: string[];
+  /** Reactors under an event (unstable): their anchor and output factor (SM6 phase 9) */
+  unstable: { anchor: string; factor: number }[];
+  /** Breach particles: the edge middle, the outward angle and the age in sim s (SM6 phase 9) */
+  bursts: { x: number; y: number; ang: number; age: number }[];
+  /** Airlock doors (SM6 phase 7): drawn amber */
+  airlockDoors: string[];
+  /** Machines below MAINTAIN_AT (SM6 phase 3): a rust mark */
+  worn: string[];
+  /** Looks of machines by state: broken, or dead culture (SM6 phase 3) */
+  looks: Record<string, SpriteLook>;
+  /** Machines with a maintenance job (SM6 phase 3) */
+  maintaining: string[];
+  /** Fire (SM6 phase 10): intensity per burning triangle, the time of each scorch mark, the doors of sealed rooms, and open vents */
+  fire: Record<string, number>;
+  scorch: Record<string, number>;
+  sealedDoors: string[];
+  ventOpen: string[];
   /** Planned construction (M5.5): dashed outlines until the crew has done them */
   orders: Order[];
   /** Planned relocations (M5.5): from the machine's anchor to the target anchor */
@@ -145,6 +177,11 @@ export class Renderer {
 
   screenToWorld(cam: Camera, sx: number, sy: number): Pt {
     return [(sx - this.w / 2) / cam.scale + cam.x, (sy - this.h / 2) / cam.scale + cam.y];
+  }
+
+  /** Inverse of screenToWorld: canvas pixels of a world point. */
+  worldToScreen(cam: Camera, p: Pt): [number, number] {
+    return [(p[0] - cam.x) * cam.scale + this.w / 2, (p[1] - cam.y) * cam.scale + this.h / 2];
   }
 
   /** The floor image for this ship, rebuilt when the ship changes or the zoom needs another detail level. */
@@ -225,6 +262,9 @@ export class Renderer {
     this.drawOrders(ov.orders, px);
     this.drawRelocations(ov.relocations, px);
 
+    // 6b. Scorch marks and flames (SM6 phase 10)
+    this.drawFire(ov, px);
+
     // 7. Machine shadows
     const machines = ship.machineList();
     ctx.save();
@@ -238,7 +278,8 @@ export class Renderer {
     // 8. Machines: solid sprites in the normal view; in the other views the sprite is faded and a status ring shows
     for (const m of machines) {
       const box = machineBox(m.cells);
-      const sprite = s >= SPRITE_MIN_SCALE ? this.sprites.get(m.type, false, box.size * s * this.dpr) : null;
+      const look = ov.looks[m.anchor] ?? 'ok';
+      const sprite = s >= SPRITE_MIN_SCALE ? this.sprites.get(m.type, false, box.size * s * this.dpr, look) : null;
       const status = this.statusOf(m.type, m.anchor, m.state, ov);
       if (sprite) {
         ctx.save();
@@ -261,6 +302,10 @@ export class Renderer {
         this.strokeEdges(boundaryEdges(m.cells), status.ring, px * 3.5);
       }
       if (sprite && m.state === 'aktiv' && ov.powered.has(m.anchor)) this.animate(m.type, box, ov.simTime, ov.ventOn[m.anchor] === true);
+      // Broken machines: yellow sparks flicker at a random point while powered, a red badge marks them (SM6 phase 3)
+      if (look === 'broken' && ov.powered.has(m.anchor)) this.sparks(box, m.anchor, ov.simTime, px);
+      if (look === 'broken') this.badge(box, '#ff7b7b', px);
+      else if (ov.maintaining.includes(m.anchor)) this.badge(box, '#8a949e', px);
       if (sprite && (m.type === 'o2tank' || m.type === 'co2tank')) {
         this.gauge(box, m.facing, ov.tanks[m.anchor] ?? 0, m.type === 'o2tank' ? '#7fe6ff' : '#c7b6ff');
       }
@@ -314,7 +359,54 @@ export class Renderer {
     if (ov.breaches.length) {
       this.strokeEdges(ov.breaches, '#ff3b3b', 0.2);
       this.dots(ov.breaches.map((e) => { const [a, b] = edgeWorld(e); return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]; }), '#ff3b3b', 0.12);
+      // Sparks circle each breach (SM6 phase 9): they run on the sim clock, so they stop when paused
+      const sparks: Pt[] = [];
+      ov.breaches.forEach((e, n) => {
+        const [a, b] = edgeWorld(e);
+        const mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2;
+        for (let k = 0; k < 3; k++) {
+          const th = ov.simTime * 6 + n * 2 + k * 2.1;
+          sparks.push([mx + 0.25 * Math.cos(th), my + 0.25 * Math.sin(th)]);
+        }
+      });
+      this.dots(sparks, '#ffd36b', 0.035);
     }
+    // A reactor under an event flickers: brightness random between its factor and 1, changing every 0.15 sim s.
+    // It gets an alert badge (SM6 phase 9).
+    for (const u of ov.unstable) {
+      const [x, y] = squareCenter(u.anchor);
+      let h = 0;
+      for (const ch of u.anchor) h = (h * 31 + ch.charCodeAt(0)) % 9973;
+      const s = Math.sin(Math.floor(ov.simTime / 0.15) * 12.9898 + h) * 43758.5453;
+      const bright = u.factor + (1 - u.factor) * (s - Math.floor(s));
+      ctx.beginPath();
+      ctx.arc(x, y, 0.45, 0, 7);
+      ctx.fillStyle = `rgba(255,150,50,${0.1 + 0.4 * bright})`;
+      ctx.fill();
+      const bx = x + 0.3, by = y - 0.3;
+      ctx.beginPath();
+      ctx.arc(bx, by, 0.09, 0, 7);
+      ctx.fillStyle = '#ffb86b';
+      ctx.fill();
+      ctx.fillStyle = '#05070b';
+      ctx.fillRect(bx - 0.012, by - 0.05, 0.024, 0.07);
+      ctx.fillRect(bx - 0.012, by + 0.03, 0.024, 0.024);
+    }
+    // Breach particles: 12 per new breach from an event, flying outward into space for 1.5 sim s, white to vacuum colour
+    for (const b of ov.bursts) {
+      const life = Math.min(1, b.age / 1.5);
+      const r = Math.round(255 - (255 - 159) * life), g = Math.round(255 - (255 - 176) * life), bl = Math.round(255 - (255 - 200) * life);
+      for (let k = 0; k < 12; k++) {
+        const ang = b.ang + (k / 11 - 0.5) * 1.6;
+        const dist = 0.3 + 1.6 * life;
+        ctx.beginPath();
+        ctx.arc(b.x + Math.cos(ang) * dist, b.y + Math.sin(ang) * dist, px * 2, 0, 7);
+        ctx.fillStyle = `rgba(${r},${g},${bl},${1 - life})`;
+        ctx.fill();
+      }
+    }
+    if (ov.airlockDoors.length) this.strokeEdges(ov.airlockDoors, '#f0a04b', 0.14);
+    this.dots(ov.worn.map((a) => { const [x, y] = squareCenter(a); return [x - 0.32, y + 0.32] as Pt; }), '#c9832b', 0.09);
 
     // 10. Corpses (grey cross), crew (figures) and ice chunks
     for (const k of ov.corpses) {
@@ -476,9 +568,9 @@ export class Renderer {
     if (!flags || !flags.size) return;
     const { ctx } = this;
     const r = 8 * px;
-    const glyph: Record<string, [string, string]> = { breach: ['!', '#ff7b7b'], vacuum: ['V', '#9fb0c8'], open: ['O', '#ffb86b'], noPower: ['P', '#ffb86b'], badAir: ['A', '#ffb86b'] };
+    const glyph: Record<string, [string, string]> = { breach: ['!', '#ff7b7b'], vacuum: ['V', '#9fb0c8'], open: ['O', '#ffb86b'], noPower: ['P', '#ffb86b'], badAir: ['A', '#ffb86b'], broken: ['B', '#ffb86b'], fire: ['F', '#ff7b7b'] };
     for (const [anchor, set] of flags) {
-      const list = ['breach', 'vacuum', 'open', 'noPower', 'badAir'].filter((f) => set.has(f));
+      const list = ['breach', 'vacuum', 'open', 'noPower', 'badAir', 'broken', 'fire'].filter((f) => set.has(f));
       const [x, y] = squareCenter(anchor);
       list.forEach((f, n) => {
         const [g, col] = glyph[f];
@@ -532,6 +624,46 @@ export class Renderer {
       ctx.fill();
     }
     ctx.restore();
+    if (c.suited) {
+      // Suit air low: the ring turns amber and blinks once a second on the sim clock
+      const blink = c.suitLow && Math.floor(ov.simTime) % 2 === 0;
+      ctx.beginPath();
+      ctx.arc(c.x, c.y, 0.24, 0, 7);
+      ctx.lineWidth = px * 1.5;
+      ctx.strokeStyle = blink || !c.suitLow ? '#7fd6ff' : '#ffb86b';
+      ctx.stroke();
+    }
+    if (c.decompressing) {
+      // Pulsing vacuum ring, between 50 and 100 % opacity every 0.8 sim s
+      const k = 0.5 + 0.25 * (1 + Math.sin((ov.simTime * 2 * Math.PI) / 0.8));
+      ctx.beginPath();
+      ctx.arc(c.x, c.y, 0.3, 0, 7);
+      ctx.lineWidth = px * 2;
+      ctx.strokeStyle = `rgba(159,176,200,${k})`;
+      ctx.stroke();
+    }
+    if (c.rescueWait) {
+      // Alert badge above the victim's left shoulder while nobody is on the rescue
+      const bx = c.x - 0.24, by = c.y - 0.26;
+      ctx.beginPath();
+      ctx.arc(bx, by, 0.09, 0, 7);
+      ctx.fillStyle = '#ff5c5c';
+      ctx.fill();
+      ctx.fillStyle = '#05070b';
+      ctx.fillRect(bx - 0.012, by - 0.05, 0.024, 0.07);
+      ctx.fillRect(bx - 0.012, by + 0.03, 0.024, 0.024);
+    }
+    if (c.injured) {
+      // Red cross above the crew member's right shoulder
+      const cx = c.x + 0.22, cy = c.y - 0.22;
+      ctx.fillStyle = '#ff5c5c';
+      ctx.strokeStyle = '#05070b';
+      ctx.lineWidth = px;
+      ctx.fillRect(cx - 0.045, cy - 0.13, 0.09, 0.26);
+      ctx.fillRect(cx - 0.13, cy - 0.045, 0.26, 0.09);
+      ctx.strokeRect(cx - 0.045, cy - 0.13, 0.09, 0.26);
+      ctx.strokeRect(cx - 0.13, cy - 0.045, 0.26, 0.09);
+    }
     if (c.id === ov.highlightCrew) {
       ctx.beginPath();
       ctx.arc(c.x, c.y, 0.27, 0, 7);
@@ -554,6 +686,33 @@ export class Renderer {
   }
 
   /** Draws a sprite centred on a machine's box, turned by its facing in 45° steps. */
+  /** Two short sparks (3 screen px) at random points of the box, changing every 0.4 sim s. */
+  private sparks(box: Box, anchor: string, t: number, px: number): void {
+    const ctx = this.ctx;
+    const step = Math.floor(t / 0.4);
+    ctx.strokeStyle = '#ffd36b';
+    ctx.lineWidth = px;
+    for (let k = 0; k < 2; k++) {
+      const x = box.cx - box.size / 2 + hash01(`${anchor}|${step}|${k}|x`) * box.size;
+      const y = box.cy - box.size / 2 + hash01(`${anchor}|${step}|${k}|y`) * box.size;
+      const a = hash01(`${anchor}|${step}|${k}|a`) * Math.PI * 2;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + Math.cos(a) * 3 * px, y + Math.sin(a) * 3 * px);
+      ctx.stroke();
+    }
+  }
+
+  /** A small status dot at the top right corner of a machine box. */
+  private badge(box: Box, colour: string, px: number): void {
+    const ctx = this.ctx;
+    const x = box.cx + box.size / 2 - 0.12, y = box.cy - box.size / 2 + 0.12;
+    ctx.beginPath();
+    ctx.arc(x, y, 3 * px, 0, 7);
+    ctx.fillStyle = colour;
+    ctx.fill();
+  }
+
   private blit(img: CanvasImageSource, box: Box, facing: number): void {
     const { ctx } = this;
     ctx.save();
@@ -716,6 +875,67 @@ export class Renderer {
   }
 
   /** Planned construction (M5.5): dashed outlines, cyan to build, red to take down. */
+  /** Scorch marks, flames and glow on burning triangles; sealed doors; open emergency vents (SM6 phase 10). */
+  private drawFire(ov: Overlay, px: number): void {
+    const ctx = this.ctx;
+    for (const [k, t] of Object.entries(ov.scorch)) {
+      const age = (ov.simTime - t) / (SCORCH_FADE_DAYS * DAY_SECONDS);
+      if (age >= 1) continue;
+      ctx.fillStyle = `rgba(20,14,10,${(0.45 * (1 - age)).toFixed(3)})`;
+      ctx.beginPath();
+      this.tri(k, 1);
+      ctx.fill();
+    }
+    const reduce = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (const [k, I] of Object.entries(ov.fire)) {
+      const [x, y] = centroid(...parseCell(k));
+      ctx.beginPath();
+      this.tri(k, 1);
+      ctx.fillStyle = `rgba(255,120,40,${(0.7 * I).toFixed(3)})`;
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(x, y, 0.8, 0, 7);
+      ctx.fillStyle = `rgba(255,170,60,${(0.25 * I).toFixed(3)})`;
+      ctx.fill();
+    }
+    ctx.restore();
+    // Flame tongues: one to three per triangle, by intensity. Each sways on its own phase; still with reduced motion
+    for (const [k, I] of Object.entries(ov.fire)) {
+      const [x, y] = centroid(...parseCell(k));
+      const n = I < 0.3 ? 1 : I < 0.7 ? 2 : 3;
+      for (let t = 0; t < n; t++) {
+        const ph = fireHash(k + '|' + t);
+        const period = 0.6 + 0.4 * ph;
+        const sway = reduce ? 0 : Math.sin((ov.simTime * 2 * Math.PI) / period + ph * 6.28) * 0.26;
+        const h = 0.3 * (reduce ? 1 : 1 + 0.2 * Math.sin((ov.simTime * 2 * Math.PI) / period + ph * 3));
+        const bx = x + (t - (n - 1) / 2) * 0.22;
+        const by = y + 0.18;
+        const tx = bx + Math.sin(sway) * h, ty = by - Math.cos(sway) * h;
+        for (const [col, w] of [['#ffd24d', 0.11], ['#ff8a2a', 0.06]] as const) {
+          ctx.beginPath();
+          ctx.moveTo(bx - w, by);
+          ctx.quadraticCurveTo(bx - w * 1.4, by - h * 0.5, tx, ty);
+          ctx.quadraticCurveTo(bx + w * 1.4, by - h * 0.5, bx + w, by);
+          ctx.closePath();
+          ctx.fillStyle = col;
+          ctx.fill();
+        }
+      }
+    }
+    // Sealed doors: a red bar across each door
+    if (ov.sealedDoors.length) this.strokeEdges(ov.sealedDoors, '#ff7b7b', px * 2.4);
+    // Open emergency vents: a dark gap in the hatch
+    for (const v of ov.ventOpen) {
+      const [x, y] = squareCenter(v);
+      ctx.beginPath();
+      ctx.arc(x, y, 0.3, 0, 7);
+      ctx.fillStyle = 'rgba(5,7,11,.85)';
+      ctx.fill();
+    }
+  }
+
   private drawOrders(orders: Order[], px: number): void {
     if (!orders.length) return;
     const { ctx } = this;

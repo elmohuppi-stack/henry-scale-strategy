@@ -60,7 +60,7 @@ describe('M2: rotation and states', () => {
     s.setState(K(30, 2, 0), 'aus');
     s.setFacing(K(30, 2, 0), 2);
     const data = JSON.parse(JSON.stringify(s.toJSON())) as ShipData;
-    expect(data.version).toBe(15);
+    expect(data.version).toBe(20);
     const back = Ship.fromJSON(data);
     expect(back.machineAt(K(30, 2, 0))!.state).toBe('aus');
     expect(back.machineAt(K(30, 2, 0))!.facing).toBe(2);

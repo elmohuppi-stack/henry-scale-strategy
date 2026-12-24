@@ -133,3 +133,15 @@ Second line: "Splitting 0.33 L/h → O₂ tanks 54 %, target 60 %" while running
 - The electrolyser fills to 60 %, not 100 %, so it doesn't eat water the ship needs for drinking and the algae.
 - It keeps the last 30 L of water for drinking.
 - It joins the Recycling room type (the air hub), not a new room type.
+
+## As built (phase 8, sim only)
+
+Built (`src/sim/electrolysis.ts`, `electroTarget` in the ship, format 17): the electrolyser (`elektrolyse`, five squares, Recycling room) splits water into O2 and puts it into the O2 tanks of its own network, in proportion to their free space. It keeps the last 30 L for drinking. A fill target per electrolyser (`Ship.setElectroTarget`, saved) defaults to 60 %. The "want to run" state is kept apart from the running state, so that being shed does not switch its load on and off every step.
+
+Deviations, decided on the example ship:
+- **Power: base 0, active 6 MW** (the spec says 4 and 12 MW). The example ship makes 120 MW and uses about 113 MW without it. At 4 and 12 MW the electrolyser was shed in every run.
+- **Priority 4** (the spec says 2). It is shed before everything else that matters.
+- The load counts only while the tanks and water ask for O2 (`electroWant`); while the tanks are full it draws nothing.
+- The example ship has one electrolyser in room Y, next to the O2 tanks and the pump.
+
+Built later: the fill-target stepper in the machine row, the sprite, and the "Electrolyser" info row. The build menu lists "Electrolyser → Recycling" (checked in the browser). Nothing is left in this phase.

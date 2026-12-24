@@ -205,3 +205,14 @@ Add a paragraph: *"**Airlocks**: a room with two airlock doors and a pressure pu
 - **The example ship keeps its pressure pump without an airlock in phases 7 and 8.** Phase 11's example ship gets a proper hangar airlock with a hull door.
   - Until then, jettison jobs aren't created on the example ship, and corpses use the sarcophagus.
   - If you'd rather have the airlock in the example ship already in phase 7, it's a small change to `defaultShip.ts`.
+
+## As built (phase 7, sim only)
+
+Built (`src/sim/airlock.ts`, `airlockDoors` in the ship, format 16): an airlock is a room with exactly two airlock doors and a pressure pump (`schleuse`). Airlock doors can sit on an interior edge (replacing a wall or normal door) or on a plated hull edge. The cycle is a small state machine (idle, pumping, open, closing) per airlock room:
+
+- Pumping out or in moves gas between the room and the tanks of the same gas type (an approximation of the networks, see below). The inner door opens only at room pressure; the outer door opens only at space pressure, after `AIRLOCK_PUMP_TIMEOUT_S` (15 s) at the latest (forced equalise, logged as "Airlock forced").
+- Never two doors open at the same time (checked every step).
+- A crew member who reaches a closed airlock door waits and asks for the cycle. Airlock doors do not follow the pressure rule of normal doors.
+- A corpse waiting in the airlock goes out through the hull door when it opens. The plating comes back when the door closes.
+
+Deviations: gas goes to the tanks of the same gas type, not through the networks. Built later: the airlock path cost (`AIRLOCK_PATH_COST`), the held airlock as impassable, the crew order (`OrderWhat` "airlockDoor", a wall or plating is replaced and taking the door down restores the wall), the tool, the cycle and hold controls, the amber door stroke. Not built yet: the example ship has no airlock. The spec puts that in phase 11 (§10).

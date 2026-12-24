@@ -107,3 +107,43 @@ export const SUIT_DOFF_S = 2;
 /** Work speed and walking speed factors while suited */
 export const SUIT_WORK_FACTOR = 0.7;
 export const SUIT_WALK_FACTOR = 0.85;
+/** Walking speed factor while carrying a person (rescue) */
+export const RESCUE_CARRY_SPEED = 0.6;
+/** Share of full suit air below which the wearer stops work and goes back to a locker */
+export const SUIT_RETURN_AT = 0.25;
+/** Suits a locker holds when it is built (SM6 phase 6: "N of M") */
+export const SUITS_PER_LOCKER = 2;
+/** Extra path cost of passing an airlock door, in world units (SM6 phase 7) */
+export const AIRLOCK_PATH_COST = 3;
+/** Going to sleep in a suit: the suit is returned first if a locker is this close, in squares (SM6 phase 6) */
+export const SUIT_SLEEP_RANGE = 30;
+
+// Airlocks (SM6 phase 7)
+/** Gas units per sim s per working pressure pump (O2 + CO2 together, in proportion) */
+export const AIRLOCK_PUMP_PER_S = 150;
+/** kPa: "equal" for the pump target */
+export const AIRLOCK_EQUAL_KPA = 0.5;
+/** kPa: pumped-out level before the hull door opens */
+export const AIRLOCK_SPACE_KPA = 0.5;
+/** Seconds a door stays open after the last crew member has passed, and at most per opening */
+export const AIRLOCK_OPEN_HOLD_S = 2;
+export const AIRLOCK_OPEN_MAX_S = 10;
+/** Seconds to close a door */
+export const AIRLOCK_CLOSE_S = 1;
+/** Seconds of pumping in before the door opens anyway (the tanks are empty) */
+export const AIRLOCK_PUMP_TIMEOUT_S = 15;
+
+// Electrolyser (SM6 phase 8)
+/** Litres of water split per game day at full rate */
+export const ELECTRO_L_PER_DAY = 20;
+/** O2 units made per litre (600 per day: about five people's breathing) */
+export const ELECTRO_O2_PER_L = 30;
+/** Share of O2 tank capacity it fills up to (default; each electrolyser can be set) */
+export const ELECTRO_FILL_TARGET = 0.6;
+/** It starts again only below the target minus this */
+export const ELECTRO_HYSTERESIS = 0.05;
+/** Litres of water it never uses: kept for drinking */
+export const ELECTRO_WATER_RESERVE = 30;
+
+/** Oxygen at or above this (kPa) lets a fire burn (SM6 phase 10) */
+export const FIRE_MIN_O2 = 12;

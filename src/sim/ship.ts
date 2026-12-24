@@ -17,14 +17,16 @@ import type { LogEntry } from './log';
 import type { Job } from './jobs';
 import { type Order, orderId, readOrder } from './orders';
 
+import { loadScenario } from './scenario';
+
 export const SHIP_FORMAT = 'raumschiff-dreieck';
 /** Version 7 adds the crew and corpses. Version 8 adds jobs, contamination, crew skills, genes and traits. Version 9 adds planned construction (orders). Version 10 adds the CO2 pipes. Version 11 adds the log. Version 12 adds the hull plating. Version 13 adds machine condition and culture. Version 14 adds injury causes. */
-export const SHIP_VERSION = 15;
+export const SHIP_VERSION = 20;
 /**
  * Older saves that still load. Version 5 had vents: each one becomes an oxygen outlet on load.
  * Versions 4 to 6 have no crew: a new crew is spawned on the bunks.
  */
-const LOADABLE_VERSIONS = [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
+const LOADABLE_VERSIONS = [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20];
 
 /** Machine in the save format: [anchor, type, facing 0–7, state] */
 export type MachineRecord = [string, string, number, MachineState];
@@ -62,6 +64,20 @@ export interface ShipData {
   culture?: [string, number][];
   /** Version 15: the suits held in each suit locker (anchor → O2 per suit) */
   lockers?: Record<string, number[]>;
+  /** Version 16: the airlock doors */
+  airlockDoors?: string[];
+  /** Version 19: rooms sealed by the captain, emergency vents set open (SM6 phase 10) */
+  sealedRooms?: string[];
+  ventOpen?: string[];
+  /** Version 19: fire in the crew roster is saved with the ship (absent: no fire) */
+  fire?: Record<string, number>;
+  scorch?: Record<string, number>;
+  /** Version 17: the fill target of each electrolyser */
+  electroTarget?: [string, number][];
+  /** Version 18: the event director (absent: disabled, see loadDirector) */
+  director?: DirectorState;
+  /** Version 20: the scenario (survive or build); absent in older saves */
+  scenario?: unknown;
 }
 
 export interface Room {
@@ -87,7 +103,9 @@ export interface MachineInst {
   facing: number;
 }
 
-export type EdgeKind = 'empty' | 'hull' | 'open' | 'wall' | 'door';
+import { loadDirector, type DirectorState } from './events';
+
+export type EdgeKind = 'empty' | 'hull' | 'open' | 'wall' | 'door' | 'airlock';
 
 interface Derived {
   rooms: Room[];
@@ -102,6 +120,14 @@ export class Ship {
   readonly floor = new Set<string>();
   readonly walls = new Set<string>();
   readonly doors = new Set<string>();
+  /** Airlock doors (SM6 phase 7): on interior edges (replacing a wall or door) or on outer edges (replacing plating) */
+  readonly airlockDoors = new Set<string>();
+  /** Rooms whose doors the captain has sealed (by room anchor) */
+  readonly sealedRooms = new Set<string>();
+  /** Emergency vents set open (by machine anchor) */
+  readonly ventOpen = new Set<string>();
+  /** Fill target per electrolyser, by anchor (SM6 phase 8); missing means ELECTRO_FILL_TARGET */
+  readonly electroTarget = new Map<string, number>();
   /** Plated outer edges. Every member is an edge with floor on exactly one side (see setFloor). */
   readonly hull = new Set<string>();
   /** Machine condition (0..1) and culture (0..1, algae tanks and hydroponic beds). Missing = 1. */
@@ -187,6 +213,7 @@ export class Ship {
     const fa = this.floor.has(cellKey(...a)), fb = this.floor.has(cellKey(...b));
     if (!fa && !fb) return 'empty';
     if (fa !== fb) return 'hull';
+    if (this.airlockDoors.has(edge)) return 'airlock';
     if (this.doors.has(edge)) return 'door';
     if (this.walls.has(edge)) return 'wall';
     return 'open';
@@ -213,7 +240,7 @@ export class Ship {
       this.co2Pipes.delete(cell);
       this.brokenCables.delete(cell);
       const [i, j, d] = parseCell(cell);
-      for (const e of cellEdges(i, j, d)) { this.walls.delete(e); this.doors.delete(e); }
+      for (const e of cellEdges(i, j, d)) { this.walls.delete(e); this.doors.delete(e); this.airlockDoors.delete(e); }
     }
     this.updateHull(cell);
     this.touch();
@@ -229,11 +256,55 @@ export class Ship {
     }
   }
 
+  /** Whether an airlock door may be made on this edge: an interior edge with no machine on it, or a plated outer edge (SM6 phase 7). */
+  airlockAllowed(edge: string): boolean {
+    if (this.airlockDoors.has(edge)) return false;
+    if (this.isInterior(edge)) return !this.sharesMachine(edge);
+    return this.edgeKind(edge) === 'hull' && this.hull.has(edge);
+  }
+
+  /**
+   * An airlock door on an interior edge (replacing a wall or door) or on an outer edge (replacing its plating).
+   * Taking an interior one down restores the wall; an outer one leaves its plating, which it never lost.
+   */
+  setAirlockDoor(edge: string, on: boolean): boolean {
+    if (on) {
+      if (!this.airlockAllowed(edge)) return false;
+      if (this.isInterior(edge)) {
+        this.walls.delete(edge);
+        this.doors.delete(edge);
+      }
+      this.airlockDoors.add(edge);
+    } else {
+      if (!this.airlockDoors.delete(edge)) return false;
+      if (this.isInterior(edge)) this.walls.add(edge);
+    }
+    this.touch();
+    return true;
+  }
+
+  /** Seals or unseals the doors of a room (SM6 phase 10). */
+  setSealed(anchor: string, on: boolean): boolean {
+    if (on === this.sealedRooms.has(anchor)) return false;
+    if (on) this.sealedRooms.add(anchor); else this.sealedRooms.delete(anchor);
+    this.touch();
+    return true;
+  }
+
+  /** Opens or closes an emergency vent (SM6 phase 10). */
+  setVent(anchor: string, open: boolean): boolean {
+    if (open === this.ventOpen.has(anchor)) return false;
+    if (open) this.ventOpen.add(anchor); else this.ventOpen.delete(anchor);
+    this.touch();
+    return true;
+  }
+
   setWall(edge: string, on: boolean): boolean {
     if (on) {
       if (!this.isInterior(edge) || this.walls.has(edge) || this.sharesMachine(edge)) return false;
       this.walls.add(edge);
       this.doors.delete(edge);
+      this.airlockDoors.delete(edge);
     } else if (!this.walls.delete(edge)) return false;
     this.touch();
     return true;
@@ -244,6 +315,7 @@ export class Ship {
       if (!this.isInterior(edge) || this.doors.has(edge) || this.sharesMachine(edge)) return false;
       this.doors.add(edge);
       this.walls.delete(edge);
+      this.airlockDoors.delete(edge);
     } else if (!this.doors.delete(edge)) return false;
     this.touch();
     return true;
@@ -308,6 +380,7 @@ export class Ship {
     for (const k of cells) if (d.occ.has(k)) return 'A machine already stands here.';
     const roomOf = d.byCell.get(a);
     for (const k of cells) if (d.byCell.get(k) !== roomOf) return 'The machine would cross a wall or door.';
+    if (typeId === 'notventil' && !cells.some((k) => cellEdges(...parseCell(k)).some((e) => this.edgeKind(e) === 'hull'))) return 'Must stand against the outer hull.';
     return null;
   }
 
@@ -329,7 +402,15 @@ export class Ship {
     return true;
   }
 
+  /** Sets the fill target of an electrolyser (0 to 1, in steps of 0.1 from the panel). */
+  setElectroTarget(anchor: string, target: number): boolean {
+    if (this.machines.get(anchor) !== 'elektrolyse') return false;
+    this.electroTarget.set(anchor, Math.max(0, Math.min(1, target)));
+    return true;
+  }
+
   private dropMachine(anchor: string): void {
+    this.electroTarget.delete(anchor);
     this.machines.delete(anchor);
     this.states.delete(anchor);
     this.facing.delete(anchor);
@@ -377,7 +458,7 @@ export class Ship {
           const n = cellKey(...neighbor(i, j, d, e));
           if (!this.floor.has(n)) continue;
           const ek = edgeKey(i, j, d, e);
-          if (this.doors.has(ek)) { doors.add(ek); continue; }
+          if (this.doors.has(ek) || this.airlockDoors.has(ek)) { doors.add(ek); continue; }
           if (this.walls.has(ek) || byCell.has(n)) continue;
           byCell.set(n, id);
           stack.push(n);
@@ -452,6 +533,10 @@ export class Ship {
       co2Pipes: [...this.co2Pipes].sort(),
       brokenCables: [...this.brokenCables].sort(),
       hull: [...this.hull].sort(),
+      airlockDoors: [...this.airlockDoors].sort(),
+      sealedRooms: [...this.sealedRooms].sort(),
+      ventOpen: [...this.ventOpen].sort(),
+      electroTarget: [...this.electroTarget].sort((x, y) => (x[0] < y[0] ? -1 : 1)),
       condition: [...this.condition].filter(([, v]) => v < 1).map(([a, v]) => [a, Math.round(v * 1000) / 1000] as [string, number]).sort((x, y) => (x[0] < y[0] ? -1 : 1)),
       culture: [...this.culture].filter(([, v]) => v < 1).map(([a, v]) => [a, Math.round(v * 1000) / 1000] as [string, number]).sort((x, y) => (x[0] < y[0] ? -1 : 1)),
       orders: [...this.orders.values()],
@@ -460,9 +545,13 @@ export class Ship {
         corpses: this.crewState.corpses,
         jobs: this.crewState.jobs,
         lockers: this.crewState.lockers ?? {},
+        director: this.crewState.director,
         contamination: this.crewState.contamination,
         stats: this.crewState.stats,
         log: this.crewState.log ?? [],
+        fire: this.crewState.fire ?? {},
+        scorch: this.crewState.scorch ?? {},
+        scenario: this.crewState.scenario ?? null,
       } : {}),
     };
   }
@@ -483,6 +572,10 @@ export class Ship {
     }
     for (const k of d.walls ?? []) if (ship.isInterior(String(k))) ship.walls.add(String(k));
     for (const k of d.doors ?? []) if (ship.isInterior(String(k))) ship.doors.add(String(k));
+    for (const k of d.airlockDoors ?? []) if (ship.isInterior(String(k)) || ship.hull.has(String(k))) ship.airlockDoors.add(String(k));
+    for (const k of d.sealedRooms ?? []) ship.sealedRooms.add(String(k));
+    for (const k of d.ventOpen ?? []) ship.ventOpen.add(String(k));
+    for (const [a, v] of d.electroTarget ?? []) ship.electroTarget.set(String(a), Number(v));
     const used = new Set<string>();
     for (const rec of (d.machines ?? []) as unknown[][]) {
       const [anchor, type, dir, state] = rec as [string, string, number?, MachineState?];
@@ -515,9 +608,13 @@ export class Ship {
         corpses: Array.isArray(d.corpses) ? d.corpses : [],
         jobs: Array.isArray(d.jobs) ? d.jobs : [],
         lockers: d.lockers && typeof d.lockers === 'object' ? d.lockers : {},
+        director: loadDirector(d.director),
         contamination: d.contamination ?? {},
         stats: d.stats ?? { buried: 0, jettisoned: 0 },
         log: Array.isArray(d.log) ? d.log : [],
+        fire: d.fire && typeof d.fire === 'object' ? d.fire : {},
+        scorch: d.scorch && typeof d.scorch === 'object' ? d.scorch : {},
+        scenario: loadScenario(d.scenario),
       };
     }
     ship.touch();
@@ -539,6 +636,8 @@ export class Ship {
   clear(): void {
     this.floor.clear();
     this.hull.clear();
+    this.airlockDoors.clear();
+    this.electroTarget.clear();
     this.condition.clear();
     this.culture.clear();
     this.orders.clear();

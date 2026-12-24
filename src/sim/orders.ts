@@ -5,18 +5,18 @@
 import { cellKey, EDGE_INDICES, edgeCells, neighbor, parseCell } from './grid';
 import type { Ship } from './ship';
 
-export type OrderWhat = 'floor' | 'wall' | 'door' | 'cable' | 'pipe' | 'co2pipe' | 'machine' | 'hull';
+export type OrderWhat = 'floor' | 'wall' | 'door' | 'cable' | 'pipe' | 'co2pipe' | 'machine' | 'hull' | 'airlockDoor';
 /** build = make it, decon = take it down */
 export type OrderMode = 'build' | 'decon';
 /** key: a triangle for floor, cable and pipe; an edge for wall and door; the anchor triangle for a machine */
 export interface Order { mode: OrderMode; what: OrderWhat; key: string }
 
 /** Work in real seconds at construction level 0 */
-export const ORDER_WORK_S: Record<OrderWhat, number> = { floor: 1, wall: 1, door: 2, cable: 1, pipe: 1, co2pipe: 1, machine: 3, hull: 2 };
+export const ORDER_WORK_S: Record<OrderWhat, number> = { floor: 1, wall: 1, door: 2, cable: 1, pipe: 1, co2pipe: 1, machine: 3, hull: 2, airlockDoor: 2 };
 /** Extra work per outer edge that a floor order plates (or unplates) (SM6 phase 2) */
 export const HULL_WORK_S = 1;
-export const ORDER_NAMES: Record<OrderWhat, string> = { floor: 'floor', wall: 'wall', door: 'door', cable: 'cable', pipe: 'O2 pipe', co2pipe: 'CO2 pipe', machine: 'machine', hull: 'hull plating' };
-export const ORDER_WHATS: OrderWhat[] = ['floor', 'wall', 'door', 'cable', 'pipe', 'co2pipe', 'machine', 'hull'];
+export const ORDER_NAMES: Record<OrderWhat, string> = { floor: 'floor', wall: 'wall', door: 'door', cable: 'cable', pipe: 'O2 pipe', co2pipe: 'CO2 pipe', machine: 'machine', hull: 'hull plating', airlockDoor: 'airlock door' };
+export const ORDER_WHATS: OrderWhat[] = ['floor', 'wall', 'door', 'cable', 'pipe', 'co2pipe', 'machine', 'hull', 'airlockDoor'];
 const ORDER_MODES: OrderMode[] = ['build', 'decon'];
 
 export function orderId(o: Order): string {
@@ -34,6 +34,7 @@ export function isBuilt(ship: Ship, o: Order): boolean {
     case 'co2pipe': return ship.co2Pipes.has(o.key);
     case 'machine': return ship.machines.has(o.key);
     case 'hull': return ship.hull.has(o.key);
+    case 'airlockDoor': return ship.airlockDoors.has(o.key);
   }
 }
 
@@ -43,7 +44,7 @@ export function isBuilt(ship: Ship, o: Order): boolean {
  * next to it, so these orders wait until there is floor to work from.
  */
 export function orderStand(ship: Ship, o: Order): string | null {
-  if (o.what === 'wall' || o.what === 'door' || o.what === 'hull') {
+  if (o.what === 'wall' || o.what === 'door' || o.what === 'hull' || o.what === 'airlockDoor') {
     const [a, b] = edgeCells(o.key);
     const ka = cellKey(...a);
     const kb = cellKey(...b);
@@ -67,6 +68,7 @@ export function orderProblem(ship: Ship, o: Order): string | null {
   if (o.mode === 'build' && built) return `The ${ORDER_NAMES[o.what]} is already there.`;
   if (o.mode === 'decon' && !built) return `There is no ${ORDER_NAMES[o.what]} to take down.`;
   if (o.mode === 'build' && o.what === 'hull' && ship.edgeKind(o.key) !== 'hull') return 'Plating goes on the outer hull only.';
+  if (o.mode === 'build' && o.what === 'airlockDoor' && !ship.airlockAllowed(o.key)) return 'An airlock door needs an interior edge or a plated hull edge, with no machine on it.';
   // Cables and pipes need floor, built or planned. Walls and doors wait for a built side (see orderStand).
   if (o.mode === 'build' && (o.what === 'cable' || o.what === 'pipe' || o.what === 'co2pipe')) {
     const floorHere = ship.floor.has(o.key) || ship.orders.has(orderId({ mode: 'build', what: 'floor', key: o.key }));
@@ -89,6 +91,7 @@ export function applyOrder(ship: Ship, o: Order): boolean {
     case 'co2pipe': return ship.setCo2Pipe(o.key, on);
     case 'machine': return on ? false : ship.removeMachineAt(o.key); // machines are built from the build queue
     case 'hull': return ship.setPlate(o.key, on);
+    case 'airlockDoor': return ship.setAirlockDoor(o.key, on);
   }
 }
 

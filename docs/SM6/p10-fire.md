@@ -229,3 +229,14 @@ For each burning triangle `k` with intensity `I`, in room `r` with O₂ level `o
 - Sealing doors is a room command, not a per-door command. It fits the vision's "seal the bulkheads".
 - The emergency vent is a machine you build, not a free action, so venting is a prepared choice.
 - Burning tanks burst at condition 0, the dramatic case. It is rare, because tanks are rarely in fire rooms.
+
+## 11. As built
+
+- Sim: `src/sim/fire.ts` (growth, starvation, spread through open edges only, O2 use, machine damage, tank burst, crew burns, scorch fade). Wired into `stepSim` before the vacuum/culture step.
+- Crew: firefighters take extinguish jobs and walk to a cell in reach (they do not need a path to the burning anchor). Crew flee fire above `FIRE_AVOID_I`.
+- Events: fire from day 5; cable cut may ignite the first cut triangle if room O2 ≥ 14. Debug "fire" starts on a machine, not at the pointer (deviation from §4.1).
+- Interface: room "Fire" row, Seal/Unseal doors button, emergency vent command in the command bar (two clicks with crew inside), flames and scorch on the map, red bars on sealed doors, fire icon "F".
+- Tests: `tests/fire.test.ts` (8 tests covering §9 checks 1, 2, 4, 5, 6, 7 and the vent placement rule).
+- Save: version 19. Older save-version tests updated to 19.
+- Balance run (20 seeds per difficulty, events on, which include fire): see [balance-log.md](balance-log.md).
+- Not yet done: visual check of the flames in the browser (the flame drawing has been checked in code only).

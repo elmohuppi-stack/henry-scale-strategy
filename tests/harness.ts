@@ -6,6 +6,7 @@ import { createSim, DT, grabChunkAt, stepSim, type Report, type SimState } from 
 import { seeded } from '../src/sim/rng';
 import { isAlive, type CrewMember } from '../src/sim/crew';
 import type { Ship } from '../src/sim/ship';
+import type { Difficulty } from '../src/sim/events';
 
 export const HARNESS_DAYS_DEFAULT = 30;
 /** How often the harness samples the stocks, in sim seconds (one game hour) */
@@ -18,6 +19,9 @@ export interface RunOptions {
   ship?: Ship;
   days?: number;
   seed?: number;
+  /** Turns the event director on (SM6 phase 9); off by default */
+  events?: boolean;
+  difficulty?: Difficulty;
 }
 
 export interface RunStats {
@@ -28,7 +32,7 @@ export interface RunStats {
   minFood: number;
   minAvgO2: number;
   maxAvgCO2: number;
-  /** Game hours (samples) with supply below demand */
+  /** Game hours (samples) in which the grid sheds load: demand above supply, before shedding (SM6 phase 12) */
   brownoutHours: number;
   /** Filled by the event director (later phase) */
   events: Record<string, number>;
@@ -51,6 +55,8 @@ export function runShip(o: RunOptions = {}): RunStats {
   const ship = o.ship ?? createDefaultShip();
   const days = o.days ?? HARNESS_DAYS_DEFAULT;
   const sim = createSim(ship, seeded(o.seed ?? 1));
+  if (o.events) sim.director.enabled = true;
+  if (o.difficulty) sim.director.difficulty = o.difficulty;
   const stats: RunStats = {
     daysRun: 0, deaths: [], minO2Stored: Infinity, minWater: Infinity, minFood: Infinity,
     minAvgO2: Infinity, maxAvgCO2: -Infinity, brownoutHours: 0, events: {}, log: [],
@@ -73,9 +79,10 @@ export function runShip(o: RunOptions = {}): RunStats {
       stats.minFood = Math.min(stats.minFood, rep.food);
       stats.minAvgO2 = Math.min(stats.minAvgO2, rep.avgO2);
       stats.maxAvgCO2 = Math.max(stats.maxAvgCO2, rep.avgCO2);
-      if (rep.supplyMW < rep.demandMW) stats.brownoutHours += 1;
+      if (rep.shedMW > 0) stats.brownoutHours += 1; // the grid sheds load this hour (SM6 phase 12 metric)
     }
   }
+  for (const h of sim.director.history) stats.events[h.id] = (stats.events[h.id] ?? 0) + 1;
   stats.log = sim.log.map((e) => `${e.sev}: ${e.text}`);
   stats.daysRun = Math.round(sim.time / DAY_SECONDS); // rounded: the clock sums 0.1 s steps and can fall just short
   return stats;

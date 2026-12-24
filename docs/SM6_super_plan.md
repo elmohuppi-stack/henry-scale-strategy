@@ -1,6 +1,6 @@
 # SM6: Super Milestone 6, the playable ship
 
-Status: plan only. Nothing implemented yet. Not necessarily the next milestone; this is the plan of action for when it is.
+Status: the simulation of phases 0 to 9 is built (see [SM6/README.md](SM6/README.md) for each phase's status and deviations). The UI for phases 5 to 9 and phases 10 to 12 are not built yet. The plan of action is otherwise unchanged.
 
 Sources:
 - M6 in `04-implementation-plan.md`.

@@ -223,3 +223,15 @@ While a corpse's room is in vacuum (`< VACUUM_KPA`):
 - Unsuited crew may always **escape** through a pressure-closed door, at the cost of a gulp. Trapping them behind their own bulkheads would feel unfair.
 - Suffocation becomes per-second, so vacuum and bad air are tuned in the same (real-time) way.
 - Rescue goes to the sickbay when the victim is hurt, otherwise to the nearest safe room.
+
+## As built (phases 5 and 6, sim only)
+
+Built in the simulation: decompression in vacuum and low pressure, suffocation in bad air, the path rules in `canStep` (unsuited crew may not enter unsafe air; a pressure-closed door is passed by suited crew both ways and by anyone escaping from unsafe air), fleeing from unsafe air, door gulps applied to the air, and rescue jobs.
+
+Rescue: an unconscious person in unsafe or bad air, or injured with a med bed on the ship, gets a rescue job. The rescuer walks to them (1 s pick-up), carries them at `RESCUE_CARRY_SPEED` (0.6), and puts them down (1 s) at a med bed (if hurt or decompressed) or a breathable square outside unsafe air. The carried person moves with the rescuer; if the rescuer falls unconscious the person is put down and the job goes back to the first stage.
+
+Balance as built (`constants.ts`): `DECOMP_PER_S` 0.125 and `SUFFOCATION_PER_S` 0.08 per sim second. A full decompression is fatal in 8 sim s (about 3 game hours; a game hour is 2.5 sim s). A full suffocation is fatal in 12.5 sim s (about 5 game hours). The design text says "about one game hour". The as-built rate is slower; see [balance-log.md](balance-log.md).
+
+Built later: the drop rule (`clearOfUnsafe`, 3 squares), the rescue log entries ("Rescue", "Rescued"), the rescue badge and the decompression ring. The suit panel is in phase 6.
+
+Idle crew: after a failed job or order search, a crew member waits `SEARCH_RETRY_S` (3 sim s) before searching again. Needs and sleep are still checked every step.

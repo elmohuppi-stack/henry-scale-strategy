@@ -228,7 +228,7 @@ describe('save format 7', () => {
     expect(s.placeMachine(K(2, 0, 0), 'o2auslass')).toBe(true);
     s.setCableBroken(K(3, 0, 1), true);
     const data = JSON.parse(JSON.stringify(s.toJSON())) as ShipData;
-    expect(data.version).toBe(15);
+    expect(data.version).toBe(20);
     const back = Ship.fromJSON(data);
     expect(back.machineAt(K(2, 0, 0))?.type).toBe('o2auslass');
     expect(back.brokenCables.has(K(3, 0, 1))).toBe(true);

@@ -23,6 +23,8 @@ export type AirSetIssue = (m: MachineInst, level: AirIssueLevel, reason: string)
 
 /** The part of the simulation state that holds air. SimState satisfies it. */
 export interface AirState {
+  /** Fire intensity per burning triangle (SM6 phase 10); absent: no fire */
+  fire?: Record<string, number>;
   /** O2 amount per room (keyed by the room's anchor) */
   o2: Record<string, number>;
   /** CO2 amount per room */
@@ -35,6 +37,8 @@ export interface AirState {
   tankGas?: Record<string, Gas>;
   /** Hysteresis state per vent (keyed by the vent's anchor): true while it is moving gas */
   ventOn: Record<string, boolean>;
+  /** Airlock doors that are open now (SM6 phase 7); set by the airlock step */
+  airlockOpen?: Set<string>;
   water: number;
 }
 
@@ -53,7 +57,7 @@ export const TANK_OF: Record<Gas, string> = { o2: 'o2tank', co2: 'co2tank' };
 export const PUMP = 'luftpumpe';
 export const TERMINAL = 'terminal';
 /** Machine types on each gas's pipe network (the pump is on both) */
-export const O2_NET_TYPES = new Set([O2_INJECT, O2_EXTRACT, TANK_OF.o2, PUMP, TERMINAL]);
+export const O2_NET_TYPES = new Set([O2_INJECT, O2_EXTRACT, TANK_OF.o2, PUMP, TERMINAL, 'elektrolyse']);
 export const CO2_NET_TYPES = new Set([CO2_INJECT, CO2_EXTRACT, TANK_OF.co2, PUMP, TERMINAL]);
 
 const STANDARD: Record<Gas, number> = { o2: O2_STANDARD, co2: CO2_STANDARD };
@@ -209,6 +213,13 @@ export function closedDoorSet(doorRooms: [string, string, string][], sim: AirSta
   const rooms = roomsByAnchor(ship);
   const closed = new Set<string>();
   for (const [edge, a, b] of doorRooms) {
+    if (ship.airlockDoors.has(edge)) {
+      // Airlock doors are shut by their cycle, not by the pressure difference
+      if (!sim.airlockOpen?.has(edge)) closed.add(edge);
+      continue;
+    }
+    // Sealed rooms (SM6 phase 10): their doors stay closed
+    if (ship.sealedRooms.has(a) || ship.sealedRooms.has(b)) { closed.add(edge); continue; }
     const ra = rooms.get(a), rb = rooms.get(b);
     if (!ra || !rb) continue;
     const pa = levelOf(sim, 'o2', a, ra.cells.length) + levelOf(sim, 'co2', a, ra.cells.length);
@@ -282,7 +293,22 @@ export function stepAir(
   // ---------- System Terminals: seal breached rooms against injection; warn when missing or offline ----------
   const notes: string[] = [];
   const exposure = exposureOf(ship, breaches);
+  // An open, working emergency vent counts as one open outer edge of its room (SM6 phase 10)
+  for (const v of ship.ventOpen) {
+    if (ship.machines.get(v) !== 'notventil' || !powered.has(v) || ship.conditionOf(v) <= 0) continue;
+    const vroom = ship.roomAt(v);
+    if (!vroom) continue;
+    const ex = exposure.get(vroom.anchor) ?? { breaches: 0, open: 0 };
+    ex.open += 1;
+    exposure.set(vroom.anchor, ex);
+  }
   const breached = new Set(exposure.keys());
+  // Burning rooms are sealed against O2 injection too, like breached rooms (SM6 phase 10)
+  const breachedO2 = new Set(breached);
+  for (const k of Object.keys(sim.fire ?? {})) {
+    const fr = ship.roomAt(k);
+    if (fr) breachedO2.add(fr.anchor);
+  }
   const working = new Map<Gas, Set<number>>();
   for (const gas of ['o2', 'co2'] as Gas[]) {
     const t = terminalsOn(machines, nets[gas], powered);
@@ -299,7 +325,7 @@ export function stepAir(
 
   // ---------- Vents and tanks, network by network ----------
   for (const gas of ['o2', 'co2'] as Gas[]) {
-    moveOnNetwork(ship, sim, machines, nets[gas], gas, powered, setIssue, breached, working.get(gas)!);
+    moveOnNetwork(ship, sim, machines, nets[gas], gas, powered, setIssue, gas === 'o2' ? breachedO2 : breached, working.get(gas)!);
   }
 
   const rooms = roomsByAnchor(ship);
@@ -410,7 +436,7 @@ function moveOnNetwork(
     // A working System Terminal seals a breached room against injection; the gas stays in the tanks
     if (isInject && breached.has(room.anchor) && working.has(g)) {
       sim.ventOn[m.anchor] = false;
-      setIssue(m, 'warn', 'Room sealed by System Terminal (hull breach).');
+      setIssue(m, 'warn', 'Room sealed by System Terminal (hull breach or fire).');
       continue;
     }
     let next = on;
@@ -486,7 +512,7 @@ function moveOnNetwork(
 }
 
 /** Takes `amount` out of the tanks, each in proportion to what it holds. */
-function drainTanks(sim: AirState, tanks: MachineInst[], amount: number): void {
+export function drainTanks(sim: AirState, tanks: MachineInst[], amount: number): void {
   const total = tanks.reduce((s, t) => s + (sim.tanks[t.anchor] ?? 0), 0);
   if (total <= 0 || amount <= 0) return;
   for (const t of tanks) {

@@ -16,7 +16,7 @@ import { writeLog } from './log';
 /** Jobs that keep a machine going: they belong to a machine (or tank) and are removed when it is gone. */
 const UPKEEP_KINDS = ['maintain', 'fix', 'reseed'];
 /** Machines whose culture can die */
-const LIVING = ['algentank', 'hydro'];
+export const LIVING = ['algentank', 'hydro'];
 /** A breakdown of these is a danger, not a warning */
 const DANGER_TYPES = ['reaktor', 'kuehler', 'luftpumpe', 'terminal'];
 
@@ -50,6 +50,24 @@ export function addMaintenanceJobs(ship: Ship, jobs: Job[]): void {
       addJob(jobs, { kind: 'reseed', cell: m.anchor, to: null });
     }
   }
+}
+
+/**
+ * A crew member is asked (Maintain or Reseed button) to work on a machine. Adds the same job the sim adds by itself,
+ * unless one is already planned. Returns the reason it was refused, or null when it was queued.
+ */
+export function requestUpkeep(ship: Ship, jobs: Job[], anchor: string, kind: 'maintain' | 'reseed'): string | null {
+  const type = ship.machines.get(anchor);
+  if (!type) return 'There is no machine here.';
+  if (kind === 'maintain') {
+    if (jobs.some((j) => j.cell === anchor && (j.kind === 'maintain' || j.kind === 'fix'))) return 'Upkeep is already planned here.';
+    addJob(jobs, { kind: 'maintain', cell: anchor, to: null });
+    return null;
+  }
+  if (!LIVING.includes(type)) return 'Only algae tanks and hydroponic beds need reseeding.';
+  if (jobs.some((j) => j.cell === anchor && j.kind === 'reseed')) return 'A reseed is already planned here.';
+  addJob(jobs, { kind: 'reseed', cell: anchor, to: null });
+  return null;
 }
 
 /** Wear (step 10): machines that run lose condition; standby machines lose a share of it. */

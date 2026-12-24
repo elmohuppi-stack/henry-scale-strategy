@@ -19,6 +19,7 @@ export const ACTIONS: ActionDef[] = [
   { id: 'tool.wall', name: 'Draw wall', group: 'Tools', key: null },
   { id: 'tool.wall-remove', name: 'Remove wall', group: 'Tools', key: null },
   { id: 'tool.door', name: 'Place door', group: 'Tools', key: null },
+  { id: 'tool.airlock', name: 'Place airlock door', group: 'Tools', key: null },
   { id: 'tool.door-remove', name: 'Remove door', group: 'Tools', key: null },
   { id: 'tool.hull', name: 'Plate hull', group: 'Tools', key: null },
   { id: 'tool.hull-remove', name: 'Remove hull plating', group: 'Tools', key: null },

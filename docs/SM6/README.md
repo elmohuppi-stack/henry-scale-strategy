@@ -36,3 +36,29 @@ Section 10 lists the taste decisions I made without asking. Review those first.
 **Look:** the specs use the existing dark panel and cyan accent look. A different look (for example brass and hexagons) is a change to the tokens in the style guide §1, not to the specs.
 
 **Numbers:** every number is a named constant, so tuning means changing one line. Balance changes are recorded in `balance-log.md` (created in phase 12).
+
+## Status (as built)
+
+Status after the completion pass. "Sim" is the simulation and its tests; "UI" is the panels, tools and map marks. The spec's "As built" sections (p05 to p09) have the details and the deviations.
+
+| # | Sim | UI | Still open |
+|---|---|---|---|
+| 0 | done | done | nothing (the harness budget is 30 s in code, the spec asks 15 s; see balance-log) |
+| 1 | done | done | nothing (`logNext` is left out on purpose: log ids come from the newest entry) |
+| 2 | done | done | nothing (removing plating was a bug: the tool did not set the remove flag, and free lines on hull tools went to walls; both fixed and checked in the browser) |
+| 3 | done | done | nothing (broken and dead sprite looks, sparks, red and maintenance badges) |
+| 4 | done | done | nothing |
+| 5 | done | done | nothing |
+| 6 | done | done | nothing (refill from the O2 tanks, the refill action, the suit return before sleep, sheltering when no locker slot is free) |
+| 7 | done | done | the example ship has no airlock; the spec places that in phase 11 |
+| 8 | done | done | nothing ("Electrolyser → Recycling" checked in the browser) |
+| 9 | done | done | the fire event, which is phase 10 |
+| 10 | built and tested; the on-screen check of the flames is still to do | | fire, extinguishing, sealed doors, emergency vent |
+| 11 | built and tested; the on-screen check of the dialog and summary is still to do | | new-game dialog, run goal and summary, the hangar airlock, the suit locker, the example ship's vent |
+| 12 | partly built: explain chains, hints, balance script; balance tuning and the two playtests are open | | see [balance-log.md](balance-log.md) and [playtest-template.md](playtest-template.md) |
+
+**Checks:** typecheck clean, build passes, the full suite passes (bulk tests, then the 2 harness tests on their own). Browser checks this pass: hull plating removal (the crew removes it and the room loses air), the electrolyser in the build menu, the breach particles on a meteor event. The reactor glow sits under the left panel in the example view, so its flicker is checked by code and tests only.
+
+**Dev-only hook:** `window.__scale` (in `src/main.ts`, only when `import.meta.env.DEV`) exposes the ship, the sim, the tool setter, and screen positions for browser checks. It is not in the built game.
+
+**Decisions left for the user:** the director budgets (1/4 of spec), the electrolyser power (6 MW, priority 4), the suffocation rate, and the example ship's power budget (the reactor gives 120 MW; its machines draw more at full activity, so the grid sheds the lowest priorities, the suit locker among them; kept on purpose). See [balance-log.md](balance-log.md).

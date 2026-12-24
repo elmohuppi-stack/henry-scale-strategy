@@ -199,3 +199,15 @@ On the win screen, **"Keep playing"** sets `continued = true`, closes the summar
 - A loss is final for that run, so there is no reloading out of it inside the game. Saves are still separate files.
 - The example ship gets the full SM6 kit, so a new player sees every system.
 - "Free build" keeps today's way of playing available.
+
+## 11. As built
+
+- `src/sim/scenario.ts`: the survive and build modes, the win at the start of day 31, the loss when no crew is alive (checked first), stats (breaches sealed, fires out, lowest stocks, deaths). Saved in the roster as `scenario`; save version 20. Saves without one load as build mode.
+- `src/ui/newGame.ts`: the New game dialog (ship, goal, difficulty, seed, last choices remembered). The ship-picture on each option is not drawn: the option shows its name and a line of text.
+- `src/ui/summary.ts`: the win and loss summary (stats grid, lost crew, key moments). "Keep playing" continues the run; a loss locks the speed controls.
+- The resource bar shows "Day N / 30" with a goal bar in survive runs.
+- Example ship: a 3 × 3 hangar airlock (room K) cut from the hangar, with an inner airlock door to the hangar and an outer one on the hull, and the pump in it. The suit locker stands in the hangar, not in front of the inner door. The emergency vent stands against the hull in the laboratory. The airlock room has no vents of its own: the pump sets its pressure when it cycles.
+- The pump is not on the gas-network lists: the airlock cycle takes gas from the tanks directly (as the phase 7 notes say), so no pipe is needed.
+- Machine failures are logged when they start, and again at most once per game day while they last. Shedding warnings flickered and flooded the log before.
+- Tests: `tests/scenario.test.ts` (win, loss, tie, build mode, old saves, the example ship's airlock, locker, vent, and reachability). Locker tests power only the locker (see balance-log.md on the power budget).
+- Not yet done: the on-screen check of the dialog and summary.

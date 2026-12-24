@@ -199,3 +199,11 @@ The suit locker appears in the machine list after the System Terminal: "Suit loc
 - Suits refill from the O₂ network, not from a separate stock, so a suit trip costs the ship O₂.
 - 90 sim s of air. That is enough for a repair trip across the example ship, not for long work.
 - Crew keep a suit on while it is useful and return it when idle, rather than taking it off after every job.
+
+## As built (phase 6, sim only)
+
+Built: suits (90 sim s of air, `SUIT_AIR_S`), suit lockers (the `anzugspind` machine, one square, priority 2), donning and doffing as crew actions (2 s each), walking at 0.85 and working at 0.7 speed while suited, a return to a locker when the suit air falls below 25 % (`SUIT_RETURN_AT`) if a locker can be reached, and lockers saved in the roster (format 15).
+
+Deviations: the locker refills from the O2 of its own room, not from the O2 tanks of the network, and needs no pump (`SUIT_REFILL_PER_S` 18). Orders whose stand is in unsafe air count as work outside, so a crew member puts a suit on for them.
+
+Built later: the suit return before sleep (a locker within 30 squares, `SUIT_SLEEP_RANGE`); refill from the O2 tanks (the lockers and the worn suit, shared like the vents); the refill action at a locker with a free slot; sheltering in a safe room when low on air with no free slot. The suit sprite and the suit panel are built. Nothing is left in this phase.

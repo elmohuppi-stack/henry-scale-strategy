@@ -115,13 +115,21 @@ function limb(body: Body, id: string, digits: string[]): number {
 /** Physical traits: frail lowers moving, manipulation and breathing by 10 %; sturdy raises immunity by 20 %. */
 export const TRAIT_NAMES: Record<string, string> = { frail: 'Frail', sturdy: 'Sturdy' };
 
+/** Digit ids, built once: capacities() runs several times per crew member per step */
+const FINGERS: Record<'l' | 'r', string[]> = {
+  l: ['thumb', 'index', 'middle', 'ring', 'pinky'].map((n) => `${n}_l`),
+  r: ['thumb', 'index', 'middle', 'ring', 'pinky'].map((n) => `${n}_r`),
+};
+const TOES: Record<'l' | 'r', string[]> = {
+  l: ['bigtoe', 'secondtoe', 'thirdtoe', 'fourthtoe', 'littletoe'].map((n) => `${n}_l`),
+  r: ['bigtoe', 'secondtoe', 'thirdtoe', 'fourthtoe', 'littletoe'].map((n) => `${n}_r`),
+};
+
 export function capacities(body: Body, traits: string[] = []): Capacities {
   const e = (id: string): number => efficiency(body, id);
   const pair = (a: string, b: string): number => (e(a) + e(b)) / 2;
-  const fingers = (side: string): string[] => ['thumb', 'index', 'middle', 'ring', 'pinky'].map((n) => `${n}_${side}`);
-  const toes = (side: string): string[] => ['bigtoe', 'secondtoe', 'thirdtoe', 'fourthtoe', 'littletoe'].map((n) => `${n}_${side}`);
-  const arm = (side: 'l' | 'r'): number => limb(body, `hand_${side}`, fingers(side));
-  const leg = (side: 'l' | 'r'): number => limb(body, `foot_${side}`, toes(side));
+  const arm = (side: 'l' | 'r'): number => limb(body, `hand_${side}`, FINGERS[side]);
+  const leg = (side: 'l' | 'r'): number => limb(body, `foot_${side}`, TOES[side]);
   const spine = e('spine');
   const frail = traits.includes('frail') ? 0.9 : 1;
   return {

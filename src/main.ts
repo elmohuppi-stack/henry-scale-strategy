@@ -4,10 +4,11 @@
 
 import { createDefaultShip, defaultShipCenter } from './sim/defaultShip';
 import { exposureOf, levelAt } from './sim/air';
-import { cellKey, centroid, distToSegment, edgeCells, edgeWorld, FIELD_AREA_M2, nearestEdge, nearestLattice, parseCell, pointToCell, type Pt } from './sim/grid';
-import { recordChanges, type LogEntry } from './sim/log';
+import { cellKey, centroid, distToSegment, edgeCells, edgeWorld, FIELD_AREA_M2, nearestEdge, nearestLattice, parseCell, pointToCell, squareCenter, type Pt } from './sim/grid';
+import { recordChanges, type LogEntry, writeLog } from './sim/log';
 import { explain, roomFlags } from './sim/explain';
-import { CO2_SAFE_MAX, O2_TARGET_MIN, VACUUM_KPA } from './sim/constants';
+import { BROKEN_AT, CO2_SAFE_MAX, DAY_SECONDS, ELECTRO_FILL_TARGET, MAINTAIN_AT, O2_TARGET_MIN, SUIT_O2, SUIT_RETURN_AT, SUITS_PER_LOCKER, VACUUM_KPA } from './sim/constants';
+import { airlockRooms, beyond, cycleTo, freshAirlock, setAirlockHold, type AirlockRoom, sideEdge, type Side } from './sim/airlock';
 import { renderResourceBar, type ResItem, type Trend } from './ui/resourceBar';
 import { renderLog, type LogFilter } from './ui/logPanel';
 import { renderAlerts } from './ui/alerts';
@@ -16,7 +17,14 @@ import { MACHINE_STATES, MACHINES, machineCells } from './sim/machines';
 import { type MachineInst, type Room, Ship, type ShipData } from './sim/ship';
 import { BRUSH_SIZES, boundaryEdges, brushCells, type BrushSize, DEFAULT_OPTS, edgesToCells, SHAPE_GROUPS, SHAPES, type ShapeKind, type ShapeOpts, type ShapeTarget, shapeTarget } from './sim/shapes';
 import { breachRandom, createSim, cutRandomCable, DT, grabChunkAt, type Report, sealBreaches, type SimState, stateLabel, stepSim } from './sim/world';
-import { isAlive, type CrewMember } from './sim/crew';
+import { condition, isAlive, isSuited, type CrewMember } from './sim/crew';
+import { EVENT_IDS, EVENT_NAMES, type EventId, fireEvent, freshDirector } from './sim/events';
+import { freshScenario, GOAL_DAYS } from './sim/scenario';
+import { seeded } from './sim/rng';
+import { openNewGame, type NewGameChoice } from './ui/newGame';
+import { summaryHtml } from './ui/summary';
+import { Hints, type HintId } from './ui/hints';
+import { LIVING, requestUpkeep } from './sim/condition';
 import { addJob, breachCell, JOB_NAMES, WORK_S, SKILL_NAMES, SKILLS, skillLevel, type JobKind, xpForLevel, xpToNext } from './sim/jobs';
 import { capacities, efficiency, immunity, injured, injureRandomOuter, PARTS, pain } from './sim/body';
 import { type Camera, type CrewView, type Ghost, type Overlay, Renderer, type ViewMode } from './view/renderer';
@@ -27,7 +35,7 @@ import './style.css';
 
 type ToolId =
   | 'select' | 'floor' | 'floor-remove' | 'wall' | 'wall-remove' | 'door' | 'door-remove' | 'hull' | 'hull-remove'
-  | 'machine' | 'machine-remove' | 'cable' | 'pipe' | 'co2pipe' | 'cut' | 'repair' | 'grab';
+  | 'machine' | 'machine-remove' | 'cable' | 'pipe' | 'co2pipe' | 'cut' | 'repair' | 'grab' | 'airlock';
 interface Tool { id: ToolId; name: string; color: string; hint: string }
 
 const TOOLS: Tool[] = [
@@ -38,6 +46,7 @@ const TOOLS: Tool[] = [
   { id: 'wall-remove', name: 'Remove wall', color: '#ff8a6d', hint: 'Removes walls and doors on the edges of the shape below.' },
   { id: 'door', name: 'Place door', color: '#e0b13a', hint: 'Click an interior edge to place a door (replaces the wall).' },
   { id: 'door-remove', name: 'Remove door', color: '#ff8a6d', hint: 'Click a door to remove it. An open edge remains.' },
+  { id: 'airlock', name: 'Place airlock door', color: '#f0a04b', hint: 'Click an interior edge or a plated hull edge to make an airlock door. Click again to remove it. An airlock needs two airlock doors and a pressure pump in its room.' },
   { id: 'hull', name: 'Plate hull', color: '#a8b1ba', hint: 'Plate open edges of the outer hull. The crew does the work.' },
   { id: 'hull-remove', name: 'Remove hull plating', color: '#ff5d5d', hint: 'Open edges of the outer hull to space. The room behind them loses its air.' },
   { id: 'machine', name: 'Place machine', color: '#ffb86b', hint: 'Click to queue the machine selected below: the crew builds it. Green = fits, red = not possible.' },
@@ -130,7 +139,7 @@ function crewViews(): CrewView[] {
       const [cx, cy] = centroid(...parseCell(c.cell));
       dx = nx - cx; dy = ny - cy;
     }
-    return { id: c.id, x, y, dx, dy, moving: next !== undefined, state: c.state, carry: c.carrying ? c.carrying.kind : null };
+    return { id: c.id, x, y, dx, dy, moving: next !== undefined, state: c.state, carry: c.carrying ? c.carrying.kind : null, injured: injured(c.body), suited: isSuited(c), decompressing: condition(c, 'decompression') > 0, rescueWait: sim.jobs.some((j) => j.kind === 'rescue' && j.crewId === c.id && j.assignee === null), suitLow: c.suit !== null && c.suit.air < SUIT_RETURN_AT * SUIT_O2 };
   });
 }
 
@@ -175,6 +184,9 @@ interface Stroke {
 let stroke: Stroke | null = null;
 let flash: { text: string; until: number } | null = null;
 let dirty = true;
+/** The run summary has been shown for this result (SM6 phase 11) */
+let summaryShown = false;
+const hints = new Hints(document.getElementById('hint')!);
 
 const canvas = document.getElementById('view') as HTMLCanvasElement;
 const renderer = new Renderer(canvas);
@@ -259,7 +271,13 @@ function afterSimChange(): void {
   if (paused) lastReport = previewReport();
   refreshUi();
 }
+/** The run is lost: the speed controls are locked until a new game (SM6 phase 11). */
+function scenarioLost(): boolean {
+  return ship.crewState?.scenario?.result?.kind === 'lost';
+}
+
 function togglePause(): void {
+  if (scenarioLost()) { flashMsg('The crew is gone. Start a new game.'); return; }
   paused = !paused;
   lastTick = performance.now();
   reportRev = -1;
@@ -489,6 +507,31 @@ function cycleMachine(anchor: string): void {
 }
 
 /** Command bar under the map: shown while a machine is selected. */
+/** The emergency vent's command (SM6 phase 10): with crew inside the first click asks for a second one. */
+let ventArmed: { anchor: string; at: number } | null = null;
+function crewInside(anchor: string): number {
+  const room = ship.roomAt(anchor);
+  if (!room) return 0;
+  return sim.crew.filter((c) => c.state !== 'dead' && room.cells.includes(c.cell)).length;
+}
+function ventButton(anchor: string): string {
+  if (ship.ventOpen.has(anchor)) return '<button data-cmd="vent" class="danger">Close vent</button>';
+  const working = (lastReport?.powered.has(anchor) ?? false) && ship.conditionOf(anchor) > 0;
+  if (!working) return '<button data-cmd="vent" disabled title="The vent needs power and must not be broken.">Vent room</button>';
+  const inside = crewInside(anchor);
+  const armed = ventArmed?.anchor === anchor && sim.time - ventArmed.at <= 3;
+  const label = inside > 0 && armed ? `${inside} crew inside. Click again to vent.` : 'Vent room';
+  return `<button data-cmd="vent" class="danger">${label}</button>`;
+}
+function toggleVent(anchor: string): void {
+  if (ship.ventOpen.has(anchor)) { ship.setVent(anchor, false); ventArmed = null; return; }
+  const inside = crewInside(anchor);
+  const armed = ventArmed?.anchor === anchor && sim.time - ventArmed.at <= 3;
+  if (inside > 0 && !armed) { ventArmed = { anchor, at: sim.time }; return; }
+  ventArmed = null;
+  ship.setVent(anchor, true);
+}
+
 function renderCommandBar(): void {
   const bar = $('command-bar');
   const m = selectedMachine ? ship.machineAt(selectedMachine) : undefined;
@@ -500,7 +543,8 @@ function renderCommandBar(): void {
     <button data-cmd="rotate">Rotate</button>
     <button data-cmd="state">State</button>
     <button data-cmd="decon">Deconstruct</button>
-    ${planned ? '<button data-cmd="cancel-relocate">Cancel relocation</button>' : ''}`;
+    ${planned ? '<button data-cmd="cancel-relocate">Cancel relocation</button>' : ''}
+    ${m.type === 'notventil' ? ventButton(m.anchor) : ''}`;
 }
 $('command-bar').addEventListener('click', (e) => {
   const b = (e.target as HTMLElement).closest<HTMLElement>('[data-cmd]');
@@ -513,6 +557,7 @@ $('command-bar').addEventListener('click', (e) => {
     case 'state': cycleMachine(a); break;
     case 'decon': deconstructMachine(a); commit(before); break;
     case 'cancel-relocate': cancelRelocations(a); commit(before); break;
+    case 'vent': toggleVent(a); commit(before); break;
   }
   refreshUi();
 });
@@ -585,6 +630,15 @@ function flashMsg(text: string): void {
 function cellAt(p: Pt): string {
   return cellKey(...pointToCell(p[0], p[1]));
 }
+/** The room whose map icon is under p (SM6 phase 1), or null. Icons sit just below the room's anchor square's centre. */
+function roomIconAt(p: Pt): Room | null {
+  for (const anchor of roomFlagCache.keys()) {
+    const [x, y] = squareCenter(anchor);
+    if (Math.hypot(p[0] - x, p[1] - (y + 0.3)) < 0.5) return ship.roomAt(anchor) ?? null;
+  }
+  return null;
+}
+
 function roomAtPoint(p: Pt | null): Room | null {
   if (!p) return null;
   return ship.roomAt(cellAt(p)) ?? null;
@@ -666,11 +720,33 @@ canvas.addEventListener('pointerdown', (e) => {
       refreshUi();
       return;
     }
+    const iconRoom = roomIconAt(p);
+    if (iconRoom) {
+      selectedCell = iconRoom.anchor;
+      selectedCrew = null;
+      selectedMachine = null;
+      refreshUi();
+      return;
+    }
     const room = roomAtPoint(p);
     selectedCell = room ? cellAt(p) : null;
     selectedCrew = null;
     selectedMachine = ship.machineAt(cellAt(p))?.anchor ?? null;
     refreshUi();
+    return;
+  }
+  if (tool === 'airlock') {
+    // An airlock door is a crew order (SM6 phase 7); with no crew left it is made at once by construct
+    const edge = nearestEdge(p[0], p[1]);
+    const on = !ship.airlockDoors.has(edge);
+    if (on && !ship.airlockAllowed(edge)) flashMsg('An airlock door needs an interior edge or a plated hull edge, with no machine on it.');
+    else {
+      const before = ship.toJSON();
+      const rev = ship.revision;
+      construct(on ? 'build' : 'decon', 'airlockDoor', edge);
+      if (ship.revision !== rev) commit(before);
+    }
+    dirty = true;
     return;
   }
   if (tool === 'machine' || tool === 'machine-remove') {
@@ -701,7 +777,7 @@ canvas.addEventListener('pointerdown', (e) => {
     const edge = nearestBreach(p);
     if (edge) { queueBreachRepair(edge); return; }
   }
-  const remove = tool === 'floor-remove' || tool === 'wall-remove' || tool === 'repair' || e.shiftKey;
+  const remove = tool === 'floor-remove' || tool === 'wall-remove' || tool === 'hull-remove' || tool === 'repair' || e.shiftKey;
   stroke = {
     tool,
     shape: isShapeTool() ? shape : null,
@@ -744,7 +820,9 @@ function endPointer(): void {
   const st = stroke;
   stroke = null;
   if (st.shape === 'free') {
-    applyWalls([...st.edges], st.remove);
+    // A hull tool drawn as a line plates or strips hull edges, not walls (SM6 phase 2)
+    if (st.tool === 'hull' || st.tool === 'hull-remove') applyHull([...st.edges], st.remove);
+    else applyWalls([...st.edges], st.remove);
   } else if (st.shape && st.shape !== 'brush') {
     let target = shapeTarget(st.shape, st.start, st.cur, opts);
     // A single click on a line places one edge
@@ -919,7 +997,7 @@ function toggleHelp(): void { $('help').hidden = !$('help').hidden; }
 
 renderKeySettings();
 const TOOL_GROUPS: [string, ToolId[]][] = [
-  ['Structure', ['floor', 'floor-remove', 'wall', 'wall-remove', 'door', 'door-remove', 'hull', 'hull-remove']],
+  ['Structure', ['floor', 'floor-remove', 'wall', 'wall-remove', 'door', 'door-remove', 'airlock', 'hull', 'hull-remove']],
   ['Machines', ['machine', 'machine-remove']],
   ['Networks', ['cable', 'pipe', 'co2pipe']],
   ['Tools', ['select', 'repair', 'grab', 'cut']],
@@ -989,7 +1067,126 @@ machineSelect.onchange = () => { machineId = machineSelect.value; refreshUi(); }
 
 $('undo').onclick = undo;
 $('redo').onclick = redo;
-$('new').onclick = () => { if (ship.floor.size === 0 || confirm('Start with an empty ship? (Undo is possible.)')) replaceShip(new Ship()); };
+/** A copy of a ship with no crew, plans or orders: a new game on the same build (SM6 phase 11). */
+function copyWithoutCrew(s: Ship): Ship {
+  const c = Ship.fromJSON(s.toJSON());
+  c.crewState = null;
+  c.orders.clear();
+  return c;
+}
+
+/**
+ * Starts a new game (SM6 phase 11, spec §4.1): builds the ship, a new crew on the seed, and the director and scenario.
+ * Undo and redo are cleared: the new game cannot be undone into the old one.
+ */
+function startNewGame(c: NewGameChoice): void {
+  ship = c.ship === 'example' ? createDefaultShip() : c.ship === 'current' ? copyWithoutCrew(ship) : new Ship();
+  const rng = seeded(c.seed);
+  sim = createSim(ship, rng); // creates the new crew on the bunks
+  const roster = ship.crewState!;
+  roster.director = freshDirector(c.difficulty, c.mode === 'survive');
+  roster.scenario = freshScenario(c.mode, c.seed, c.difficulty);
+  sim = createSim(ship, rng); // the director and scenario are now on the roster
+  writeLog(sim, {
+    cat: 'system', sev: 'info', title: 'New game',
+    text: c.mode === 'survive' ? `Survive ${GOAL_DAYS} days on ${c.difficulty}. Seed ${c.seed}.` : `Free build. Seed ${c.seed}.`,
+  });
+  undoStack.length = 0;
+  redoStack.length = 0;
+  resetAlerts();
+  reportRev = -1;
+  selectedCell = null;
+  summaryShown = false;
+  paused = true;
+  speedIdx = 0;
+  store();
+  refreshUi();
+  centerShip();
+}
+
+$('new').onclick = () => openNewGame($('modal'), ship.floor.size > 0, startNewGame, () => {});
+
+/** Shows the summary once a run has a result (SM6 phase 11). A won run that continued is not shown again. */
+function checkResult(): void {
+  const s = ship.crewState?.scenario;
+  if (!s?.result || summaryShown || (s.result.kind === 'won' && s.continued)) return;
+  summaryShown = true;
+  paused = true;
+  reportRev = -1;
+  refreshUi();
+  showSummary();
+}
+
+/** The first-time hints whose mechanic is on the ship now (SM6 phase 12, spec §4.2). */
+function hintChecks(now: number): void {
+  const rep = lastReport;
+  if (!rep) return;
+  const ids: HintId[] = [];
+  const s = ship.crewState?.scenario;
+  if (!paused && s?.mode === 'survive' && !s.result) ids.push('start');
+  if (sim.breaches.length) ids.push('breach');
+  if (rep.vacuum.length) ids.push('vacuum');
+  if (Object.keys(sim.fire).length) ids.push('fire');
+  if (ship.machineList().some((m) => ship.conditionOf(m.anchor) <= BROKEN_AT)) ids.push('broken');
+  if ([...rep.issues.values()].some((i) => i.text.includes('shed because the power is short'))) ids.push('power');
+  if (sim.director.history.some((h) => h.id === 'dieoff')) ids.push('dieoff');
+  const lockers = ship.machineList().filter((m) => m.type === 'anzugspind');
+  if (lockers.length && lockers.every((m) => (sim.lockers[m.anchor]?.length ?? 0) === 0)) ids.push('suit');
+  hints.trigger(ids, now);
+  hints.tick(now);
+}
+
+function closeModal(): void {
+  const m = $('modal');
+  m.hidden = true;
+  m.innerHTML = '';
+  m.onclick = null;
+}
+
+function showSummary(): void {
+  const s = ship.crewState!.scenario!;
+  const m = $('modal');
+  m.hidden = false;
+  m.innerHTML = summaryHtml({
+    scenario: s,
+    crewAlive: sim.crew.filter(isAlive).length,
+    crewTotal: sim.crew.length,
+    events: sim.director.history.length,
+    log: sim.log,
+    time: (t) => formatTime(t).full,
+  });
+  m.onclick = (e: MouseEvent) => {
+    const t = e.target as HTMLElement;
+    if (t.closest('[data-keep]')) {
+      s.continued = true;
+      store();
+      closeModal();
+      flashMsg('Keep playing: the goal is reached, the events go on.');
+      refreshUi();
+    } else if (t.closest('[data-look]')) {
+      closeModal();
+    } else if (t.closest('[data-newgame]')) {
+      openNewGame(m, ship.floor.size > 0, startNewGame, () => {});
+    }
+  };
+}
+
+/** The day text of the resource bar: the goal in survive runs (SM6 phase 11). */
+function dayLabel(): string {
+  const s = ship.crewState?.scenario;
+  const day = Math.floor(sim.time / DAY_SECONDS) + 1;
+  if (!s || s.mode !== 'survive') return formatTime(sim.time).full;
+  if (s.result?.kind === 'won') return `Day ${day} · goal reached ✓`;
+  if (s.result) return `Day ${day} · lost`;
+  return `Day ${day} / ${s.goalDays}`;
+}
+
+/** The share of the goal reached in a running survive run (null in build mode). */
+function goalProgress(): number | undefined {
+  const s = ship.crewState?.scenario;
+  if (!s || s.mode !== 'survive') return undefined;
+  return Math.min(1, sim.time / DAY_SECONDS / s.goalDays);
+}
 $('example').onclick = () => { replaceShip(createDefaultShip()); centerShip(); };
 $('export').onclick = () => {
   const blob = new Blob([JSON.stringify(ship.toJSON(), null, 1)], { type: 'application/json' });
@@ -1068,6 +1265,7 @@ function refreshUi(): void {
   machineSelect.disabled = tool !== 'machine';
   document.querySelectorAll<HTMLButtonElement>('[data-speed]').forEach((b) => {
     const v = b.dataset.speed!;
+    b.disabled = scenarioLost();
     b.classList.toggle('on', v === 'pause' ? paused : !paused && Number(v) === SPEEDS[speedIdx]);
     b.title = v === 'pause' ? `Pause (${keyLabel(keyMap.pause)})` : `Speed ${v}× (${keyLabel(keyMap[`speed${v}`])})`;
   });
@@ -1106,6 +1304,7 @@ function simHtml(): string {
       <tr><td>Biomass</td><td>${r.biomass.toFixed(0)}</td></tr>
       <tr><td>Food</td><td>${r.food.toFixed(0)} · ${days(r.foodDays)}</td></tr>
       <tr><td>Ice chunks in reach</td><td>${r.chunks}</td></tr>
+      <tr><td>Random events</td><td>${sim.director.enabled ? 'on' : 'off'}${sim.director.active.length ? ' · ' + sim.director.active.length + ' running' : ''}</td></tr>
       <tr><td>Jobs</td><td>${r.openJobs} open · ${r.buried} buried · ${r.jettisoned} jettisoned</td></tr>
       ${r.contaminated ? `<tr><td>Contamination</td><td>${r.contaminated} triangle(s)</td></tr>` : ''}
     </table>${crewRows || corpseRows ? `<table class="crew"><tr><td><b>Name</b></td><td><b>State</b></td><td><b>Food · water · rest</b></td><td><b>Conditions</b></td></tr>${crewRows}${corpseRows}</table>` : ''}${shown}${more}`;
@@ -1194,12 +1393,17 @@ function crewTabHtml(c: CrewMember): string {
     ? c.conditions.map((x) => `<tr><td>${CONDITION_NAMES[x.id] ?? x.id}</td><td>${pct(x.severity)}</td></tr>`).join('')
     : '<tr><td colspan="2">none</td></tr>';
   const room = ship.roomAt(c.cell)?.type ?? '—';
-  return `${bar('Food', c.food)}${bar('Water', c.water)}${bar('Rest', c.rest)}
+  const suitFrac = c.suit ? Math.min(1, c.suit.air / SUIT_O2) : 0;
+  const suitBar = c.suit
+    ? `<div class="bar"><span>Suit air</span><div class="track"><i style="width:${Math.round(suitFrac * 100)}%;background:${c.suit.air < SUIT_RETURN_AT * SUIT_O2 ? '#ffb86b' : '#7fd6ff'}"></i></div><b>${pct(suitFrac)}</b></div>`
+    : '';
+  return `${bar('Food', c.food)}${bar('Water', c.water)}${bar('Rest', c.rest)}${suitBar}
     <h3>Now</h3>
     <table>
       <tr><td>Doing</td><td>${describeAction(c)}</td></tr>
       <tr><td>Room</td><td>${room}</td></tr>
       <tr><td>Bunk</td><td>${c.bunk ? 'yes' : 'none'}</td></tr>
+      <tr><td>Wearing</td><td>${c.suit ? 'EVA suit' : 'nothing'}</td></tr>
     </table>
     <h3>Conditions</h3>
     <table>${conds}</table>`;
@@ -1221,6 +1425,17 @@ function renderCrewPanel(): void {
 }
 
 /** Hull and pressure rows of the room panel (SM6 phase 2). */
+/** Airlock info (SM6 phase 7): the cycle state, the captain's cycle buttons and the hold toggle. */
+function airlockHtml(ar: AirlockRoom): string {
+  const st = sim.airlocks[ar.room.anchor] ?? freshAirlock();
+  const sideName = (s: Side): string => beyond(ship, ar.room, sideEdge(ar, s))?.type ?? 'space';
+  const phase: Record<string, string> = { idle: 'idle', pumping: 'pumping', open: 'door open', closing: 'closing' };
+  const pump = ar.pumps.length ? '' : '<div class="warn">⚠ No pressure pump: the airlock cannot cycle.</div>';
+  const a = ar.room.anchor;
+  return `<table><tr><td>Airlock</td><td>${phase[st.phase]}${st.held ? ' · held sealed' : ''}</td></tr></table>${pump}
+    <div class="upkeep"><button data-cycle="${a}" data-side="A">Cycle to ${sideName('A')}</button><button data-cycle="${a}" data-side="B">Cycle to ${sideName('B')}</button><button data-hold="${a}">${st.held ? 'Release' : 'Hold sealed'}</button></div>`;
+}
+
 function roomHullRows(room: Room): string {
   const ex = exposureOf(ship, sim.breaches).get(room.anchor);
   const hull = ex ? `<span style="color:#ff7b7b">Open to space: ${ex.open} open edge(s), ${ex.breaches} breach(es)</span>` : 'Sealed';
@@ -1228,6 +1443,20 @@ function roomHullRows(room: Room): string {
   const vac = kpa < VACUUM_KPA ? ' · <span style="color:#9fb0c8">vacuum</span>' : '';
   return `<tr><td>Hull</td><td>${hull}</td></tr><tr><td>Pressure</td><td>${kpa.toFixed(1)} kPa${vac}</td></tr>`;
 }
+/** The fire row of a room (SM6 phase 10): how many triangles burn and how strong the fire is. */
+function fireRowHtml(room: Room): string {
+  const burning = room.cells.filter((k) => (sim.fire[k] ?? 0) > 0);
+  if (!burning.length) return '';
+  const strongest = Math.max(...burning.map((k) => sim.fire[k]));
+  return `<tr><td>Fire</td><td class="warn">${burning.length} triangle${burning.length === 1 ? '' : 's'} burning, strongest ${Math.round(strongest * 100)} %</td></tr>`;
+}
+
+/** The seal button of a room (SM6 phase 10): closes all its doors. */
+function sealHtml(room: Room): string {
+  const on = ship.sealedRooms.has(room.anchor);
+  return `<div class="upkeep"><button data-seal="${on ? 0 : 1}" data-anchor="${room.anchor}" title="Close all doors of this room. Crew only pass to escape or in suits.">${on ? 'Unseal doors' : 'Seal doors'}</button></div>`;
+}
+
 function renderInfo(): void {
   renderCrewPanel();
   renderCommandBar();
@@ -1241,7 +1470,32 @@ function renderInfo(): void {
       const m = ship.machineAt(a)!;
       const iss = lastReport?.issues.get(a);
       const power = m.state !== 'aus' && !(lastReport?.powered.has(a)) && !iss ? ' · no power' : '';
-      return `<tr><td>${MACHINES[m.type].name}</td><td>${stateLabel(m.state)}${power}</td></tr>${iss ? `<tr><td colspan="2" class="warn">⚠ ${iss.text}</td></tr>` : ''}`;
+      const cond = ship.conditionOf(a);
+      const living = LIVING.includes(m.type);
+      const culture = living ? ` · culture ${Math.round(ship.cultureOf(a) * 100)} %` : '';
+      // Electrolyser (SM6 phase 8): running state and the fill-target stepper
+      const elec = m.type === 'elektrolyse';
+      const target = ship.electroTarget.get(a) ?? ELECTRO_FILL_TARGET;
+      // Suit locker (SM6 phase 6): the suits in it, each with its air
+      const suits = sim.lockers[a] ?? [];
+      const lockerRow = m.type === 'anzugspind'
+        ? `<tr><td>Suits</td><td>${suits.length} of ${SUITS_PER_LOCKER} in locker${suits.length ? ` (${suits.map((v) => Math.round((v / SUIT_O2) * 100) + ' %').join(', ')})` : ''}</td></tr>`
+        : '';
+      // Event (SM6 phase 9): a reactor under an event shows its output
+      const ev = sim.director.active.find((x) => x.id === 'reactor' && x.anchor === a && sim.director.clock < x.until);
+      const hours = ev ? Math.max(1, Math.ceil((ev.until - sim.director.clock) / (DAY_SECONDS / 24))) : 0;
+      const stressRow = ev
+        ? `<tr><td>Event</td><td>Output ${Math.round(ev.factor * 100)} % for ${hours} more game ${hours === 1 ? 'hour' : 'hours'}${ev.stabilized ? ' (stabilized)' : ''}</td></tr>`
+        : '';
+      const elecRow = elec
+        ? `<tr><td>Electrolyser</td><td>${sim.electroOn[a] ? 'running' : 'idle'} · fill ${Math.round(target * 100)} % <span class="upkeep"><button data-elec="-1" data-anchor="${a}">−</button><button data-elec="1" data-anchor="${a}">+</button></span></td></tr>`
+        : '';
+      const bar = `<div class="cbar" title="Condition"><i style="width:${Math.round(cond * 100)}%"></i></div>`;
+      const buttons = crewAlive()
+        ? `<button data-upkeep="maintain" data-anchor="${a}">Maintain</button>${living ? `<button data-upkeep="reseed" data-anchor="${a}">Reseed</button>` : ''}`
+        : '';
+      return `<tr><td>${MACHINES[m.type].name}</td><td>${stateLabel(m.state)}${power} · condition ${Math.round(cond * 100)} %${culture}</td></tr>
+        <tr><td colspan="2">${bar}${buttons ? `<div class="upkeep">${buttons}</div>` : ''}</td></tr>${elecRow}${lockerRow}${stressRow}${iss ? `<tr><td colspan="2" class="warn">⚠ ${iss.text}</td></tr>` : ''}`;
     }).join('');
     html += `<h3>Room ${idx}</h3>
       <div class="name">${sel.type}</div>
@@ -1250,8 +1504,11 @@ function renderInfo(): void {
         <tr><td>Area</td><td>${(sel.cells.length * FIELD_AREA_M2).toFixed(0)} m²</td></tr>
         <tr><td>Doors</td><td>${sel.doors.length}</td></tr>
         ${roomHullRows(sel)}
+        ${fireRowHtml(sel)}
         ${machineRows || '<tr><td>Machines</td><td>none</td></tr>'}
-      </table>`;
+      </table>${sealHtml(sel)}`;
+    const ar = airlockRooms(ship).find((x) => x.room.anchor === sel.anchor);
+    if (ar) html += airlockHtml(ar);
     if (sel.type === 'Empty') html += '<div class="warn">⚠ No machine: the room has no type yet (tool "Place machine", key 8).</div>';
     if (sel.doors.length === 0) html += '<div class="warn">⚠ No access: the room has no door.</div>';
     html += '<hr class="sep-line">';
@@ -1349,16 +1606,66 @@ function ghostList(): Ghost[] {
 const DEBUG_KEY = 'raumschiff-dreieck:debug';
 let debugOn = localStorage.getItem(DEBUG_KEY) === '1';
 function applyDebug(): void {
-  for (const id of ['breach-btn', 'seal-btn', 'cut-btn']) $(id).hidden = !debugOn;
+  for (const id of ['breach-btn', 'seal-btn', 'cut-btn', 'event-select', 'event-fire']) $(id).hidden = !debugOn;
+  applyEvents();
   document.querySelectorAll<HTMLElement>('[data-tool="cut"]').forEach((b) => { b.hidden = !debugOn; });
   $('debug-btn').textContent = `Debug: ${debugOn ? 'on' : 'off'}`;
   if (!debugOn && tool === 'cut') setTool('select');
 }
+// Events (SM6 phase 9): the director's switch, and a debug button that fires one event now
+const eventSelect = $('event-select') as HTMLSelectElement;
+eventSelect.innerHTML = EVENT_IDS.map((id) => `<option value="${id}">${EVENT_NAMES[id]}</option>`).join('');
+function applyEvents(): void {
+  $('events-btn').textContent = `Events: ${sim.director.enabled ? 'on' : 'off'}`;
+}
+$('events-btn').onclick = () => {
+  sim.director.enabled = !sim.director.enabled;
+  applyEvents();
+  flashMsg(sim.director.enabled ? 'Random events on.' : 'Random events off.');
+};
+$('event-fire').onclick = () => {
+  if (!debugOn) return;
+  const id = eventSelect.value as EventId;
+  flashMsg(fireEvent(ship, sim, id) ? `Event fired: ${EVENT_NAMES[id]}.` : 'That event cannot happen now.');
+  afterSimChange();
+};
+
 function toggleDebug(): void {
   debugOn = !debugOn;
   localStorage.setItem(DEBUG_KEY, debugOn ? '1' : '0');
   applyDebug();
   flashMsg(debugOn ? 'Debug tools shown.' : 'Debug tools hidden.');
+}
+
+/** Looks of machines (SM6 phase 3): broken at or below BROKEN_AT; an algae tank with no culture is dead. */
+function machineLooks(): Record<string, 'broken' | 'dead'> {
+  const out: Record<string, 'broken' | 'dead'> = {};
+  for (const m of ship.machineList()) {
+    if (ship.conditionOf(m.anchor) <= BROKEN_AT) out[m.anchor] = 'broken';
+    else if (m.type === 'algentank' && ship.cultureOf(m.anchor) <= 0) out[m.anchor] = 'dead';
+  }
+  return out;
+}
+
+/** Breach particles of the last 1.5 sim s (SM6 phase 9): the edge middle and the direction away from the ship's middle. */
+function burstList(): { x: number; y: number; ang: number; age: number }[] {
+  const live = (sim.bursts ?? []).filter((b) => sim.time - b.t < 1.5);
+  sim.bursts = live;
+  if (!live.length) return [];
+  let sx = 0, sy = 0, n = 0;
+  for (const k of ship.floor) { const [x, y] = squareCenter(k); sx += x; sy += y; n++; }
+  const cx = n ? sx / n : 0, cy = n ? sy / n : 0;
+  return live.map((b) => {
+    const [[ax, ay], [bx, by]] = edgeWorld(b.edge);
+    const x = (ax + bx) / 2, y = (ay + by) / 2;
+    return { x, y, ang: Math.atan2(y - cy, x - cx), age: sim.time - b.t };
+  });
+}
+
+/** Power tooltip line while a reactor event runs (SM6 phase 9). */
+function fluctuation(): string {
+  const f = sim.director.active.flatMap((x) => (x.id === 'reactor' ? [x.factor] : []))[0];
+  return f === undefined ? '' : ` Reactor fluctuating: −${Math.round((1 - f) * 100)} %.`;
 }
 
 function overlay(): Overlay {
@@ -1376,6 +1683,16 @@ function overlay(): Overlay {
     co2: (c) => levelAt(ship, sim, c, 'co2'),
     issues: lastReport?.issues ?? new Map(),
     breaches: sim.breaches,
+    unstable: sim.director.active.flatMap((a) => (a.id === 'reactor' && sim.director.clock < a.until ? [{ anchor: a.anchor, factor: a.factor }] : [])),
+    bursts: burstList(),
+    airlockDoors: [...ship.airlockDoors],
+    worn: ship.machineList().filter((m) => ship.conditionOf(m.anchor) < MAINTAIN_AT).map((m) => m.anchor),
+    looks: machineLooks(),
+    maintaining: sim.jobs.filter((j) => j.kind === 'maintain').map((j) => j.cell),
+    fire: sim.fire,
+    scorch: sim.scorch,
+    sealedDoors: ship.rooms().filter((r) => ship.sealedRooms.has(r.anchor)).flatMap((r) => r.doors),
+    ventOpen: [...ship.ventOpen],
     orders: [...ship.orders.values()],
     ghosts: ghostList(),
     simTime: sim.time,
@@ -1434,6 +1751,7 @@ function overlay(): Overlay {
 let lastRev = -1;
 function frame(): void {
   const now = performance.now();
+  hintChecks(now);
   const elapsed = Math.min(0.25, (now - lastTick) / 1000);
   lastTick = now;
   if (!paused) {
@@ -1446,8 +1764,10 @@ function frame(): void {
       crewNow = crewPositions();
       simAcc -= DT;
       steps++;
+      if (ship.crewState?.scenario?.result) { simAcc = 0; break; }
     }
     if (steps >= 500) simAcc = 0;
+    checkResult();
     checkAlerts();
     if (steps) {
       dirty = true;
@@ -1537,7 +1857,7 @@ function resourceItems(rep: Report): ResItem[] {
     {
       key: 'power', label: 'Power', value: `${fmtNum(rep.supplyMW)} / ${fmtNum(rep.demandMW)}`, small: 'MW',
       color: 'var(--res-power)', trend: trendOf('margin', margin), red: rep.supplyMW < rep.demandMW,
-      title: `Power: supply ${fmtNum(rep.supplyMW)} MW, demand ${fmtNum(rep.demandMW)} MW.`, click: 'energie',
+      title: `Power: supply ${fmtNum(rep.supplyMW)} MW, demand ${fmtNum(rep.demandMW)} MW.${fluctuation()}`, click: 'energie',
     },
     {
       key: 'o2', label: 'O₂', value: `${fmtNum(rep.o2Stored)} / ${fmtNum(rep.o2Capacity)}`, small: `${rep.avgO2.toFixed(1)} kPa`,
@@ -1577,7 +1897,7 @@ function renderPanels(): void {
   const rep = lastReport;
   if (!rep) return;
   roomFlagCache = roomFlags(ship, sim, rep);
-  renderResourceBar($('resbar'), formatTime(sim.time).full, resourceItems(rep));
+  renderResourceBar($('resbar'), dayLabel(), resourceItems(rep), goalProgress());
   document.body.classList.toggle('log-open', logOpen);
   const logKey = `${sim.logRev}|${logFilter}|${logOpen}`;
   if (logKey !== logPanelKey) {
@@ -1641,6 +1961,35 @@ function jumpTo(e: LogEntry): void {
 }
 
 const VIEW_OF_RES: Record<string, ViewMode> = { energie: 'energie', luft: 'luft', co2: 'co2', wasser: 'wasser' };
+$('info').addEventListener('click', (ev) => {
+  const t = ev.target as HTMLElement;
+  const seal = t.closest<HTMLElement>('[data-seal]');
+  if (seal) { const before = ship.toJSON(); ship.setSealed(seal.dataset.anchor!, seal.dataset.seal === '1'); commit(before); refreshUi(); return; }
+  const cyc = t.closest<HTMLElement>('[data-cycle]');
+  if (cyc) { cycleTo(ship, sim, cyc.dataset.cycle!, cyc.dataset.side as Side); flashMsg('Airlock cycle requested.'); refreshUi(); return; }
+  const hold = t.closest<HTMLElement>('[data-hold]');
+  if (hold) {
+    const anchor = hold.dataset.hold!;
+    setAirlockHold(sim, anchor, !(sim.airlocks[anchor]?.held ?? false));
+    refreshUi();
+    return;
+  }
+  const elec = t.closest<HTMLElement>('[data-elec]');
+  if (elec) {
+    const anchor = elec.dataset.anchor!;
+    const before = ship.toJSON();
+    const cur = ship.electroTarget.get(anchor) ?? ELECTRO_FILL_TARGET;
+    const next = Math.round((cur + 0.05 * Number(elec.dataset.elec)) * 100) / 100;
+    if (ship.setElectroTarget(anchor, next)) commit(before);
+    return;
+  }
+  const b = t.closest<HTMLElement>('[data-upkeep]');
+  if (!b || !ship.crewState) return;
+  const err = requestUpkeep(ship, ship.crewState.jobs, b.dataset.anchor!, b.dataset.upkeep as 'maintain' | 'reseed');
+  flashMsg(err ?? 'Queued for the crew.');
+  refreshUi();
+});
+
 $('resbar').addEventListener('click', (ev) => {
   const el = (ev.target as HTMLElement).closest<HTMLElement>('[data-click]');
   if (!el) return;
@@ -1712,3 +2061,25 @@ $('alerts').addEventListener('change', (ev) => {
 // The alert stack's height moves the info panel's top limit (see style.css)
 new ResizeObserver(() => document.documentElement.style.setProperty('--alerts-h', `${$('alerts').offsetHeight + 10}px`)).observe($('alerts'));
 if (lastReport) renderPanels();
+
+// Dev only: lets the browser checks read and drive the game state (not in the built game)
+if (import.meta.env.DEV) {
+  (window as unknown as Record<string, unknown>).__scale = {
+    get ship() { return ship; },
+    get sim() { return sim; },
+    setTool(id: ToolId) { setTool(id); },
+    fire(id: EventId) { fireEvent(ship, sim, id); },
+    selectCell(k: string | null) { selectedCell = k; refreshUi(); },
+    edgeScreen(e: string): [number, number] {
+      const [p, q] = edgeWorld(e);
+      const r = canvas.getBoundingClientRect();
+      const m = renderer.worldToScreen(cam, [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2]);
+      return [m[0] + r.left, m[1] + r.top];
+    },
+    screenOf(p: Pt): [number, number] {
+      const r = canvas.getBoundingClientRect();
+      const q = renderer.worldToScreen(cam, p);
+      return [q[0] + r.left, q[1] + r.top];
+    },
+  };
+}

@@ -144,3 +144,42 @@ body.log-open #log .lhead { border-bottom: 1px solid var(--line); }
 #alerts .afoot { display: flex; align-items: center; justify-content: space-between; gap: 10px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; color: var(--dim); font-size: 12px; }
 #alerts .afoot .ap { display: flex; align-items: center; gap: 6px; }
 #alerts button.link { background: none; border: none; color: var(--acc); padding: 0; }
+#info .cbar { height: 5px; background: #24324a; border-radius: 3px; margin: 3px 0; overflow: hidden; }
+#info .cbar i { display: block; height: 100%; background: #7bd389; }
+#info .upkeep button { font-size: 12px; margin: 2px 4px 4px 0; }
+
+/* SM6 phase 11: modal layer, New game dialog, run summary, goal bar */
+:root { --ok: #7fe3a1; }
+.modal-layer { position: fixed; inset: 0; background: rgba(5,7,11,.6); display: flex; align-items: center; justify-content: center; z-index: 20; }
+.modal-layer[hidden] { display: none; }
+.modal-card { background: var(--panel-raised); border: 1px solid var(--line); border-radius: 6px; padding: 24px; max-width: calc(100vw - 32px); max-height: calc(100vh - 32px); overflow: auto; color: var(--txt); }
+.modal-card h2 { margin: 0 0 4px; font-size: 22px; }
+.modal-card h3 { margin: 16px 0 6px; font-size: 13px; color: var(--dim); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+.modal-card .dim { color: var(--dim); font-size: 12px; }
+.modal-card .warn { color: var(--warn); font-size: 12px; margin: 10px 0; }
+.modal-card .row { display: flex; align-items: center; gap: 8px; }
+.modal-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+.modal-card .cards { display: flex; gap: 8px; }
+.modal-card .card { width: 136px; min-height: 72px; text-align: left; display: flex; flex-direction: column; gap: 4px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); }
+.modal-card .card.on { border: 2px solid var(--acc); background: var(--panel-raised); }
+.modal-card .card small { color: var(--dim); font-size: 11px; white-space: normal; }
+.modal-card .radio { display: block; margin: 4px 0; }
+.modal-card .seg { display: inline-flex; }
+.modal-card .seg button { border-radius: 0; }
+.modal-card .seg button:first-child { border-radius: 4px 0 0 4px; }
+.modal-card .seg button:last-child { border-radius: 0 4px 4px 0; }
+.modal-card .grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 14px 0; }
+.modal-card .stat { font-size: 20px; font-weight: 600; }
+.modal-card ul.plain { list-style: none; padding: 0; margin: 4px 0; font-size: 13px; }
+.modal-card ul.plain li { padding: 3px 0; border-top: 1px solid var(--line-soft); }
+.goalbar { display: inline-block; vertical-align: middle; width: 60px; height: 6px; margin-left: 8px; background: rgba(140,160,180,.2); border-radius: 3px; overflow: hidden; }
+.goalbar > i { display: block; height: 100%; background: var(--acc); }
+
+/* SM6 phase 12: first-time hint card (does not pause the game) */
+.hint-layer { position: fixed; top: 120px; left: 50%; transform: translateX(-50%); width: 300px; z-index: 15; }
+.hint-layer[hidden] { display: none; }
+.hint-card { background: var(--panel-raised); border: 1px solid var(--line); border-left: 4px solid var(--info); border-radius: 6px; padding: 12px 14px; color: var(--txt); box-shadow: 0 6px 24px rgba(0,0,0,.35); }
+.hint-card b { font-size: 14px; }
+.hint-card p { font-size: 12px; margin: 6px 0 10px; color: var(--txt); }
+.hint-foot { display: flex; justify-content: space-between; gap: 8px; }
+.hint-foot button { font-size: 12px; }
