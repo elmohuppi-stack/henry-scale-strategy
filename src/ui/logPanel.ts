@@ -2,6 +2,7 @@
 import type { LogEntry } from '../sim/log';
 import { esc, formatTime } from './format';
 import { tr } from './i18n';
+import { trSim } from './simText';
 
 export type LogFilter = 'all' | 'danger' | 'warn' | 'crew' | 'events';
 export const LOG_FILTERS: { id: LogFilter; name: string }[] = [
@@ -36,12 +37,12 @@ export function renderLog(el: HTMLElement, entries: LogEntry[], f: LogFilter, op
   const shown = filterLog(entries, f).slice(-LOG_ROWS_RENDERED).reverse();
   const rows = shown.length
     ? shown.map((e) => {
-      if (e.cat === 'day') return `<div class="dayrow">${esc(e.text.replace(' begins.', ''))}</div>`;
+      if (e.cat === 'day') return `<div class="dayrow">${esc(trSim(e.text.replace(' begins.', '')))}</div>`;
       const time = formatTime(e.t);
       const place = e.cell !== undefined || e.anchor !== undefined || e.crew !== undefined;
       return `<div class="row${place ? ' place' : ''}" data-id="${e.id}" title="${esc(time.full)}">`
         + `<span class="time">${esc(time.short)}</span>`
-        + `<span class="text"><i class="dot ${e.sev}"></i>${esc(e.text)}${e.count > 1 ? ` <em>×${e.count}</em>` : ''}</span></div>`;
+        + `<span class="text"><i class="dot ${e.sev}"></i>${esc(trSim(e.text))}${e.count > 1 ? ` <em>×${e.count}</em>` : ''}</span></div>`;
     }).join('')
     : `<p class="empty">${tr('Nothing has happened yet.')}</p>`;
   el.innerHTML = `${header}<div class="list">${rows}</div>`;

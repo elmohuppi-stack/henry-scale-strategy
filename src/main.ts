@@ -37,6 +37,7 @@ import { crewPoint, extrapolate } from './view/glide';
 import { applyOrder, ORDER_NAMES, orderId, orderProblem, type Order, type OrderMode, type OrderWhat } from './sim/orders';
 import { ACTIONS, actionForKey, assignKey, clashOf, defaultKeyMap, keyLabel, loadKeyMap, normaliseKey, saveKeyMap, type KeyMap } from './ui/keybindings';
 import { tr, LANG, setLang, translateStatic } from './ui/i18n';
+import { trSim } from './ui/simText';
 import './style.css';
 
 type ToolId =
@@ -652,7 +653,7 @@ function cancelJob(id: number): void {
   commit(before);
 }
 function flashMsg(text: string): void {
-  flash = { text: tr(text), until: Date.now() + 2500 };
+  flash = { text: trSim(text), until: Date.now() + 2500 };
   updateStatus();
 }
 
@@ -1313,7 +1314,7 @@ translateStatic(document.body);
 let soundLastId: number | null = null;
 function refreshSoundControls(): void {
   const p = soundPrefs();
-  $('sound-btn').textContent = p.muted ? 'Sound: off' : 'Sound: on';
+  $('sound-btn').textContent = `${tr('Sound')}: ${tr(p.muted ? 'off' : 'on')}`;
   ($('sound-vol') as HTMLInputElement).value = String(Math.round(p.volume * 100));
 }
 initSound(localStorage);
@@ -1370,7 +1371,7 @@ function simHtml(): string {
   const r = lastReport;
   if (!r) return '';
   const days = (d: number) => (Number.isFinite(d) ? `${d.toFixed(0)} ${tr('days')}` : tr('unlimited'));
-  const shown = r.warnings.slice(0, 8).map((w) => `<div class="warn">⚠ ${w}</div>`).join('');
+  const shown = r.warnings.slice(0, 8).map((w) => `<div class="warn">⚠ ${trSim(w)}</div>`).join('');
   const more = r.warnings.length > 8 ? `<div class="warn">${tr('… {n} more', { n: r.warnings.length - 8 })}</div>` : '';
   const pct = (x: number) => `${Math.round(x * 100)} %`;
   const crewRows = r.crewInfo.map((c) => `<tr><td>${c.name}</td><td>${tr(STATE_NAMES[c.state] ?? c.state)}</td><td>${pct(c.food)} · ${pct(c.water)} · ${pct(c.rest)}</td><td>${c.conditions.map((k) => tr(CONDITION_NAMES[k] ?? k)).join(', ')}</td></tr>`).join('');
@@ -1648,7 +1649,7 @@ function renderInfo(): void {
         ? `<button data-upkeep="maintain" data-anchor="${a}">${tr('Maintain')}</button>${living ? `<button data-upkeep="reseed" data-anchor="${a}">${tr('Reseed')}</button>` : ''}`
         : '';
       return `<tr><td>${tr(MACHINES[m.type].name)}</td><td>${tr(stateLabel(m.state))}${power} · ${tr('condition')} ${Math.round(cond * 100)} %${culture}</td></tr>
-        <tr><td colspan="2">${bar}${buttons ? `<div class="upkeep">${buttons}</div>` : ''}</td></tr>${elecRow}${lockerRow}${stressRow}${iss ? `<tr><td colspan="2" class="warn">⚠ ${iss.text}</td></tr>` : ''}`;
+        <tr><td colspan="2">${bar}${buttons ? `<div class="upkeep">${buttons}</div>` : ''}</td></tr>${elecRow}${lockerRow}${stressRow}${iss ? `<tr><td colspan="2" class="warn">⚠ ${trSim(iss.text)}</td></tr>` : ''}`;
     }).join('');
     html += `<h3>${tr('Room')} ${idx}</h3>
       <div class="name">${tr(sel.type)}</div>
@@ -1697,7 +1698,7 @@ function updateStatus(): void {
     if (m) {
       pos += ` · ${tr(MACHINES[m.type].name)}: ${tr(stateLabel(m.state))}, ${tr('facing')} ${m.facing * 45}°`;
       const iss = lastReport?.issues.get(m.anchor);
-      if (iss && lastReport) extra = ` · <span title="${esc(explain(ship, sim, lastReport, m.anchor).join(' '))}" style="color:#ffb86b">${iss.text}</span>`;
+      if (iss && lastReport) extra = ` · <span title="${esc(explain(ship, sim, lastReport, m.anchor).map(trSim).join(' '))}" style="color:#ffb86b">${trSim(iss.text)}</span>`;
     }
     if (tool === 'machine') {
       const problem = ship.machineProblem(cellKey(i, j, d), machineId);

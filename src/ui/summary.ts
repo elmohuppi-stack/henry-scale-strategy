@@ -3,6 +3,7 @@ import type { LogEntry } from '../sim/log';
 import type { ScenarioState } from '../sim/scenario';
 import { esc } from './format';
 import { tr } from './i18n';
+import { trSim } from './simText';
 
 /** Entries in "Key moments" (spec p11 §2) */
 export const SUMMARY_TOP_LOG = 10;
@@ -40,11 +41,11 @@ export function summaryHtml(d: SummaryInput): string {
   const diff = tr(d.scenario.difficulty[0].toUpperCase() + d.scenario.difficulty.slice(1));
   const cell = (label: string, value: string): string => `<div><small class="dim">${esc(tr(label))}</small><div class="stat">${esc(value)}</div></div>`;
   const lost = s.deaths.length
-    ? `<h3>${tr('Lost crew')}</h3><ul class="plain">${s.deaths.map((x) => `<li>${esc(x.name)} · day ${x.day} · ${esc(x.cause)}</li>`).join('')}</ul>`
+    ? `<h3>${tr('Lost crew')}</h3><ul class="plain">${s.deaths.map((x) => `<li>${esc(x.name)} · day ${x.day} · ${esc(trSim(x.cause))}</li>`).join('')}</ul>`
     : '';
   const moments = keyMoments(d.log);
   const moment = moments.length
-    ? `<h3>${tr('Key moments')}</h3><ul class="plain">${moments.map((e) => `<li><small class="dim">${esc(d.time(e.t))}</small> ${esc(e.text)}</li>`).join('')}</ul>`
+    ? `<h3>${tr('Key moments')}</h3><ul class="plain">${moments.map((e) => `<li><small class="dim">${esc(d.time(e.t))}</small> ${esc(trSim(e.text))}</li>`).join('')}</ul>`
     : '';
   const buttons = won
     ? `<button class="on" data-keep>${tr('Keep playing')}</button><button data-newgame>${tr('New game')}</button>`
