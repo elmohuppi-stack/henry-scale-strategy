@@ -195,8 +195,11 @@ export class Renderer {
     return this.floor;
   }
 
-  draw(ship: Ship, cam: Camera, ov: Overlay): void {
+  draw(ship: Ship, cam: Camera, ovReal: Overlay): void {
     const { ctx, dpr } = this;
+    // Reduced motion (SM6 phase 12): every time-based animation stands still (time frozen at 0); the scorch fade uses the real time
+    const reduceMotion = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const ov: Overlay = reduceMotion ? { ...ovReal, simTime: 0 } : ovReal;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     if (this.bg) ctx.drawImage(this.bg, 0, 0, this.w, this.h);
 
@@ -263,7 +266,7 @@ export class Renderer {
     this.drawRelocations(ov.relocations, px);
 
     // 6b. Scorch marks and flames (SM6 phase 10)
-    this.drawFire(ov, px);
+    this.drawFire(ovReal);
 
     // 7. Machine shadows
     const machines = ship.machineList();
@@ -352,6 +355,8 @@ export class Renderer {
     this.strokeChains(chainEdges(ship.walls), '#1d2126', 0.22, 0.2);
     this.strokeChains(chainEdges(ship.walls), '#737c85', 0.13, 0);
     for (const d of ship.doors) this.door(d, '#e0b13a');
+    // Sealed doors: a red bar across each door, drawn over the door itself (SM6 phase 10 / 12 fix: step 6b was under the doors)
+    if (ov.sealedDoors.length) this.strokeEdges(ov.sealedDoors, '#ff7b7b', px * 2.4);
     this.strokeChains(hullChains, '#14181d', 0.36 + px * 2, 0);
     this.strokeChains(hullChains, '#7d8690', 0.24, 0);
     this.strokeChains(hullChains, '#a8b1ba', 0.07, 0);
@@ -876,7 +881,7 @@ export class Renderer {
 
   /** Planned construction (M5.5): dashed outlines, cyan to build, red to take down. */
   /** Scorch marks, flames and glow on burning triangles; sealed doors; open emergency vents (SM6 phase 10). */
-  private drawFire(ov: Overlay, px: number): void {
+  private drawFire(ov: Overlay): void {
     const ctx = this.ctx;
     for (const [k, t] of Object.entries(ov.scorch)) {
       const age = (ov.simTime - t) / (SCORCH_FADE_DAYS * DAY_SECONDS);
@@ -924,8 +929,6 @@ export class Renderer {
         }
       }
     }
-    // Sealed doors: a red bar across each door
-    if (ov.sealedDoors.length) this.strokeEdges(ov.sealedDoors, '#ff7b7b', px * 2.4);
     // Open emergency vents: a dark gap in the hatch
     for (const v of ov.ventOpen) {
       const [x, y] = squareCenter(v);

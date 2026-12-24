@@ -124,6 +124,8 @@ These events test the ship and need no outside world:
 | Clogged filter (recycling) | Water cycle, maintenance |
 | Fire | Venting the room, crew |
 
+Built in SM6: the events come from the event director (phase 9, difficulty Calm, Normal or Hard; off in free build). Fire, extinguishing, sealed doors and the emergency vent are phase 10. The die-off and the filter clog are in the same director. See [SM6 super plan](SM6_super_plan.md) and [docs/SM6/](SM6/).
+
 ## 8. Controls (so that it becomes "reasonably manageable")
 - **Pausable real time**, speed 1× / 3× / 9× / 15× (keys 1–4; Space pauses).
 - **Ship log** (bottom left) records breaches, cables, crew, deaths, failed jobs and machine failures with their game time. Click an entry to jump to its place. **Alerts** (bottom right) appear for danger entries and pause the game, unless "Pause on danger" is unticked. The **resource bar** under the top bar shows day, power, O₂, CO₂, water, food, ice and crew, with trends.

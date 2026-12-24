@@ -135,7 +135,10 @@ export function createDefaultShip(): Ship {
   // Connectors: only where a machine needs them. Power runs from the reactor to every other machine as
   // one tree of cables; oxygen runs from the first algae tank to every other tank and every outlet.
   const reactor = [...ship.machines].find(([, t]) => t === 'reaktor')?.[0];
-  if (reactor) routeLayer(ship, 'cable', reactor, new Set());
+  if (reactor) {
+    routeLayer(ship, 'cable', reactor, new Set());
+    addPowerRings(ship, reactor);
+  }
   const pump = [...ship.machines].find(([, t]) => t === 'luftpumpe')?.[0];
   if (pump) {
     routeLayer(ship, 'o2pipe', pump, new Set());
@@ -233,6 +236,105 @@ function nextToDoor(ship: Ship, cell: string): boolean {
     for (const e of EDGE_INDICES) if (ship.doors.has(edgeKey(i, j, d, e))) return true;
   }
   return false;
+}
+
+/**
+ * Power rings (SM6 phase 12). A cable whose loss would cut machines off the reactor gets a bypass: a shortest path of free
+ * floor from the reactor side around it to the far side, laid as cables. A cut then leaves the far side powered through the
+ * bypass. Repeats until no cable is critical or no bypass fits (at most MAX_BYPASS cells). Returns the bypasses laid.
+ */
+const MAX_BYPASS = 14;
+function addPowerRings(ship: Ship, reactorAnchor: string): number {
+  let laid = 0;
+  const skipped = new Set<string>();
+  const occ = ship.derive().occ; // machine footprints only: cables do not change it
+  for (let round = 0; round < 60; round++) {
+    const machineCellsAll = new Set<string>();
+    for (const [a, t] of ship.machines) for (const k of machineCells(t, a)) machineCellsAll.add(k);
+    const power = new Set<string>([...ship.cables, ...machineCellsAll]);
+    const rootCells = machineCells(ship.machines.get(reactorAnchor)!, reactorAnchor);
+    const reach = (without: string | null): Set<string> => {
+      const seen = new Set<string>();
+      const q: string[] = [];
+      for (const k of rootCells) if (k !== without && power.has(k)) { seen.add(k); q.push(k); }
+      for (let h = 0; h < q.length; h++) {
+        const [i, j, d] = parseCell(q[h]);
+        for (const e of EDGE_INDICES) {
+          const n = cellKey(...neighbor(i, j, d, e));
+          if (n === without || seen.has(n) || !power.has(n)) continue;
+          seen.add(n); q.push(n);
+        }
+      }
+      return seen;
+    };
+    // The most critical cable: the one whose loss strands the most machines. One depth-first search finds every
+    // cut point at once (Tarjan): a cable u is critical when a child subtree hangs on it and holds machines.
+    const machineAt = new Map<string, string>();
+    for (const [a, t] of ship.machines) if (a !== reactorAnchor) for (const k of machineCells(t, a)) machineAt.set(k, a);
+    const disc = new Map<string, number>();
+    const low = new Map<string, number>();
+    const subtree = new Map<string, Set<string>>();
+    let clock = 0;
+    let worst: string | null = null;
+    let worstLost = 0;
+    const dfs = (u: string, parent: string | null): void => {
+      disc.set(u, clock); low.set(u, clock); clock++;
+      const own = machineAt.get(u);
+      subtree.set(u, new Set(own ? [own] : []));
+      const [i, j, d] = parseCell(u);
+      for (const e of EDGE_INDICES) {
+        const v = cellKey(...neighbor(i, j, d, e));
+        if (!power.has(v) || v === parent) continue;
+        if (disc.has(v)) { low.set(u, Math.min(low.get(u)!, disc.get(v)!)); continue; }
+        dfs(v, u);
+        low.set(u, Math.min(low.get(u)!, low.get(v)!));
+        for (const a of subtree.get(v)!) subtree.get(u)!.add(a);
+        if (parent !== null && low.get(v)! >= disc.get(u)! && ship.cables.has(u) && !skipped.has(u)) {
+          const lost = [...subtree.get(v)!].filter((a) => a !== reactorAnchor).length;
+          if (lost > worstLost) { worstLost = lost; worst = u; }
+        }
+      }
+    };
+    for (const k of rootCells) if (!disc.has(k)) dfs(k, null);
+    if (!worst) break;
+    const near = reach(worst);
+    const far = new Set<string>([...power].filter((k) => !near.has(k) && k !== worst));
+    const free = (k: string): boolean => ship.floor.has(k) && !occ.has(k) && !ship.cables.has(k);
+    // Multi-source BFS from free cells beside the near side, to free cells beside the far side
+    const prev = new Map<string, string | null>();
+    const q: string[] = [];
+    const isFar = new Set<string>();
+    for (const k of far) {
+      const [i, j, d] = parseCell(k);
+      for (const e of EDGE_INDICES) { const n = cellKey(...neighbor(i, j, d, e)); if (free(n)) isFar.add(n); }
+    }
+    for (const k of near) {
+      if (k === worst) continue;
+      const [i, j, d] = parseCell(k);
+      for (const e of EDGE_INDICES) {
+        const n = cellKey(...neighbor(i, j, d, e));
+        if (free(n) && !prev.has(n) && !ship.walls.has(edgeKey(i, j, d, e))) { prev.set(n, null); q.push(n); }
+      }
+    }
+    let goal: string | null = null;
+    const depth = new Map<string, number>();
+    for (const n of q) depth.set(n, 0);
+    for (let h = 0; h < q.length && !goal; h++) {
+      const c = q[h];
+      if (depth.get(c)! > MAX_BYPASS) break;
+      if (isFar.has(c)) { goal = c; break; }
+      const [i, j, d] = parseCell(c);
+      for (const e of EDGE_INDICES) {
+        if (ship.walls.has(edgeKey(i, j, d, e))) continue;
+        const n = cellKey(...neighbor(i, j, d, e));
+        if (prev.has(n) || !free(n)) continue;
+        prev.set(n, c); depth.set(n, depth.get(c)! + 1); q.push(n);
+      }
+    }
+    if (!goal) { skipped.add(worst); continue; }
+    for (let c: string | null = goal; c !== null; c = prev.get(c) ?? null) { ship.setCable(c, true); laid++; }
+  }
+  return laid;
 }
 
 type Layer = 'cable' | 'o2pipe' | 'co2pipe';

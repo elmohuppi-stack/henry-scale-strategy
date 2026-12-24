@@ -239,4 +239,4 @@ For each burning triangle `k` with intensity `I`, in room `r` with O₂ level `o
 - Tests: `tests/fire.test.ts` (8 tests covering §9 checks 1, 2, 4, 5, 6, 7 and the vent placement rule).
 - Save: version 19. Older save-version tests updated to 19.
 - Balance run (20 seeds per difficulty, events on, which include fire): see [balance-log.md](balance-log.md).
-- Not yet done: visual check of the flames in the browser (the flame drawing has been checked in code only).
+- Browser check (dev server): a fire on the hall was drawn as flames over the floor; the scorch marks on burned floor show as a faint dark tint that fades over 3 game days. The sealed-door bars were drawn under the doors (a drawing-order bug, found and fixed in phase 12): they now sit over the door lines.

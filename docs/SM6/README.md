@@ -53,9 +53,9 @@ Status after the completion pass. "Sim" is the simulation and its tests; "UI" is
 | 7 | done | done | the example ship has no airlock; the spec places that in phase 11 |
 | 8 | done | done | nothing ("Electrolyser → Recycling" checked in the browser) |
 | 9 | done | done | the fire event, which is phase 10 |
-| 10 | built and tested; the on-screen check of the flames is still to do | | fire, extinguishing, sealed doors, emergency vent |
-| 11 | built and tested; the on-screen check of the dialog and summary is still to do | | new-game dialog, run goal and summary, the hangar airlock, the suit locker, the example ship's vent |
-| 12 | partly built: explain chains, hints, balance script; balance tuning and the two playtests are open | | see [balance-log.md](balance-log.md) and [playtest-template.md](playtest-template.md) |
+| 10 | built, tested and checked on screen | | fire, extinguishing, sealed doors, emergency vent |
+| 11 | built, tested and checked on screen | | new-game dialog, run goal and summary, the hangar airlock, the suit locker, the example ship's vent |
+| 12 | built except the graphics checklist and the two playtests | | explain chains, hints, balance measurement and regression test, Hard tuned (budget); see [balance-log.md](balance-log.md) and [playtest-template.md](playtest-template.md) |
 
 **Checks:** typecheck clean, build passes, the full suite passes (bulk tests, then the 2 harness tests on their own). Browser checks this pass: hull plating removal (the crew removes it and the room loses air), the electrolyser in the build menu, the breach particles on a meteor event. The reactor glow sits under the left panel in the example view, so its flicker is checked by code and tests only.
 

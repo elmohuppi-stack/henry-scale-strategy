@@ -26,9 +26,9 @@ export type Difficulty = 'calm' | 'normal' | 'hard';
  */
 interface Tuning { dayBudget: number; budgetCap: number; minGapS: number; quietDays: number; smallDays: number; fireChance: number }
 const TUNING: Record<Difficulty, Tuning> = {
-  calm: { dayBudget: 0.375, budgetCap: 1.125, minGapS: 30, quietDays: 2, smallDays: 4, fireChance: 0.25 },
-  normal: { dayBudget: 0.75, budgetCap: 2.25, minGapS: 20, quietDays: 1, smallDays: 3, fireChance: 0.35 },
-  hard: { dayBudget: 1.25, budgetCap: 3.75, minGapS: 12, quietDays: 1, smallDays: 2, fireChance: 0.5 },
+  calm: { dayBudget: 0.375, budgetCap: 3, minGapS: 30, quietDays: 2, smallDays: 4, fireChance: 0.25 },
+  normal: { dayBudget: 0.75, budgetCap: 3.5, minGapS: 20, quietDays: 1, smallDays: 3, fireChance: 0.35 },
+  hard: { dayBudget: 2.5, budgetCap: 7.5, minGapS: 12, quietDays: 1, smallDays: 2, fireChance: 0.5 },
 };
 /** Sim seconds between two director checks (2 game hours) */
 export const DIRECTOR_CHECK_S = 5;
@@ -74,11 +74,13 @@ export interface DirectorState {
   clock: number;
   history: HistoryEntry[];
   active: ActiveReactor[];
+  /** The costly event the director is saving for (SM6 phase 12): cheaper events wait until the budget covers it */
+  want: EventId | null;
 }
 
 /** A new director. Old saves (no director) start disabled, so they get no events until turned on. */
 export function freshDirector(difficulty: Difficulty = 'normal', enabled = false): DirectorState {
-  return { difficulty, enabled, budget: 0, nextCheck: 0, lastEventAt: NEVER, clock: 0, history: [], active: [] };
+  return { difficulty, enabled, budget: 0, nextCheck: 0, lastEventAt: NEVER, clock: 0, history: [], active: [], want: null };
 }
 
 /** Reads a saved director, filling in anything missing. */
@@ -93,6 +95,7 @@ export function loadDirector(d: unknown): DirectorState {
     nextCheck: Number(x.nextCheck ?? 0),
     lastEventAt: Number(x.lastEventAt ?? NEVER),
     clock: Number(x.clock ?? 0),
+    want: EVENT_IDS.includes(x.want as EventId) ? (x.want as EventId) : null,
     history: Array.isArray(x.history) ? x.history : [],
     active: Array.isArray(x.active) ? x.active : [],
   };
@@ -130,11 +133,15 @@ export function directorStep(ship: Ship, sim: SimState, dt: number): void {
   if (day <= t.quietDays) return;
   if (sim.time - d.lastEventAt < t.minGapS) return;
   const smallOnly = day <= t.quietDays + t.smallDays;
-  const cands = EVENT_IDS.filter((id) => COST[id] <= d.budget && (!smallOnly || COST[id] <= 1) && (id !== 'fire' || day >= FIRE_FIRST_DAY)
+  // Candidates ignore the budget: a costly event that is picked is saved for (SM6 phase 12), so cheap events cannot starve it
+  const cands = EVENT_IDS.filter((id) => COST[id] <= t.budgetCap && (!smallOnly || COST[id] <= 1) && (id !== 'fire' || day >= FIRE_FIRST_DAY)
     && WEIGHT[id] > 0 && eligible(ship, sim, id));
-  if (!cands.length) return;
+  if (!cands.length) { d.want = null; return; }
   if (sim.rng() >= t.fireChance) return;
-  const id = pickWeighted(cands, sim.rng);
+  if (!d.want || !cands.includes(d.want)) d.want = pickWeighted(cands, sim.rng);
+  const id = d.want;
+  if (COST[id] > d.budget) return; // saving
+  d.want = null;
   d.budget -= COST[id];
   const res = runEvent(ship, sim, id, sim.rng);
   d.lastEventAt = sim.time;
@@ -252,7 +259,7 @@ function reactor(ship: Ship, sim: SimState, rng: () => number): { room: string }
   const rs = reactorsOk(ship);
   if (!rs.length) return null;
   const m = pick(rs, rng);
-  const factor = 0.4 + 0.3 * rng();
+  const factor = 0.6 + 0.25 * rng(); // milder than 0.4 to 0.7 (SM6 phase 12): the example ship already runs short of power
   const duration = 5 + 10 * rng();
   sim.director.active.push({ id: 'reactor', anchor: m.anchor, until: sim.time + duration, factor });
   addJob(sim.jobs, { kind: 'stabilize', cell: m.anchor, to: null });

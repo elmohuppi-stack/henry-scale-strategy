@@ -1100,6 +1100,7 @@ function startNewGame(c: NewGameChoice): void {
   paused = true;
   speedIdx = 0;
   store();
+  lastReport = previewReport(); // the panels show the new ship at once, not the old game until the first step
   refreshUi();
   centerShip();
 }

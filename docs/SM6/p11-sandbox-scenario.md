@@ -210,4 +210,4 @@ On the win screen, **"Keep playing"** sets `continued = true`, closes the summar
 - The pump is not on the gas-network lists: the airlock cycle takes gas from the tanks directly (as the phase 7 notes say), so no pipe is needed.
 - Machine failures are logged when they start, and again at most once per game day while they last. Shedding warnings flickered and flooded the log before.
 - Tests: `tests/scenario.test.ts` (win, loss, tie, build mode, old saves, the example ship's airlock, locker, vent, and reachability). Locker tests power only the locker (see balance-log.md on the power budget).
-- Not yet done: the on-screen check of the dialog and summary.
+- Browser check (dev server): the New game dialog opens with its ship, goal, difficulty and seed options; starting a game sets the panels to the new ship at once (a stale "0 alive" was fixed in phase 12). The win summary "The ship held." shows at day 31 with its stats; the loss summary "The ship is silent." lists each lost crew member with the cause.

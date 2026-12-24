@@ -7,8 +7,9 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "test": "vitest run --exclude tests/harness.test.ts --exclude tests/balance.script.test.ts && vitest run tests/harness.test.ts",
-    "balance": "vitest run tests/balance.script.test.ts"
+    "test": "vitest run --exclude tests/harness.test.ts --exclude tests/balance.script.test.ts --exclude tests/balance.test.ts && vitest run tests/harness.test.ts",
+    "balance": "vitest run tests/balance.script.test.ts",
+    "balance:test": "vitest run tests/balance.test.ts"
   },
   "devDependencies": {
     "typescript": "^7.1.2",

@@ -213,7 +213,11 @@ All event entries use `cat: 'event'`.
 
 Built (`src/sim/events.ts`, `director` in the roster, format 18): the director with the difficulty tuning, the five events (meteor, cable, reactor, dieoff, filter), the reactor factor in the power step, the stabilize job (cell: the reactor; it halves the rest of the fluctuation), and `fireEvent` for a debug menu. Each event writes one summary log entry; the events mark their breaches and cuts as already seen, so the per-breach and per-cable entries are not written. Old saves load with the director off. Default: off (`enabled: false`) until phase 11 turns it on for new games.
 
-**Deviation, budget (needs your review):** the spec values for `DAY_BUDGET` and `BUDGET_CAP` are times 1/4 as built: Calm 0.375 and 1.125, Normal 0.75 and 2.25, Hard 1.25 and 3.75. At the spec values a 30-day Normal run gave about 58 events; at a third, 29. Both are above the spec's 10 to 25. At the values built, Normal gives 22 events in 30 days on every one of seeds 1 to 10. Calm and Hard keep the spec's ratios to Normal.
+**Deviation, budget (needs your review; updated in phase 12):** the budgets are set below the spec values. Now: Calm `DAY_BUDGET` 0.375 with cap 3; Normal 0.75 with cap 3.5; Hard 2.5 with cap 7.5 (the spec gives 1.5/4.5, 3/9 and 5/15). The caps were raised so that fire (cost 3) can be afforded. At the spec rate a 30-day Normal run gave about 58 events, above the spec's 10 to 25. The values, the measurements and the reasons are in [balance-log.md](balance-log.md).
+
+**Phase 12 change: saving.** A picked event costing more than the budget now waits (the director saves) and cheap events do not spend the budget meanwhile. The picked event is kept in `want` (saved with the director state, `loadDirector` fills it in for old saves). Before this, cable and filter (cost 1) used up the budget and meteor, reactor, die-off and fire (cost 2 to 3) never happened. With saving, all six events occur.
+
+**Phase 12 change: reactor dip.** The output drop is 60 to 85 % (was 40 to 70 %), for 2 to 6 game hours.
 
 Other details: the meteor makes its first breach, a second with chance 0.4, and a third with chance 0.15 more (only when the second happened); the shrapnel hits one outer part of each living crew member within 2 squares of a breach, with chance 0.5.
 
