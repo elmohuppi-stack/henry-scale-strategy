@@ -16,6 +16,7 @@ import { airlockRooms, beyond, cycleTo, freshAirlock, setAirlockHold, type Airlo
 import { renderResourceBar, type ResItem, type Trend } from './ui/resourceBar';
 import { renderLog, type LogFilter } from './ui/logPanel';
 import { renderAlerts } from './ui/alerts';
+import { initSound, playLogSounds, playSound, setSoundPrefs, soundPrefs, unlockSound } from './ui/sound';
 import { esc, fmtNum, formatTime, partName } from './ui/format';
 import { MACHINE_STATES, MACHINES, machineCells } from './sim/machines';
 import { type MachineInst, type Room, Ship, type ShipData } from './sim/ship';
@@ -1307,6 +1308,25 @@ $('lang-btn').onclick = () => { setLang(LANG === 'de' ? 'en' : 'de'); location.r
 document.documentElement.lang = LANG;
 translateStatic(document.body);
 
+// Sound effects (see ui/sound.ts): the mute button, the volume slider, a click for every button, and the
+// audio context started by the first press (browsers allow sound only after one)
+let soundLastId: number | null = null;
+function refreshSoundControls(): void {
+  const p = soundPrefs();
+  $('sound-btn').textContent = p.muted ? 'Sound: off' : 'Sound: on';
+  ($('sound-vol') as HTMLInputElement).value = String(Math.round(p.volume * 100));
+}
+initSound(localStorage);
+refreshSoundControls();
+$('sound-btn').onclick = () => { setSoundPrefs({ muted: !soundPrefs().muted }, localStorage); refreshSoundControls(); };
+$('sound-vol').oninput = (e) => { setSoundPrefs({ volume: Number((e.target as HTMLInputElement).value) / 100 }, localStorage); };
+window.addEventListener('pointerdown', () => unlockSound());
+window.addEventListener('keydown', () => unlockSound());
+document.addEventListener('click', (e) => {
+  const b = (e.target as HTMLElement).closest('button');
+  if (b && !b.disabled) playSound('click');
+});
+
 // The side panels start below the top bar, whatever its height (it wraps on narrow windows)
 const topbar = $('topbar');
 const placePanels = (): void => {
@@ -1885,6 +1905,9 @@ let lastRev = -1;
 function frame(): void {
   const now = performance.now();
   hintChecks(now);
+  // Sound: the first frame only notes the log's end, so a loaded game does not replay its history
+  if (soundLastId === null) soundLastId = sim.log.length ? sim.log[sim.log.length - 1].id : 0;
+  else soundLastId = playLogSounds(sim.log, soundLastId);
   const elapsed = Math.min(0.25, (now - lastTick) / 1000);
   lastTick = now;
   if (!paused) {
