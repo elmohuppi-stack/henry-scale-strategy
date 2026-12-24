@@ -90,5 +90,5 @@ describe('ship log in the simulation', () => {
     expect(days).toHaveLength(30);
     // Exhaustion from the upkeep work (SM6 phase 3) is a crew danger the sim is allowed to produce
     expect(stats.log.some((l) => l.startsWith('danger:') && !l.includes('lost consciousness'))).toBe(false);
-  }, 60_000);
+  }, 1_500_000);
 });

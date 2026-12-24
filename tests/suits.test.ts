@@ -3,8 +3,10 @@ import { createDefaultShip } from '../src/sim/defaultShip';
 import { createSim, DT, stepSim, syncSim, type SimState } from '../src/sim/world';
 import { seeded } from '../src/sim/rng';
 import { condition } from '../src/sim/crew';
-import { SUIT_O2 } from '../src/sim/constants';
+import { EVA_O2 } from '../src/sim/constants';
+import { EVA_SET } from '../src/sim/items';
 import { Ship } from '../src/sim/ship';
+import { torsoAir, wearEva } from './helpers/eva';
 
 function setAir(ship: Ship, sim: SimState, cell: string, kpa: number): void {
   const room = ship.roomAt(cell);
@@ -36,74 +38,81 @@ function lockerAnchors(ship: Ship): string[] {
   return [...ship.machines].filter(([, t]) => t === 'anzugspind').map(([a]) => a);
 }
 
-describe('suit lockers (SM6 phase 6)', () => {
-  it('the example ship has one locker, built with two full suits', () => {
+describe('suit lockers as storage (SM6 phase 6, equipment E1)', () => {
+  it('the example ship has one locker, stocked with two full EVA sets', () => {
     const { ship, sim } = setup();
     const anchors = lockerAnchors(ship);
     expect(anchors.length).toBe(1);
-    expect(sim.lockers[anchors[0]]).toEqual([SUIT_O2, SUIT_O2]);
+    const list = sim.storage[anchors[0]];
+    expect(list.length).toBe(2 * EVA_SET.length);
+    const torsos = list.filter((u) => sim.items[u].def === 'eva_torso');
+    expect(torsos.map((u) => sim.items[u].air)).toEqual([EVA_O2, EVA_O2]);
   });
 
-  it('a powered locker refills an empty suit from the air of its room', () => {
+  it('a powered locker refills an empty torso piece from the air of its room', () => {
     const { ship, sim } = setup();
     lockersPowered(ship, sim);
     const a = lockerAnchors(ship)[0];
     expect(sim.powered.has(a)).toBe(true);
     const room = ship.roomAt(a)!;
-    sim.lockers[a] = [0, SUIT_O2];
+    const torso = sim.storage[a].find((u) => sim.items[u].def === 'eva_torso')!;
+    sim.items[torso].air = 0;
     const before = sim.o2[room.anchor];
     stepSim(ship, sim, DT);
-    expect(sim.lockers[a][0]).toBeGreaterThan(0);
+    expect(sim.items[torso].air!).toBeGreaterThan(0);
     expect(sim.o2[room.anchor]).toBeLessThan(before);
   });
 
-  it('a removed locker loses its suits', () => {
+  it('a removed locker loses its items', () => {
     const { ship, sim } = setup();
     const a = lockerAnchors(ship)[0];
+    const uids = [...sim.storage[a]];
     ship.removeMachineAt(a);
     stepSim(ship, sim, DT);
-    expect(sim.lockers[a]).toBeUndefined();
+    expect(sim.storage[a]).toBeUndefined();
+    for (const u of uids) expect(sim.items[u]).toBeUndefined();
   });
 
-  it('the suits are saved with the ship and come back', () => {
+  it('the items and their storage are saved with the ship and come back', () => {
     const { ship, sim } = setup();
     const a = lockerAnchors(ship)[0];
-    sim.lockers[a] = [42, SUIT_O2];
+    const uids = wearEva(sim, sim.crew[0], 42);
+    sim.storage[a].push(uids[0]);
     const back = Ship.fromJSON(JSON.parse(JSON.stringify(ship.toJSON())));
-    expect(back.crewState?.lockers?.[a]).toEqual([42, SUIT_O2]);
+    expect(back.crewState?.storage[a]).toContain(uids[0]);
+    expect(back.crewState?.items[uids[1]].air).toBe(42);
+    expect(back.crewState?.crew[0].equipment['torso.vest']).toBe(uids[1]);
   });
 });
 
-describe('wearing a suit (SM6 phase 6)', () => {
-  it('a suited crew member breathes from the suit, not the room, and is protected in vacuum', () => {
+describe('wearing the EVA set (SM6 phase 6, equipment E1)', () => {
+  it('a suited crew member breathes from the torso piece, not the room, and is protected in vacuum', () => {
     const { ship, sim } = setup();
     const c = sim.crew[0];
-    c.suit = { air: SUIT_O2 };
+    wearEva(sim, c, EVA_O2);
     setAir(ship, sim, c.cell, 0);
     stepSim(ship, sim, DT);
-    expect(c.suit!.air).toBeLessThan(SUIT_O2);
+    expect(torsoAir(sim, c)).toBeLessThan(EVA_O2);
     expect(condition(c, 'decompression')).toBe(0);
     expect(condition(c, 'suffocation')).toBe(0);
   });
 
-  it('a suit with no air left gives no protection', () => {
+  it('a sealed set with no air left does not decompress, but suffocates in vacuum (plan §4.6)', () => {
     const { ship, sim } = setup();
     const c = sim.crew[0];
-    c.suit = { air: 0 };
+    wearEva(sim, c, 0);
     setAir(ship, sim, c.cell, 0);
     stepSim(ship, sim, DT);
-    expect(condition(c, 'decompression')).toBeGreaterThan(0);
+    expect(condition(c, 'decompression')).toBe(0);
+    expect(condition(c, 'suffocation')).toBeGreaterThan(0);
   });
 
-  it('a suit with little air is returned to a locker, which takes it back', () => {
+  it('a worn set with little air goes to a storage that refills it', () => {
     const { ship, sim } = setup();
     lockersPowered(ship, sim);
     const c = sim.crew[0];
-    const a = lockerAnchors(ship)[0];
-    sim.lockers[a] = [];
-    c.suit = { air: 10 }; // below SUIT_RETURN_AT of a full suit
-    for (let n = 0; n < 600 && c.suit !== null; n++) stepSim(ship, sim, DT);
-    expect(c.suit).toBeNull();
-    expect(sim.lockers[a]?.length).toBe(1);
+    wearEva(sim, c, 10); // far below SUIT_RETURN_AT of a full set
+    for (let n = 0; n < 600 && torsoAir(sim, c) < EVA_O2 * 0.5; n++) stepSim(ship, sim, DT);
+    expect(torsoAir(sim, c)).toBeGreaterThan(EVA_O2 * 0.5);
   });
 });

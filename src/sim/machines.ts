@@ -36,6 +36,19 @@ export interface MachineType {
   defState: MachineState;
   /** Footprint as squares relative to the anchor, [di, dj]. Any size or shape. Without it: a circle of `radius`. */
   footprint?: [number, number][];
+  /** Equipment storage (equipment framework E1): what it holds and what it does to it */
+  storage?: StorageSpec;
+}
+
+/** A storage machine: holds item instances (docs/Equipment_framework_plan.md §4.7) */
+export interface StorageSpec {
+  slots: number;
+  /** Tags of the items it takes; [] = anything wearable */
+  accepts: string[];
+  /** Refills worn-out air items from the O2 network (today's suit locker rule) */
+  refillsAir?: boolean;
+  /** Condition per game day for the items inside, while powered and the machine works */
+  repairsPerDay?: number;
 }
 
 export const MACHINES: Record<string, MachineType> = {
@@ -64,8 +77,16 @@ export const MACHINES: Record<string, MachineType> = {
   // Storage tanks. No power; they only hold gas and are filled and emptied by the vents on their pipe network.
   o2tank: { id: 'o2tank', name: 'O2 tank', roomType: 'Recycling', radius: 0, color: '#bfe9ff', short: 'O2 tank', base: 0, act: 0, prio: 1, wear: 0.005, life: false, defState: 'aktiv' },
   co2tank: { id: 'co2tank', name: 'CO2 tank', roomType: 'Recycling', radius: 0, color: '#a99be0', short: 'CO2 tank', base: 0, act: 0, prio: 1, wear: 0.005, life: false, defState: 'aktiv' },
-  // Holds two full suits when built; a powered locker refills them from the air of its room (SM6 phase 6)
-  anzugspind: { id: 'anzugspind', name: 'Suit locker', radius: 0, color: '#4fd1ff', short: 'Suits', base: 0.5, act: 0, prio: 2, wear: 0.01, defState: 'aktiv' },
+  // Holds two full EVA sets when built; a powered locker refills their air and repairs them (SM6 phase 6; equipment E1, E2)
+  anzugspind: {
+    id: 'anzugspind', name: 'Suit locker', radius: 0, color: '#4fd1ff', short: 'Suits', base: 0.5, act: 0, prio: 2, wear: 0.01, defState: 'aktiv',
+    storage: { slots: 8, accepts: ['eva'], refillsAir: true, repairsPerDay: 0.2 },
+  },
+  // Equipment storage for everyday clothes (equipment framework E3): no power, no room type
+  kleiderschrank: {
+    id: 'kleiderschrank', name: 'Wardrobe', radius: 0, color: '#b89a6a', short: 'Wardrobe', base: 0, act: 0, prio: 4, wear: 0.005, defState: 'bereit',
+    storage: { slots: 16, accepts: [] },
+  },
   // Opens a room to space when set open (its room loses its air). Stands against the outer hull (SM6 phase 10)
   notventil: { id: 'notventil', name: 'Emergency vent', radius: 0, color: '#ff8a3d', short: 'Vent', base: 0.2, act: 0, prio: 1, wear: 0.005, defState: 'aktiv' },
   // Splits water into O2 for the O2 tanks of its network, up to a fill target. Plus-shaped, five squares (SM6 phase 8)

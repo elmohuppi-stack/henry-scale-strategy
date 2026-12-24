@@ -26,6 +26,9 @@ export interface Walkable {
   unsafe?: Set<string>;
   /** The crew member wears a working suit: may enter unsafe air, and may pass closed doors both ways */
   suited?: boolean;
+  /** × walking speed and × work speed of the worn gear (equipment framework E1) */
+  walkFactor?: number;
+  workFactor?: number;
   /** Gulps made by passing closed doors during this step */
   gulps?: Gulp[];
   /** Airlock doors (SM6 phase 7): a closed one is passable only when passAirlock is set (path search) */

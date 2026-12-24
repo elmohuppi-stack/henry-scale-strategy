@@ -168,9 +168,8 @@ describe('decompression and suffocation in vacuum (SM6 phase 5)', () => {
     expect(sim.corpses.find((k) => k.id === 91)!.age).toBeGreaterThan(0);
   });
 
-  it('a crew member whose suit is empty is treated as unsuited', () => {
+  it('a crew member with no worn gear is unsuited and decompresses', () => {
     const { ship, sim, c } = setup();
-    c.suit = { air: 0 };
     setAir(ship, sim, c.cell, 0);
     stepSim(ship, sim, DT);
     expect(condition(c, 'decompression')).toBeGreaterThan(0);

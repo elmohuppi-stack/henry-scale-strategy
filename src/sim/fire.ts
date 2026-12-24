@@ -7,7 +7,8 @@ import { addJob, type Job } from './jobs';
 import { levelOf } from './air';
 import { MACHINES } from './machines';
 import { writeLog, roomName } from './log';
-import { OUTER_PARTS, injure } from './body';
+import { OUTER_PARTS } from './body';
+import { injureWorn } from './items';
 import { cellKey, centroid, EDGE_INDICES, edgeKey, neighbor, parseCell, type Pt } from './grid';
 import type { Ship } from './ship';
 import type { SimState } from './world';
@@ -187,7 +188,7 @@ function stepFireCrew(sim: SimState, dt: number): void {
     const ids = OUTER_PARTS.filter((id) => !c.body[id].missing);
     if (!ids.length) continue;
     const part = ids[Math.floor(sim.rng() * ids.length)];
-    injure(c.body, part, FIRE_BURN_PER_S * I, 'burn');
+    injureWorn(sim, c, part, FIRE_BURN_PER_S * I, 'burn');
     const burned = (sim.burnedNow ??= []);
     if (!burned.includes(c.id)) {
       burned.push(c.id);

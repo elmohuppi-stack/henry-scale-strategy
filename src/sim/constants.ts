@@ -4,8 +4,8 @@
 // Air (docs/Oxygen_overhaul_plan.md): gas is kept per closed room. A room's amount is in units of
 // kPa × triangles, so its level (kPa) is the amount divided by the room's number of triangles.
 
-/** Length of one game day in simulation seconds */
-export const DAY_SECONDS = 60;
+/** One game day, in sim seconds (12 real minutes at 1x). Per-day rates keep their meaning at any length. */
+export const DAY_SECONDS = 720;
 /** Drinking water per person and day (liters) */
 export const WATER_PER_PERSON_DAY = 3;
 /** Food units per person and day (one unit is one meal) */
@@ -85,34 +85,33 @@ export const DECOMP_PER_S = 0.125;
 export const DECOMP_RECOVER_PER_S = 0.02;
 /** Consciousness is multiplied by max(0, 1 - this × decompression): they pass out at about 0.5 */
 export const DECOMP_CONSCIOUSNESS = 1.8;
-/** Injury per sim s at full severity, per part group (cause: vacuum) */
-export const DECOMP_INJURY_PER_S = { lungs: 0.04, eyes: 0.02, torso: 0.01 };
+/** Equipment framework (docs/Equipment_framework_plan.md §3): vacuum injury per sim s at full severity, on every
+ *  surface part of an unsealed section; the eyes and the lungs take more while the head is unsealed. */
+export const VACUUM_SURFACE_PER_S = 0.01;
+export const VACUUM_EYES_PER_S = 0.02;
+export const VACUUM_LUNGS_PER_S = 0.04;
+/** Share of the decompression rate that comes through each section while it is not sealed */
+export const VACUUM_SHARE = { head: 0.5, torso: 0.3, legs: 0.1, feet: 0.1 } as const;
 /** Suffocation per sim s at bad air = 1 and breathing 1 (replaces the per-day rate) */
 export const SUFFOCATION_PER_S = 0.08;
 /** Suffocation lost per sim s in good air */
 export const SUFFOCATION_RECOVER_PER_S = 0.1;
 
-// Suits and lockers (SM6 phase 6)
-/** Seconds of breathing one full suit gives */
-export const SUIT_AIR_S = 90;
-/** O2 in a full suit: one person's breathing for SUIT_AIR_S */
-export const SUIT_O2 = (O2_PER_PERSON_DAY * SUIT_AIR_S) / DAY_SECONDS;
+// EVA set and storage (SM6 phase 6; equipment framework E1)
+/** Game days of breathing in a full EVA torso piece (the plan's default: "survivable for a few days") */
+export const EVA_AIR_DAYS = 3;
+/** O2 in a full EVA torso piece: one person's breathing for EVA_AIR_DAYS */
+export const EVA_O2 = O2_PER_PERSON_DAY * EVA_AIR_DAYS;
+/** Condition below which an EVA piece no longer seals its section */
+export const EVA_SEAL_MIN = 0.3;
 /** O2 per sim s a locker puts into a suit that needs it, from its room's air */
 export const SUIT_REFILL_PER_S = 18;
 /** A suit is taken only with at least this share of full air */
 export const SUIT_START_MIN = 0.5;
-/** Seconds to put a suit on and to take it off */
-export const SUIT_DON_S = 2;
-export const SUIT_DOFF_S = 2;
-/** Work speed and walking speed factors while suited */
-export const SUIT_WORK_FACTOR = 0.7;
-export const SUIT_WALK_FACTOR = 0.85;
 /** Walking speed factor while carrying a person (rescue) */
 export const RESCUE_CARRY_SPEED = 0.6;
 /** Share of full suit air below which the wearer stops work and goes back to a locker */
 export const SUIT_RETURN_AT = 0.25;
-/** Suits a locker holds when it is built (SM6 phase 6: "N of M") */
-export const SUITS_PER_LOCKER = 2;
 /** Extra path cost of passing an airlock door, in world units (SM6 phase 7) */
 export const AIRLOCK_PATH_COST = 3;
 /** Going to sleep in a suit: the suit is returned first if a locker is this close, in squares (SM6 phase 6) */

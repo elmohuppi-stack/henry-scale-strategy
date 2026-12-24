@@ -5,9 +5,10 @@
 
 import type { Order } from '../sim/orders';
 import { cellCorners, cellKey, centroid, EDGE_INDICES, edgeKey, edgeWorld, LATTICE_DIRS, latticeToWorld, neighbor, parseCell, squareCenter, type Lattice, type Pt } from '../sim/grid';
-import { MACHINES } from '../sim/machines';
+import { MACHINES, machineCells } from '../sim/machines';
 import { CO2_SAFE_MAX, CO2_SUFFOCATE, DAY_SECONDS, O2_SAFE_MAX, O2_TARGET_MIN, TANK_CAPACITY } from '../sim/constants';
 import { SCORCH_FADE_DAYS } from '../sim/fire';
+import { tr } from '../ui/i18n';
 import type { Room, Ship } from '../sim/ship';
 import { makeBackground } from './background';
 import { buildFloorImage, type FloorImage } from './floorImage';
@@ -31,7 +32,7 @@ const WATER_CYCLE = new Set(['schmelzer', 'aufbereiter', 'hydro', 'algentank']);
 export interface Ghost { type: string; cells: string[]; facing: number; progress: number }
 
 /** A crew member as drawn: a position between two steps (see glide.ts), the way they face, and what they carry. */
-export interface CrewView { id: number; x: number; y: number; dx: number; dy: number; moving: boolean; state: string; carry: string | null; /** Hurt: drawn with a red cross (SM6 phase 4) */ injured: boolean; /** Wearing a working suit: drawn with a ring (SM6 phase 6) */ suited: boolean; /** Decompressing: a pulsing vacuum ring (SM6 phase 5) */ decompressing: boolean; /** A rescue job for this crew member waits for someone: alert badge (SM6 phase 5) */ rescueWait: boolean; /** Suit air below SUIT_RETURN_AT: the ring blinks (SM6 phase 6) */ suitLow: boolean }
+export interface CrewView { id: number; x: number; y: number; dx: number; dy: number; moving: boolean; state: string; carry: string | null; /** Hurt: drawn with a red cross (SM6 phase 4) */ injured: boolean; /** Wearing a working suit: drawn with a ring (SM6 phase 6) */ suited: boolean; /** Decompressing: a pulsing vacuum ring (SM6 phase 5) */ decompressing: boolean; /** A rescue job for this crew member waits for someone: alert badge (SM6 phase 5) */ rescueWait: boolean; /** Suit air below SUIT_RETURN_AT: the ring blinks (SM6 phase 6) */ suitLow: boolean; /** Colour of the item in the torso vest slot (else the skin, else the state colour; equipment E4) */ bodyColor?: string; /** Colour of a shell item on the torso: a thin outline (E4) */ shellColor?: string; /** Some section is not sealed: the vacuum ring is drawn in danger colour (E4) */ openSeal?: boolean }
 
 /** Sprites are drawn only when zoomed in this far (scale in pixels per square); further out, plain triangles. */
 const SPRITE_MIN_SCALE = 12;
@@ -82,6 +83,8 @@ export interface Overlay {
   latticeMarker: Lattice | null;
   hoverRoom: Room | null;
   selectedRoom: Room | null;
+  /** Anchor of the selected machine (SM6 phase 12): highlighted on the map */
+  selectedMachine: string | null;
   machinePreview: { cells: string[]; ok: boolean } | null;
   /** Machines with / without power (power view only) */
   mode: ViewMode;
@@ -465,6 +468,18 @@ export class Renderer {
     this.drawGhosts(ov.ghosts, s, ov.simTime);
     if (ov.hoverRoom && ov.hoverRoom !== ov.selectedRoom) this.outlineRoom(ov.hoverRoom, 'rgba(255,255,255,.35)', px * 1.5);
     if (ov.selectedRoom) this.outlineRoom(ov.selectedRoom, 'rgba(120,220,255,.95)', px * 2.5);
+    // The selected machine: a tinted footprint with a bright outline (SM6 phase 12)
+    if (ov.selectedMachine) {
+      const t = ship.machines.get(ov.selectedMachine);
+      if (t) {
+        const cells = machineCells(t, ov.selectedMachine);
+        ctx.fillStyle = 'rgba(120,220,255,.22)';
+        ctx.beginPath();
+        for (const k of cells) this.tri(k, 0.96);
+        ctx.fill();
+        this.outlineCells(cells, 'rgba(160,235,255,1)', px * 2.5);
+      }
+    }
     if (ov.machinePreview) {
       ctx.fillStyle = ov.machinePreview.ok ? 'rgba(95,224,138,.45)' : 'rgba(255,93,93,.45)';
       ctx.beginPath();
@@ -563,7 +578,7 @@ export class Renderer {
       for (const a of ov.vacuumRooms) {
         const [x, y] = centroid(...parseCell(a));
         ctx.strokeText('VACUUM', x, y);
-        ctx.fillText('VACUUM', x, y);
+        ctx.fillText(tr('VACUUM'), x, y);
       }
     }
   }
@@ -605,7 +620,7 @@ export class Renderer {
     ctx.rotate(Math.atan2(c.dy, c.dx));
     ctx.lineWidth = px * 2;
     ctx.strokeStyle = 'rgba(0,0,0,.7)';
-    ctx.fillStyle = CREW_COLORS[c.state] ?? '#ffffff';
+    ctx.fillStyle = c.bodyColor ?? CREW_COLORS[c.state] ?? '#ffffff';
     ctx.beginPath();
     if (lying) ctx.ellipse(0, 0, 0.2, 0.11, 0, 0, 7);
     else ctx.ellipse(0, 0, 0.16, 0.12, 0, 0, 7);
@@ -616,6 +631,14 @@ export class Renderer {
       ctx.arc(0.1, 0, 0.07, 0, 7);
       ctx.fillStyle = '#f2ead8';
       ctx.fill();
+      ctx.stroke();
+    }
+    if (c.shellColor) {
+      // A shell item on the torso: a thin outline in its colour (E4)
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 0.19, 0.145, 0, 0, 7);
+      ctx.strokeStyle = c.shellColor;
+      ctx.lineWidth = px;
       ctx.stroke();
     }
     if (c.carry === 'machine') {
@@ -635,7 +658,7 @@ export class Renderer {
       ctx.beginPath();
       ctx.arc(c.x, c.y, 0.24, 0, 7);
       ctx.lineWidth = px * 1.5;
-      ctx.strokeStyle = blink || !c.suitLow ? '#7fd6ff' : '#ffb86b';
+      ctx.strokeStyle = c.openSeal && c.decompressing ? '#ff5c5c' : blink || !c.suitLow ? '#7fd6ff' : '#ffb86b';
       ctx.stroke();
     }
     if (c.decompressing) {
@@ -1092,11 +1115,16 @@ export class Renderer {
   }
 
   private outlineRoom(room: Room, color: string, width: number): void {
-    const inRoom = new Set(room.cells);
+    this.outlineCells(room.cells, color, width);
+  }
+
+  /** Outline of a set of triangles: the edges that lead out of the set */
+  private outlineCells(cells: string[], color: string, width: number): void {
+    const inSet = new Set(cells);
     const edges: string[] = [];
-    for (const k of room.cells) {
+    for (const k of cells) {
       const [i, j, d] = parseCell(k);
-      for (const e of EDGE_INDICES) if (!inRoom.has(cellKey(...neighbor(i, j, d, e)))) edges.push(edgeKey(i, j, d, e));
+      for (const e of EDGE_INDICES) if (!inSet.has(cellKey(...neighbor(i, j, d, e)))) edges.push(edgeKey(i, j, d, e));
     }
     this.strokeEdges(edges, color, width);
   }

@@ -39,6 +39,7 @@ const ROOM_MACHINES: [string, string, number][] = [
   ['S', 'sensor', 2],
   ['R', 'reaktor', 1],
   ['R', 'kuehler', 1],
+  ['R', 'elektrolyse', 1],
   ['E', 'triebwerk', 2],
   ['Q', 'koje', 9],
   ['M', 'med', 2],
@@ -53,7 +54,6 @@ const ROOM_MACHINES: [string, string, number][] = [
   ['Y', 'o2tank', 2],
   ['Y', 'co2tank', 2],
   ['Y', 'luftpumpe', 1],
-  ['Y', 'elektrolyse', 1],
   ['Y', 'terminal', 1],
 ];
 
@@ -109,7 +109,11 @@ export function createDefaultShip(): Ship {
     for (const { k } of sorted) {
       if (placed >= count) break;
       if (doorSquares.has(squareKey(k))) continue;
-      if (ship.placeMachine(k, type)) placed++;
+      if (ship.placeMachine(k, type)) {
+        // A machine that walls part of the room off from its door would leave crew and pipes no way in: undo it
+        if (roomStaysOpen(ship, label, name)) placed++;
+        else ship.removeMachineAt(k);
+      }
     }
   }
 
@@ -148,6 +152,35 @@ export function createDefaultShip(): Ship {
 }
 
 /** The square a triangle belongs to: the key of its first two coordinates. */
+/**
+ * True when the free floor of a room is one piece and touches its door(s), so that crew can walk from the door to
+ * every free square of the room, and pipes can leave the room (SM6 phase 12: the air pump was walled in).
+ */
+function roomStaysOpen(ship: Ship, label: Map<string, string>, name: string): boolean {
+  const occ = ship.derive().occ;
+  const free = new Set<string>();
+  for (const [k, n] of label) if (n === name && ship.floor.has(k) && !occ.has(k)) free.add(k);
+  if (free.size === 0) return true;
+  const doorCells = [...ship.doors].flatMap((e) => edgeCells(e).map((c) => cellKey(...c)))
+    .filter((k) => label.get(k) === name);
+  const entries = doorCells.filter((k) => free.has(k));
+  if (doorCells.length && entries.length === 0) return false;
+  const start = entries[0] ?? free.values().next().value as string;
+  const seen = new Set<string>([start]);
+  const queue = [start];
+  for (let h = 0; h < queue.length; h++) {
+    const [i, j, d] = parseCell(queue[h]);
+    for (const e of EDGE_INDICES) {
+      if (ship.walls.has(edgeKey(i, j, d, e))) continue;
+      const n = cellKey(...neighbor(i, j, d, e));
+      if (!free.has(n) || seen.has(n)) continue;
+      seen.add(n);
+      queue.push(n);
+    }
+  }
+  return seen.size === free.size;
+}
+
 function squareKey(cell: string): string {
   const [i, j] = parseCell(cell);
   return `${i},${j}`;

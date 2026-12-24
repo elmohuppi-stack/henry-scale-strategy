@@ -160,5 +160,5 @@ describe('the example ship over 30 game days', () => {
     expect(stats.deaths).toEqual([]);
     expect(s.machineList().filter((m) => s.conditionOf(m.anchor) <= BROKEN_AT)).toEqual([]);
     expect(stats.log.some((l) => /maintained|repaired/.test(l))).toBe(true);
-  }, 90_000);
+  }, 1_500_000);
 });

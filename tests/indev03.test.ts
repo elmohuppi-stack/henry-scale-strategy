@@ -3,6 +3,7 @@ import { cellKey } from '../src/sim/grid';
 import { MACHINES, machineCells } from '../src/sim/machines';
 import { Ship, type ShipData } from '../src/sim/ship';
 import { createSim, DT, type SimState, stepSim } from '../src/sim/world';
+import { DAY_SECONDS } from '../src/sim/constants';
 
 const K = (i: number, j: number, d: number) => cellKey(i, j, d);
 
@@ -60,7 +61,7 @@ describe('M2: rotation and states', () => {
     s.setState(K(30, 2, 0), 'aus');
     s.setFacing(K(30, 2, 0), 2);
     const data = JSON.parse(JSON.stringify(s.toJSON())) as ShipData;
-    expect(data.version).toBe(20);
+    expect(data.version).toBe(21);
     const back = Ship.fromJSON(data);
     expect(back.machineAt(K(30, 2, 0))!.state).toBe('aus');
     expect(back.machineAt(K(30, 2, 0))!.facing).toBe(2);
@@ -157,7 +158,7 @@ describe('M4: air, water, food', { timeout: 20000 }, () => {
         s.setState(K(45, 2, 0), 'aktiv');
       }
       const sim = createSim(s);
-      run(s, sim, 600);
+      run(s, sim, Math.round(DAY_SECONDS / DT));
       return sim.water;
     };
     expect(scenario(true)).toBeGreaterThan(scenario(false));

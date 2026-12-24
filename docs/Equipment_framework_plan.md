@@ -74,7 +74,9 @@ That makes **4 × 3 = 12 slots** per crew member.
 | `EVA_O2` | `O2_PER_PERSON_DAY × EVA_AIR_DAYS` = 360 | O₂ units (it replaces `SUIT_O2` = 180) | `constants.ts` |
 | `EVA_SEAL_MIN` | 0.3 | condition: below this an EVA piece leaks (no seal) | `constants.ts` |
 | `VACUUM_SHARE` | head 0.5, torso 0.3, legs 0.1, feet 0.1 | share of the decompression rate that comes through each unsealed section | `constants.ts` |
-| `DECOMP_INJURY_PER_S` | lungs 0.04, eyes 0.02 (head unsealed); torso 0.01 (torso unsealed); legs 0.01 each; feet 0.01 each | health per sim s at full severity | `constants.ts` (extended) |
+| `VACUUM_SURFACE_PER_S` | 0.01 | health per sim s at full severity, on every surface part of an unsealed section (§4.1, §4.6) | `constants.ts` (replaces `DECOMP_INJURY_PER_S`) |
+| `VACUUM_EYES_PER_S` | 0.02 | the same, for each eye, while the head is unsealed | `constants.ts` |
+| `VACUUM_LUNGS_PER_S` | 0.04 | the same, for each lung, while the head is unsealed | `constants.ts` |
 | `ITEM_WEAR_PER_DAMAGE` | 2 | condition an item loses per unit of damage it absorbs | `items.ts` |
 | `ITEM_REPAIR_PER_DAY` | 0.2 | condition per game day for items in a storage that repairs (suit locker, powered) | `items.ts` |
 | `DRESS_S_DEFAULT` | 0.5 | sim s to put on or take off one item when its definition gives none | `items.ts` |
@@ -101,14 +103,18 @@ That makes **4 × 3 = 12 slots** per crew member.
 
 ### 4.1 Body sections
 
-Every body part belongs to one section. It is a static table in `items.ts`, built from `PARTS`, so adding a part means adding it there too. A test checks that no part is left out.
+**Today the game has no sections.** The body is only the part tree in `body.ts`. Vacuum hurts three fixed parts (lungs, eyes, torso) whenever a crew member has no suit. This plan adds the sections in phase E1. Nothing uses them until E2.
 
-| Section | Parts |
-|---|---|
-| head | neck, head, skull, brain, eyes, ears, nose, jaw, tongue |
-| torso | torso, ribcage, spine, heart, liver, stomach, lungs, kidneys, shoulders, arms, hands, fingers |
-| legs | leg_l, leg_r |
-| feet | foot_l, foot_r, all toes |
+Every body part is assigned to one section. It is a static table in `items.ts`, built from `PARTS`, so adding a part means adding it there too. A test checks that no part is left out.
+
+Each part is also marked **surface** or **inner**. Surface parts take vacuum damage when their section is open (§4.6). Inner parts are protected by the body around them.
+
+| Section | Surface parts (hurt by vacuum when open) | Inner parts |
+|---|---|---|
+| head | head, neck, eyes, ears, nose, jaw | skull, brain, tongue |
+| torso | torso, shoulders, arms, hands, fingers | ribcage, spine, heart, liver, stomach, lungs, kidneys |
+| legs | leg_l, leg_r | |
+| feet | foot_l, foot_r, all toes | |
 
 - **Lungs** belong to the torso for **damage** (debris, burns). For **vacuum** they count with the head, because they are hurt by breathing vacuum, and breathing goes through the head.
 - Hands are in the torso section. There are no gloves in this framework; a fifth section would be the place for them if ever needed (§8).
@@ -231,12 +237,14 @@ This replaces the decompression block in `needsAndConditions`.
    - A full set gives 0. No helmet gives 0.5. Only the boots missing gives 0.1.
 3. **If `sev > 0 && open > 0`:**
    - `decompression += DECOMP_PER_S × sev × open × dt`
-   - Injuries, only on unsealed sections, each × `sev × dt`:
-     - head: lungs 0.04, eyes 0.02
-     - torso: torso 0.01
-     - legs: each leg 0.01
-     - feet: each foot 0.01.
+   - **Injuries, spread over each unsealed section:** every **surface** part of that section (§4.1 table) takes `VACUUM_SURFACE_PER_S × sev × dt`, cause `vacuum`.
+   - **Two parts take more:** the eyes take `VACUUM_EYES_PER_S` instead of the surface rate, and the lungs take `VACUUM_LUNGS_PER_S`. Both apply only while the **head** is unsealed.
+   - **Inner parts** take no vacuum damage.
    - **Otherwise** decompression recovers (unchanged).
+
+   **Example,** no helmet: the head, neck, ears, nose and jaw each lose 0.01 per s, the eyes 0.02 and the lungs 0.04. The torso, arms, legs and feet are untouched.
+
+   **Compared with today**, a crew member with nothing on gets hurt on about 30 parts instead of 5: every finger, every toe, the ears, the nose. Each part takes the same low rate as today's torso. The Physiology tab lists all of them, with "vacuum" as the cause.
 4. **Air:** while breathing from the suit, `air` falls by the normal breathing use. With `EVA_O2` = 360, that is 3 game days (180 sim s) at effort 1.
 5. **Full set with air left:** nothing happens to the wearer in vacuum. That's the "survivable for a few days" rule.
 6. **Full set, air empty:** the wearer can't breathe. Suffocation rises at the vacuum rate: `sev` counts as `bad = 1` for someone whose suit is sealed but empty. The phase 6 rule "return before 25 %" normally prevents this.
@@ -489,9 +497,10 @@ Each phase is its own branch and leaves the game fully playable.
 
 1. **E1:** every existing suit test passes, rewritten to use the EVA set: same walk and work factors, same don and doff time, same path rules. The harness gives 0 deaths with no events, as before.
 2. **E1:** a v20 save with one crew member suited and a locker with one suit loads as 4 worn EVA items plus 4 stored ones, air kept.
-3. **E1:** the part table covers every part in `PARTS` exactly once.
+3. **E1:** the part table covers every part in `PARTS` exactly once, and each part is marked surface or inner.
 4. **E2:** debris of 0.3 on the torso of a crew member in the EVA torso: 0.24 reaches the body, and the item loses 0.12 condition.
-5. **E2:** EVA without boots in vacuum: decompression rises at 0.0125/s, and only the feet are injured.
+5. **E2:** EVA without boots in vacuum: decompression rises at 0.0125/s. Both feet and all ten toes lose 0.01 per s. No other part is injured.
+   - **Also:** with nothing on, every surface part of every section is injured, and no inner part is.
 6. **E2:** an EVA piece damaged to 0.25 stops sealing. A crew member in vacuum gets the "leaking" entry and flees.
 7. **E3:** a vacuum repair job, with a crew member wearing an everyday jacket (test item):
    - the jacket ends up held in the suit locker
@@ -508,10 +517,13 @@ Each phase is its own branch and leaves the game fully playable.
 1. **3 game days of EVA air** (360 units). That's what "survivable for a few days" means here, and it doubles today's 90 sim s. It also doubles the O₂ a full refill takes from the tanks. If that's too generous, `EVA_AIR_DAYS` is the one number to change.
 2. **The air sits in the EVA torso piece,** and it needs the helmet to breathe from. Neither piece alone gives air.
 3. **Partial EVA protects partly** (`VACUUM_SHARE`, head 50 %). Crew still only **choose** to enter vacuum in the full set.
-4. **Protection multiplies through the layers,** and the outer layer wears first.
-5. **Walk and work penalties don't shrink with damage;** protection does.
-6. **The suit locker grows to 8 slots** (two full sets, as today), and keeps refilling and now also repairs.
-7. **A Wardrobe is added** as a general storage, although no everyday items exist yet. It's part of the framework, not content.
-8. **Displaced clothes wait in the kit's storage** ("held for"), so a crew member gets their jacket back after EVA work.
-9. **The everyday outfit** defaults to "don't care" and is set per crew member, not as shared outfit policies. Policies (RimWorld's outfit lists) could come later and would write the same `outfit` field.
-10. **Recovering gear from corpses** is automatic for EVA pieces only.
+4. **Vacuum damage spreads over every surface part of an open section,** at 0.01 per s each. The eyes take 0.02 and the lungs 0.04. Inner parts aren't hurt.
+   - Unsuited crew will show many small vacuum injuries instead of a few big ones.
+   - If fingers and toes are lost too easily, lower `VACUUM_SURFACE_PER_S`.
+5. **Protection multiplies through the layers,** and the outer layer wears first.
+6. **Walk and work penalties don't shrink with damage;** protection does.
+7. **The suit locker grows to 8 slots** (two full sets, as today), and keeps refilling and now also repairs.
+8. **A Wardrobe is added** as a general storage, although no everyday items exist yet. It's part of the framework, not content.
+9. **Displaced clothes wait in the kit's storage** ("held for"), so a crew member gets their jacket back after EVA work.
+10. **The everyday outfit** defaults to "don't care" and is set per crew member, not as shared outfit policies. Policies (RimWorld's outfit lists) could come later and would write the same `outfit` field.
+11. **Recovering gear from corpses** is automatic for EVA pieces only.

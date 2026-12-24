@@ -18,7 +18,8 @@
 import { cellKey, centroid, distToSegment, EDGE_INDICES, edgeCells, edgeKey, edgeWorld, neighbor, parseCell, type Pt } from './grid';
 import { MACHINES, machineLoad, type MachineState } from './machines';
 import type { MachineInst, Ship } from './ship';
-import { CREW_SIZE, type Corpse, type CrewMember, decayName, isAlive, spawnCrew, stepCrew } from './crew';
+import { CREW_SIZE, type Corpse, type CrewMember, decayName, ensureRecoverJob, isAlive, spawnCrew, stepCrew } from './crew';
+import type { Item } from './items';
 import { addCorpseJobs, addRepairJobs, type Job } from './jobs';
 import { addMaintenanceJobs, recordCondition, stepCulture, stepWear } from './condition';
 import { outputFactor } from './health';
@@ -110,8 +111,10 @@ export interface SimState {
   corpses: Corpse[];
   /** Jobs of the crew (build, repair, relocate, bury, jettison) */
   jobs: Job[];
-  /** Suits held in each suit locker, by anchor (SM6 phase 6); shared with ship.crewState */
-  lockers: Record<string, number[]>;
+  /** Every item in the game, by uid (equipment E1); shared with ship.crewState */
+  items: Record<number, Item>;
+  /** Item uids held in each storage machine, by anchor (equipment E1; replaces the suit lockers); shared with ship.crewState */
+  storage: Record<string, number[]>;
   /** Airlock cycles by room anchor (SM6 phase 7); not saved */
   airlocks: Record<string, AirlockState>;
   /** Airlock doors open now (SM6 phase 7); not saved */
@@ -242,7 +245,7 @@ export function createSim(ship: Ship, rng: () => number = Math.random): SimState
     time: 0, water: START_WATER, wastewater: 0, biomass: 0, ice: 0, food: START_FOOD,
     o2: {}, co2: {}, roomOf: {}, tanks: {}, tankGas: {}, ventOn: {}, charge: {}, breaches: [], waterRate: 0,
     crew: roster.crew, corpses: roster.corpses, jobs: roster.jobs, contamination: roster.contamination,
-    lockers: roster.lockers ?? (roster.lockers = {}), airlocks: {}, airlockOpen: new Set(), electroOn: {}, electroWant: {}, director: roster.director ??= freshDirector(), fire: roster.fire ??= {}, scorch: roster.scorch ??= {}, burnAcc: {}, burnedNow: [],
+    items: roster.items, storage: roster.storage, airlocks: {}, airlockOpen: new Set(), electroOn: {}, electroWant: {}, director: roster.director ??= freshDirector(), fire: roster.fire ??= {}, scorch: roster.scorch ??= {}, burnAcc: {}, burnedNow: [],
     stats: roster.stats, powered: new Set(), notes: [],
     log: roster.log ?? (roster.log = []), logRev: 0, seenOpen: ship.openEdges(), vacuum: [],
     warnSeen: [], lastDay: 0, issueLogAt: {}, issueOn: {},
@@ -533,7 +536,7 @@ export function stepSim(ship: Ship, sim: SimState, dt = DT): Report {
   airlockStep(ship, sim, dt);
   const closed = closedDoorSet(topo.doorRooms, sim, ship);
   addRepairJobs(ship, sim, sim.jobs);
-  addCorpseJobs(ship, sim.corpses, sim.jobs);
+  addCorpseJobs(ship, sim.corpses, sim.jobs, (k) => ensureRecoverJob(ship, sim, k));
   addMaintenanceJobs(ship, sim.jobs);
   fireJobs(ship, sim, sim.jobs);
   const gulps = stepCrew(ship, sim, dt, closed);

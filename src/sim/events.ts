@@ -8,7 +8,8 @@ import { igniteCells } from './fire';
 import { addJob } from './jobs';
 import { MACHINES } from './machines';
 import { writeLog, roomName } from './log';
-import { OUTER_PARTS, injure } from './body';
+import { OUTER_PARTS } from './body';
+import { injureWorn } from './items';
 import { cellKey, centroid, edgeCells, edgeWorld, parseCell, type Pt } from './grid';
 import type { Ship } from './ship';
 import type { SimState } from './world';
@@ -30,6 +31,11 @@ const TUNING: Record<Difficulty, Tuning> = {
   normal: { dayBudget: 0.75, budgetCap: 3.5, minGapS: 20, quietDays: 1, smallDays: 3, fireChance: 0.35 },
   hard: { dayBudget: 2.5, budgetCap: 7.5, minGapS: 12, quietDays: 1, smallDays: 2, fireChance: 0.5 },
 };
+/**
+ * The budgets are per 60-second day, the length the rates were tuned for. Days are now longer (12 minutes), so the budget
+ * accrues per real minute as before: the event rate per real minute stays the same, the number per game day rises.
+ */
+const TUNED_DAY_S = 60;
 /** Sim seconds between two director checks (2 game hours) */
 export const DIRECTOR_CHECK_S = 5;
 
@@ -126,7 +132,7 @@ export function directorStep(ship: Ship, sim: SimState, dt: number): void {
   expireReactors(sim);
   if (!d.enabled) return;
   const t = TUNING[d.difficulty];
-  d.budget = Math.min(t.budgetCap, d.budget + (t.dayBudget * dt) / DAY_SECONDS);
+  d.budget = Math.min(t.budgetCap, d.budget + (t.dayBudget * dt) / TUNED_DAY_S);
   if (sim.time < d.nextCheck) return;
   d.nextCheck = sim.time + DIRECTOR_CHECK_S;
   const day = Math.floor(sim.time / DAY_SECONDS) + 1;
@@ -215,7 +221,7 @@ function meteor(ship: Ship, sim: SimState, rng: () => number): { room: string } 
     const ids = OUTER_PARTS.filter((id) => !c.body[id].missing);
     if (!ids.length) continue;
     const part = ids[Math.floor(rng() * ids.length)];
-    injure(c.body, part, 0.1 + 0.2 * rng(), 'debris');
+    injureWorn(sim, c, part, 0.1 + 0.2 * rng(), 'debris');
     writeLog(sim, { cat: 'event', sev: 'warn', title: `${c.name} hit`, crew: c.id, text: `${c.name} was hit by debris (${part.replace('_', ' ')}).` });
   }
   // Machine damage near the first breach

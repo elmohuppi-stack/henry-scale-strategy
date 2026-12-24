@@ -140,7 +140,7 @@ describe('biomass, food and wastewater', () => {
     none.placeMachine(K(14, 1, 0), 'kuehler');
     const simNone = createSim(none);
     // two game days: the crew drinks when thirsty, so the wastewater builds up over time
-    const repNone = run(none, simNone, 1200);
+    const repNone = run(none, simNone, Math.round((2 * DAY_SECONDS) / DT));
 
     const with_ = patch(60, 3);
     crewBunks(with_, 0);
@@ -148,7 +148,7 @@ describe('biomass, food and wastewater', () => {
     with_.placeMachine(K(14, 1, 0), 'kuehler');
     with_.placeMachine(K(40, 1, 0), 'aufbereiter');
     const simWith = createSim(with_);
-    const repWith = run(with_, simWith, 1200);
+    const repWith = run(with_, simWith, Math.round((2 * DAY_SECONDS) / DT));
 
     expect(repNone.wastewater).toBeGreaterThan(20);
     expect(repWith.wastewater).toBeLessThan(repNone.wastewater);
@@ -228,7 +228,7 @@ describe('save format 7', () => {
     expect(s.placeMachine(K(2, 0, 0), 'o2auslass')).toBe(true);
     s.setCableBroken(K(3, 0, 1), true);
     const data = JSON.parse(JSON.stringify(s.toJSON())) as ShipData;
-    expect(data.version).toBe(20);
+    expect(data.version).toBe(21);
     const back = Ship.fromJSON(data);
     expect(back.machineAt(K(2, 0, 0))?.type).toBe('o2auslass');
     expect(back.brokenCables.has(K(3, 0, 1))).toBe(true);
@@ -267,12 +267,12 @@ describe('example ship over 30 days', () => {
     expect(rep.foodDays).toBeGreaterThan(5);
     expect(rep.avgO2).toBeGreaterThan(15);
     expect(sim.food).toBeGreaterThan(0);
-  }, 180000);
+  }, 1_500_000);
 
   it('without ice the water runs out within a few weeks', () => {
     const { rep, lowestWater } = playDays(30, false);
     expect(lowestWater).toBe(0);
     expect(rep.warnings.some((w) => w.includes('drinking water'))).toBe(true);
     expect(START_WATER).toBeGreaterThan(0);
-  }, 180000);
+  }, 1_500_000);
 });

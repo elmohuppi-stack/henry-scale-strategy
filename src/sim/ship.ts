@@ -18,15 +18,17 @@ import type { Job } from './jobs';
 import { type Order, orderId, readOrder } from './orders';
 
 import { loadScenario } from './scenario';
+import { EVA_SET, equip, ITEMS, type Item } from './items';
+import { EVA_O2, DAY_SECONDS, O2_PER_PERSON_DAY } from './constants';
 
 export const SHIP_FORMAT = 'raumschiff-dreieck';
 /** Version 7 adds the crew and corpses. Version 8 adds jobs, contamination, crew skills, genes and traits. Version 9 adds planned construction (orders). Version 10 adds the CO2 pipes. Version 11 adds the log. Version 12 adds the hull plating. Version 13 adds machine condition and culture. Version 14 adds injury causes. */
-export const SHIP_VERSION = 20;
+export const SHIP_VERSION = 21;
 /**
  * Older saves that still load. Version 5 had vents: each one becomes an oxygen outlet on load.
  * Versions 4 to 6 have no crew: a new crew is spawned on the bunks.
  */
-const LOADABLE_VERSIONS = [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20];
+const LOADABLE_VERSIONS = [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21];
 
 /** Machine in the save format: [anchor, type, facing 0–7, state] */
 export type MachineRecord = [string, string, number, MachineState];
@@ -62,8 +64,11 @@ export interface ShipData {
   /** Version 13: machine condition and culture, only the values below 1 (older saves: all 1) */
   condition?: [string, number][];
   culture?: [string, number][];
-  /** Version 15: the suits held in each suit locker (anchor → O2 per suit) */
+  /** Version 15: the suits held in each suit locker (anchor → O2 per suit). Version 21 replaces it with items and storage. */
   lockers?: Record<string, number[]>;
+  /** Version 21: every item by uid, and the uids held in each storage machine (equipment framework E1) */
+  items?: Record<string, Item>;
+  storage?: Record<string, number[]>;
   /** Version 16: the airlock doors */
   airlockDoors?: string[];
   /** Version 19: rooms sealed by the captain, emergency vents set open (SM6 phase 10) */
@@ -544,7 +549,8 @@ export class Ship {
         crew: this.crewState.crew,
         corpses: this.crewState.corpses,
         jobs: this.crewState.jobs,
-        lockers: this.crewState.lockers ?? {},
+        items: this.crewState.items,
+        storage: this.crewState.storage,
         director: this.crewState.director,
         contamination: this.crewState.contamination,
         stats: this.crewState.stats,
@@ -602,12 +608,45 @@ export class Ship {
     }
     if (Array.isArray(d.crew)) {
       // Members from older saves get the defaults of newMember for the fields they lack
-      const crew = d.crew.map((c) => ({ ...newMember(c.id, c.name, c.cell, c.bunk), ...c, conditions: migrateConditions(c.conditions) }));
+      // Version 21: equipment. Older saves had one suit per crew member and per locker: each suit becomes the four EVA pieces.
+      const items: Record<number, Item> = {};
+      const storage: Record<string, number[]> = {};
+      if ((version as number) >= 21) {
+        for (const [k, v] of Object.entries(d.items ?? {})) items[Number(k)] = v as Item;
+        for (const [k, v] of Object.entries(d.storage ?? {})) storage[k] = Array.isArray(v) ? v.map(Number) : [];
+      }
+      let uidNext = 1;
+      const newPiece = (def: string, air?: number): number => {
+        const uid = uidNext++;
+        items[uid] = { uid, def, condition: 1, ...(air !== undefined ? { air } : {}) };
+        return uid;
+      };
+      const newSet = (airFrac: number): number[] => EVA_SET.map((def) => newPiece(def, def === 'eva_torso' ? airFrac * EVA_O2 : undefined));
+      if ((version as number) < 21) {
+        // The air of a v20 suit was in units of the old full suit (O2 per person for 90 sim s)
+        const oldFull = (O2_PER_PERSON_DAY * 90) / DAY_SECONDS;
+        const frac = (air: number): number => Math.max(0, Math.min(1, air / oldFull));
+        for (const [a, list] of Object.entries(d.lockers ?? {})) storage[a] = (Array.isArray(list) ? list : []).flatMap((air) => newSet(frac(Number(air))));
+      }
+      const crew = d.crew.map((c) => {
+        const { suit, ...rest } = c as typeof c & { suit?: { air: number } | null };
+        const m = { ...newMember(c.id, c.name, c.cell, c.bunk), ...rest, conditions: migrateConditions(c.conditions) };
+        if ((version as number) < 21) {
+          m.equipment = {};
+          if (suit) {
+            const oldFull = (O2_PER_PERSON_DAY * 90) / DAY_SECONDS;
+            const pieces = newSet(Math.max(0, Math.min(1, suit.air / oldFull)));
+            EVA_SET.forEach((def, i) => equip(m.equipment, ITEMS[def], pieces[i]));
+          }
+        }
+        return m;
+      });
       ship.crewState = {
         crew,
+        items,
+        storage,
         corpses: Array.isArray(d.corpses) ? d.corpses : [],
         jobs: Array.isArray(d.jobs) ? d.jobs : [],
-        lockers: d.lockers && typeof d.lockers === 'object' ? d.lockers : {},
         director: loadDirector(d.director),
         contamination: d.contamination ?? {},
         stats: d.stats ?? { buried: 0, jettisoned: 0 },

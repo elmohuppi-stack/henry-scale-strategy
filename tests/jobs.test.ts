@@ -52,7 +52,7 @@ function worldOf(
     rng: opts.rng ?? (() => 0.99),
     notes: [],
     breaches: [],
-    powered: new Set(opts.powered ?? []),
+    powered: new Set(opts.powered ?? []), items: {}, storage: {},
   };
 }
 

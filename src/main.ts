@@ -7,7 +7,11 @@ import { exposureOf, levelAt } from './sim/air';
 import { cellKey, centroid, distToSegment, edgeCells, edgeWorld, FIELD_AREA_M2, nearestEdge, nearestLattice, parseCell, pointToCell, squareCenter, type Pt } from './sim/grid';
 import { recordChanges, type LogEntry, writeLog } from './sim/log';
 import { explain, roomFlags } from './sim/explain';
-import { BROKEN_AT, CO2_SAFE_MAX, DAY_SECONDS, ELECTRO_FILL_TARGET, MAINTAIN_AT, O2_TARGET_MIN, SUIT_O2, SUIT_RETURN_AT, SUITS_PER_LOCKER, VACUUM_KPA } from './sim/constants';
+import { BROKEN_AT, CO2_SAFE_MAX, DAY_SECONDS, ELECTRO_FILL_TARGET, EVA_SEAL_MIN, MAINTAIN_AT, O2_TARGET_MIN, SUIT_RETURN_AT, VACUUM_KPA } from './sim/constants';
+import {
+  accepts, airOfWorn, ALL_SLOTS, defOf, deleteItems, destroyWorn, equip, gearStats, isSituational, ITEMS, LAYERS, SECTIONS, slotsOf, spawnItem, unequip, wornUids,
+  type SlotKey,
+} from './sim/items';
 import { airlockRooms, beyond, cycleTo, freshAirlock, setAirlockHold, type AirlockRoom, sideEdge, type Side } from './sim/airlock';
 import { renderResourceBar, type ResItem, type Trend } from './ui/resourceBar';
 import { renderLog, type LogFilter } from './ui/logPanel';
@@ -31,11 +35,12 @@ import { type Camera, type CrewView, type Ghost, type Overlay, Renderer, type Vi
 import { crewPoint, extrapolate } from './view/glide';
 import { applyOrder, ORDER_NAMES, orderId, orderProblem, type Order, type OrderMode, type OrderWhat } from './sim/orders';
 import { ACTIONS, actionForKey, assignKey, clashOf, defaultKeyMap, keyLabel, loadKeyMap, normaliseKey, saveKeyMap, type KeyMap } from './ui/keybindings';
+import { tr, LANG, setLang, translateStatic } from './ui/i18n';
 import './style.css';
 
 type ToolId =
   | 'select' | 'floor' | 'floor-remove' | 'wall' | 'wall-remove' | 'door' | 'door-remove' | 'hull' | 'hull-remove'
-  | 'machine' | 'machine-remove' | 'cable' | 'pipe' | 'co2pipe' | 'cut' | 'repair' | 'grab' | 'airlock';
+  | 'machine' | 'machine-remove' | 'cable' | 'pipe' | 'co2pipe' | 'cut' | 'repair' | 'grab' | 'airlock' | 'cancel';
 interface Tool { id: ToolId; name: string; color: string; hint: string }
 
 const TOOLS: Tool[] = [
@@ -57,6 +62,7 @@ const TOOLS: Tool[] = [
   { id: 'cut', name: 'Cut cable', color: '#ff3b3b', hint: 'Cuts the cables under the shape below, to test the grid. Shift repairs.' },
   { id: 'repair', name: 'Repair', color: '#9fe0ff', hint: 'Click a breach in the hull or paint over cut cables to queue repairs. The crew does the work.' },
   { id: 'grab', name: 'Grab ice', color: '#bfe9ff', hint: 'Click an ice chunk within reach: the crew hauls its ice into the hangar.' },
+  { id: 'cancel', name: 'Cancel plan', color: '#ffe08a', hint: 'Click a square or an edge to drop the planned work there: builds, removals, walls, pipes and cables the crew has not made yet. Nothing already built changes.' },
 ];
 /** Tools that paint triangles (floor, cables, pipes, cut, repair) and tools that paint walls */
 const CELL_TOOLS: ToolId[] = ['floor', 'floor-remove', 'cable', 'pipe', 'co2pipe', 'cut', 'repair'];
@@ -139,7 +145,7 @@ function crewViews(): CrewView[] {
       const [cx, cy] = centroid(...parseCell(c.cell));
       dx = nx - cx; dy = ny - cy;
     }
-    return { id: c.id, x, y, dx, dy, moving: next !== undefined, state: c.state, carry: c.carrying ? c.carrying.kind : null, injured: injured(c.body), suited: isSuited(c), decompressing: condition(c, 'decompression') > 0, rescueWait: sim.jobs.some((j) => j.kind === 'rescue' && j.crewId === c.id && j.assignee === null), suitLow: c.suit !== null && c.suit.air < SUIT_RETURN_AT * SUIT_O2 };
+    return { id: c.id, x, y, dx, dy, moving: next !== undefined, state: c.state, carry: c.carrying ? c.carrying.kind : null, injured: injured(c.body), suited: isSuited(c, sim.items), bodyColor: ITEMS[sim.items[c.equipment['torso.vest'] ?? -1]?.def ?? '']?.color ?? ITEMS[sim.items[c.equipment['torso.skin'] ?? -1]?.def ?? '']?.color, shellColor: ITEMS[sim.items[c.equipment['torso.shell'] ?? -1]?.def ?? '']?.color, openSeal: !gearStats(c.equipment, sim.items).fullySealed, decompressing: condition(c, 'decompression') > 0, rescueWait: sim.jobs.some((j) => j.kind === 'rescue' && j.crewId === c.id && j.assignee === null), suitLow: ((a) => a !== null && a.air < SUIT_RETURN_AT * a.max)(airOfWorn(c.equipment, sim.items)) };
   });
 }
 
@@ -327,7 +333,7 @@ function applyHull(edges: string[], remove: boolean): void {
     if (room && ((sim.o2[room.anchor] ?? 0) + (sim.co2[room.anchor] ?? 0)) / room.cells.length > VACUUM_KPA) openRoom ??= room.type;
     construct('decon', 'hull', e);
   }
-  if (openRoom) flashMsg(`Removing plating opens the ${openRoom} to space.`);
+  if (openRoom) flashMsg(tr('Removing plating opens the {room} to space.', { room: tr(openRoom) }));
 }
 /** Walls on edges. Removing also removes doors. */
 function applyWalls(edges: string[], remove: boolean): void {
@@ -443,7 +449,7 @@ function startRelocate(anchor: string): void {
   if (!m) return;
   if (!crewAlive()) { flashMsg('Nobody on board to move it.'); return; }
   relocating = { from: anchor, facing: m.facing };
-  flashMsg(`${MACHINES[m.type]?.name ?? m.type}: click the new square. R rotates, right-click or Esc cancels.`);
+  flashMsg(tr('{name}: click the new square. R rotates, right-click or Esc cancels.', { name: tr(MACHINES[m.type]?.name ?? m.type) }));
 }
 
 /** Places the relocation order for the chosen machine at `cell`. Without a crew the machine moves at once. */
@@ -493,7 +499,7 @@ function rotateMachine(anchor: string): void {
   const before = ship.toJSON();
   ship.setFacing(anchor, m.facing + 1);
   commit(before);
-  flashMsg(`${MACHINES[m.type].name} rotated.`);
+  flashMsg(tr('{name} rotated.', { name: tr(MACHINES[m.type].name) }));
 }
 
 function cycleMachine(anchor: string): void {
@@ -503,7 +509,7 @@ function cycleMachine(anchor: string): void {
   const before = ship.toJSON();
   ship.setState(anchor, next);
   commit(before);
-  flashMsg(`${MACHINES[m.type].name}: ${stateLabel(next)}.`);
+  flashMsg(tr('{name}: {state}.', { name: tr(MACHINES[m.type].name), state: tr(stateLabel(next)) }));
 }
 
 /** Command bar under the map: shown while a machine is selected. */
@@ -515,12 +521,12 @@ function crewInside(anchor: string): number {
   return sim.crew.filter((c) => c.state !== 'dead' && room.cells.includes(c.cell)).length;
 }
 function ventButton(anchor: string): string {
-  if (ship.ventOpen.has(anchor)) return '<button data-cmd="vent" class="danger">Close vent</button>';
+  if (ship.ventOpen.has(anchor)) return `<button data-cmd="vent" class="danger">${tr('Close vent')}</button>`;
   const working = (lastReport?.powered.has(anchor) ?? false) && ship.conditionOf(anchor) > 0;
-  if (!working) return '<button data-cmd="vent" disabled title="The vent needs power and must not be broken.">Vent room</button>';
+  if (!working) return `<button data-cmd="vent" disabled title="${tr('The vent needs power and must not be broken.')}">${tr('Vent room')}</button>`;
   const inside = crewInside(anchor);
   const armed = ventArmed?.anchor === anchor && sim.time - ventArmed.at <= 3;
-  const label = inside > 0 && armed ? `${inside} crew inside. Click again to vent.` : 'Vent room';
+  const label = inside > 0 && armed ? tr('{n} crew inside. Click again to vent.', { n: inside }) : tr('Vent room');
   return `<button data-cmd="vent" class="danger">${label}</button>`;
 }
 function toggleVent(anchor: string): void {
@@ -538,12 +544,12 @@ function renderCommandBar(): void {
   bar.hidden = !m;
   if (!m) return;
   const planned = (ship.crewState?.jobs ?? []).some((j) => j.kind === 'relocate' && j.from === m.anchor);
-  bar.innerHTML = `<span class="name">${MACHINES[m.type].name}</span>
-    <button data-cmd="relocate"${relocating ? ' disabled' : ''}>Relocate</button>
-    <button data-cmd="rotate">Rotate</button>
-    <button data-cmd="state">State</button>
-    <button data-cmd="decon">Deconstruct</button>
-    ${planned ? '<button data-cmd="cancel-relocate">Cancel relocation</button>' : ''}
+  bar.innerHTML = `<span class="name">${tr(MACHINES[m.type].name)}</span>
+    <button data-cmd="relocate"${relocating ? ' disabled' : ''}>${tr('Relocate')}</button>
+    <button data-cmd="rotate">${tr('Rotate')}</button>
+    <button data-cmd="state">${tr('State')}</button>
+    <button data-cmd="decon">${tr('Deconstruct')}</button>
+    ${planned ? `<button data-cmd="cancel-relocate">${tr('Cancel relocation')}</button>` : ''}
     ${m.type === 'notventil' ? ventButton(m.anchor) : ''}`;
 }
 $('command-bar').addEventListener('click', (e) => {
@@ -567,29 +573,29 @@ function jobsTabHtml(c: CrewMember): string {
   const kinds = Object.keys(JOB_NAMES) as JobKind[];
   const prio = kinds.map((k) => {
     const opts = [0, 1, 2, 3, 4].map((n) => `<option value="${n}"${c.priority[k] === n ? ' selected' : ''}>${n}</option>`).join('');
-    return `<tr><td>${JOB_NAMES[k]}</td><td><select data-prio="${k}">${opts}</select></td></tr>`;
+    return `<tr><td>${tr(JOB_NAMES[k])}</td><td><select data-prio="${k}">${opts}</select></td></tr>`;
   }).join('');
   const skills = SKILLS.map((s) => {
     const xp = c.skills[s];
     const lvl = skillLevel(xp);
     const into = (xp - xpForLevel(lvl)) / xpToNext(lvl);
-    return `<tr><td>${SKILL_NAMES[s]}</td><td>${lvl}</td><td>${Math.round(into * 100)} %</td></tr>`;
+    return `<tr><td>${tr(SKILL_NAMES[s])}</td><td>${lvl}</td><td>${Math.round(into * 100)} %</td></tr>`;
   }).join('');
   const orderCounts = new Map<string, number>();
   for (const o of ship.orders.values()) {
-    const name = `${o.mode === 'build' ? 'Build' : 'Take down'} ${ORDER_NAMES[o.what]}`;
+    const name = `${tr(o.mode === 'build' ? 'Build' : 'Take down')} ${tr(ORDER_NAMES[o.what])}`;
     orderCounts.set(name, (orderCounts.get(name) ?? 0) + 1);
   }
-  const orderRows = [...orderCounts].map(([name, n]) => `<tr><td>${name}</td><td>${n} left</td><td>crew</td></tr>`).join('');
+  const orderRows = [...orderCounts].map(([name, n]) => `<tr><td>${name}</td><td>${n} ${tr('left')}</td><td>${tr('crew')}</td></tr>`).join('');
   const open = (ship.crewState?.jobs ?? []).map((j) => {
     const who = j.assignee === null ? '' : (ship.crewState?.crew.find((x) => x.id === j.assignee)?.name ?? '');
     const where = j.to ? `${j.cell} → ${j.to}` : j.cell;
-    const cancel = j.assignee === null ? ` <button data-cancel="${j.id}">Cancel</button>` : '';
-    return `<tr><td>${JOB_NAMES[j.kind]}</td><td>${where}</td><td>${who || 'waiting'}${cancel}</td></tr>`;
+    const cancel = j.assignee === null ? ` <button data-cancel="${j.id}">${tr('Cancel')}</button>` : '';
+    return `<tr><td>${tr(JOB_NAMES[j.kind])}</td><td>${where}</td><td>${who || tr('waiting')}${cancel}</td></tr>`;
   }).join('');
   return `<table class="crew">${prio}</table>
-    <div class="sub">Skills</div><table class="crew"><tr><td><b>Skill</b></td><td><b>Level</b></td><td><b>To next</b></td></tr>${skills}</table>
-    <div class="sub">Open jobs and orders</div>${open || orderRows ? `<table class="crew">${orderRows}${open}</table>` : '<div class="sub">None.</div>'}`;
+    <div class="sub">${tr('Skills')}</div><table class="crew"><tr><td><b>${tr('Skill')}</b></td><td><b>${tr('Level')}</b></td><td><b>${tr('To next')}</b></td></tr>${skills}</table>
+    <div class="sub">${tr('Open jobs and orders')}</div>${open || orderRows ? `<table class="crew">${orderRows}${open}</table>` : `<div class="sub">${tr('None.')}</div>`}`;
 }
 
 /** Crew alive on the ship? Without one, changes apply at once: nobody could carry out an order. */
@@ -611,6 +617,29 @@ function construct(mode: OrderMode, what: OrderWhat, key: string): void {
   ship.addOrder(o);
 }
 
+/**
+ * Cancel plan (SM6 phase 12): drops every planned order on the square or edge under p, and every planned build
+ * the crew has not started there. Built things are not touched.
+ */
+function cancelPlansAt(p: Pt): void {
+  const cell = cellAt(p);
+  const edge = nearestEdge(p[0], p[1]);
+  const before = ship.toJSON();
+  let n = 0;
+  for (const [id, o] of [...ship.orders]) {
+    if (o.key === cell || o.key === edge) { ship.removeOrder(id); n++; }
+  }
+  const roster = ship.crewState;
+  if (roster) {
+    for (const j of [...roster.jobs]) {
+      if (j.kind === 'build' && j.assignee === null && j.cell === cell) { roster.jobs.splice(roster.jobs.indexOf(j), 1); n++; }
+    }
+  }
+  if (n === 0) { flashMsg('Nothing planned here.'); return; }
+  flashMsg(n === 1 ? tr('Planned change cancelled.') : tr('{n} planned changes cancelled.', { n }));
+  commit(before);
+}
+
 /** Cancels a job that nobody is working on. */
 function cancelJob(id: number): void {
   const roster = ship.crewState;
@@ -622,7 +651,7 @@ function cancelJob(id: number): void {
   commit(before);
 }
 function flashMsg(text: string): void {
-  flash = { text, until: Date.now() + 2500 };
+  flash = { text: tr(text), until: Date.now() + 2500 };
   updateStatus();
 }
 
@@ -669,7 +698,7 @@ function rotateHovered(): void {
   const before = ship.toJSON();
   ship.setFacing(m.anchor, m.facing + 1);
   commit(before);
-  flashMsg(`${MACHINES[m.type].name} rotated.`);
+  flashMsg(tr('{name} rotated.', { name: tr(MACHINES[m.type].name) }));
 }
 function cycleHovered(): void {
   const m = hoveredMachine();
@@ -678,7 +707,7 @@ function cycleHovered(): void {
   const before = ship.toJSON();
   ship.setState(m.anchor, next);
   commit(before);
-  flashMsg(`${MACHINES[m.type].name}: ${stateLabel(next)}.`);
+  flashMsg(tr('{name}: {state}.', { name: tr(MACHINES[m.type].name), state: tr(stateLabel(next)) }));
 }
 
 /** Length of a list of edges in meters (one square side = 1.4 m). */
@@ -763,13 +792,13 @@ canvas.addEventListener('pointerdown', (e) => {
     if (!roster || !crewAlive() || !cell) {
       // Nobody to haul it: the ice goes into the hangar at once
       const liters = grabChunkAt(sim, p);
-      flashMsg(`+${liters} L ice in the hangar.`);
+      flashMsg(tr('+{liters} L ice in the hangar.', { liters }));
       afterSimChange();
       return;
     }
     if (roster.jobs.some((j) => j.kind === 'haul' && j.chunk === id)) { flashMsg('A crew member is already hauling that chunk.'); return; }
     addJob(roster.jobs, { kind: 'haul', cell, to: null, chunk: id });
-    flashMsg(`Haul queued: ${chunk.liters} L ice.`);
+    flashMsg(tr('Haul queued: {liters} L ice.', { liters: chunk.liters }));
     afterSimChange();
     return;
   }
@@ -789,7 +818,8 @@ canvas.addEventListener('pointerdown', (e) => {
     last: p,
     edges: new Set(),
   };
-  if (tool === 'door') construct('build', 'door', nearestEdge(p[0], p[1]));
+  if (tool === 'cancel') cancelPlansAt(p);
+  else if (tool === 'door') construct('build', 'door', nearestEdge(p[0], p[1]));
   else if (tool === 'door-remove') construct('decon', 'door', nearestEdge(p[0], p[1]));
   else if (isCellTool() && shape === 'brush') paintAt(p, remove);
   else if (isWallTool() && shape === 'free') stroke.edges.add(nearestEdge(p[0], p[1]));
@@ -916,9 +946,9 @@ function finishRebind(key: string): void {
 /** The key list in the Controls window: click a key to change it. */
 function renderKeySettings(): void {
   const groups = [...new Set(ACTIONS.map((a) => a.group))];
-  $('key-settings').innerHTML = groups.map((g) => `<div class="sub">${g}</div><table class="keys">${
+  $('key-settings').innerHTML = groups.map((g) => `<div class="sub">${tr(g)}</div><table class="keys">${
     ACTIONS.filter((a) => a.group === g).map((a) =>
-      `<tr><td>${a.name}</td><td><button data-rebind="${a.id}">${rebinding === a.id ? 'press a key…' : keyLabel(keyMap[a.id])}</button></td></tr>`,
+      `<tr><td>${tr(a.name)}</td><td><button data-rebind="${a.id}">${rebinding === a.id ? tr('press a key…') : keyLabel(keyMap[a.id])}</button></td></tr>`,
     ).join('')
   }</table>`).join('');
 }
@@ -1002,11 +1032,11 @@ const TOOL_GROUPS: [string, ToolId[]][] = [
   ['Networks', ['cable', 'pipe', 'co2pipe']],
   ['Tools', ['select', 'repair', 'grab', 'cut']],
 ];
-$('tool-list').innerHTML = TOOL_GROUPS.map(([name, ids]) => `<div class="sub">${name}</div>` + ids.map((id) => {
+$('tool-list').innerHTML = TOOL_GROUPS.map(([name, ids]) => `<div class="sub">${tr(name)}</div>` + ids.map((id) => {
   const t = TOOLS.find((x) => x.id === id)!;
-  return `<button data-tool="${t.id}"><span class="sw" style="background:${t.color}"></span>${t.name}<kbd>${keyLabel(keyMap['tool.' + t.id])}</kbd></button>`;
+  return `<button data-tool="${t.id}"><span class="sw" style="background:${t.color}"></span>${tr(t.name)}<kbd>${keyLabel(keyMap['tool.' + t.id])}</kbd></button>`;
 }).join('')).join('');
-$('brush-list').innerHTML = BRUSH_SIZES.map((b) => `<button data-brush="${b.id}">${b.label}</button>`).join('');
+$('brush-list').innerHTML = BRUSH_SIZES.map((b) => `<button data-brush="${b.id}">${tr(b.label)}</button>`).join('');
 document.querySelectorAll<HTMLButtonElement>('[data-tool]').forEach((b) => (b.onclick = () => setTool(b.dataset.tool as ToolId)));
 document.querySelectorAll<HTMLButtonElement>('[data-brush]').forEach((b) => (b.onclick = () => setBrush(BRUSH_SIZES.findIndex((x) => x.id === b.dataset.brush))));
 
@@ -1021,9 +1051,9 @@ function buildShapeSelect(): void {
     shapeSelect.innerHTML = list.length
       ? SHAPE_GROUPS.map((g) => {
         const items = list.filter((s) => SHAPES[s].group === g);
-        return items.length ? `<optgroup label="${g}">${items.map((s) => `<option value="${s}">${SHAPES[s].name}</option>`).join('')}</optgroup>` : '';
+        return items.length ? `<optgroup label="${tr(g)}">${items.map((s) => `<option value="${s}">${tr(SHAPES[s].name)}</option>`).join('')}</optgroup>` : '';
       }).join('')
-      : '<option value="">– (not for this tool)</option>';
+      : `<option value="">${tr('– (not for this tool)')}</option>`;
   }
   shapeSelect.value = isShapeTool() ? shape : '';
   shapeSelect.disabled = !isShapeTool();
@@ -1037,10 +1067,10 @@ function buildShapeOpts(): void {
     shapeOptsKey = key;
     el.innerHTML = fields.map((f) => {
       if (f.options) {
-        const opts2 = f.options.map(([v, l]) => `<option value="${v}">${l}</option>`).join('');
-        return `<label class="opt"><span>${f.label}</span><select data-opt="${f.key}">${opts2}</select></label>`;
+        const opts2 = f.options.map(([v, l]) => `<option value="${v}">${tr(l)}</option>`).join('');
+        return `<label class="opt"><span>${tr(f.label)}</span><select data-opt="${f.key}">${opts2}</select></label>`;
       }
-      return `<label class="opt"><span>${f.label}</span><input type="number" data-opt="${f.key}" min="${f.min}" max="${f.max}" step="${f.step}"></label>`;
+      return `<label class="opt"><span>${tr(f.label)}</span><input type="number" data-opt="${f.key}" min="${f.min}" max="${f.max}" step="${f.step}"></label>`;
     }).join('');
     el.querySelectorAll<HTMLInputElement | HTMLSelectElement>('[data-opt]').forEach((input) => {
       input.onchange = () => {
@@ -1061,7 +1091,7 @@ function buildShapeOpts(): void {
 }
 
 const machineSelect = $('machine-select') as HTMLSelectElement;
-machineSelect.innerHTML = Object.values(MACHINES).map((m) => `<option value="${m.id}">${m.name} → ${m.roomType}</option>`).join('');
+machineSelect.innerHTML = Object.values(MACHINES).map((m) => `<option value="${m.id}">${tr(m.name)}${m.roomType ? ` → ${tr(m.roomType)}` : ''}</option>`).join('');
 machineSelect.value = machineId;
 machineSelect.onchange = () => { machineId = machineSelect.value; refreshUi(); };
 
@@ -1132,7 +1162,7 @@ function hintChecks(now: number): void {
   if ([...rep.issues.values()].some((i) => i.text.includes('shed because the power is short'))) ids.push('power');
   if (sim.director.history.some((h) => h.id === 'dieoff')) ids.push('dieoff');
   const lockers = ship.machineList().filter((m) => m.type === 'anzugspind');
-  if (lockers.length && lockers.every((m) => (sim.lockers[m.anchor]?.length ?? 0) === 0)) ids.push('suit');
+  if (lockers.length && lockers.every((m) => (sim.storage[m.anchor]?.length ?? 0) === 0)) ids.push('suit');
   hints.trigger(ids, now);
   hints.tick(now);
 }
@@ -1177,9 +1207,9 @@ function dayLabel(): string {
   const s = ship.crewState?.scenario;
   const day = Math.floor(sim.time / DAY_SECONDS) + 1;
   if (!s || s.mode !== 'survive') return formatTime(sim.time).full;
-  if (s.result?.kind === 'won') return `Day ${day} · goal reached ✓`;
-  if (s.result) return `Day ${day} · lost`;
-  return `Day ${day} / ${s.goalDays}`;
+  if (s.result?.kind === 'won') return tr('Day {day} · goal reached ✓', { day });
+  if (s.result) return tr('Day {day} · lost', { day });
+  return tr('Day {day} / {goal}', { day, goal: s.goalDays });
 }
 
 /** The share of the goal reached in a running survive run (null in build mode). */
@@ -1207,12 +1237,12 @@ $('import').onclick = () => $('file').click();
     replaceShip(Ship.fromJSON(JSON.parse(await file.text())));
     centerShip();
   } catch (err) {
-    alert(`Import failed: ${(err as Error).message}`);
+    alert(tr('Import failed: {msg}', { msg: (err as Error).message }));
   }
 };
 // Crew panel: tabs and close button (one listener, so it survives the panel being redrawn)
 $('crew-panel').addEventListener('click', (e) => {
-  const el = (e.target as HTMLElement).closest<HTMLElement>('[data-tab],[data-close],[data-cancel],[data-allparts],[data-injure]');
+  const el = (e.target as HTMLElement).closest<HTMLElement>('[data-tab],[data-close],[data-cancel],[data-allparts],[data-injure],[data-give],[data-damage]');
   if (!el) return;
   if (el.dataset.close !== undefined) { selectedCrew = null; refreshUi(); return; }
   if (el.dataset.allparts !== undefined) { showAllParts = !showAllParts; renderCrewPanel(); return; }
@@ -1223,11 +1253,40 @@ $('crew-panel').addEventListener('click', (e) => {
     return;
   }
   if (el.dataset.cancel !== undefined) { cancelJob(Number(el.dataset.cancel)); return; }
+  // Debug (equipment E4): give an item to the crew member, or damage a worn one
+  if (el.dataset.give !== undefined) {
+    const who = sim.crew.find((x) => x.id === Number(el.dataset.give));
+    const sel = document.getElementById('give-def') as HTMLSelectElement | null;
+    if (who && sel) giveItem(who, sel.value);
+    renderCrewPanel();
+    return;
+  }
+  if (el.dataset.damage !== undefined) {
+    const who = sim.crew.find((x) => x.id === Number(el.dataset.damage));
+    const worn = who ? wornUids(who.equipment) : [];
+    if (who && worn.length) {
+      const u = worn[Math.floor(Math.random() * worn.length)];
+      sim.items[u].condition = Math.max(0, sim.items[u].condition - 0.3);
+      if (sim.items[u].condition <= 0) destroyWorn(sim, who, u);
+    }
+    renderCrewPanel();
+    return;
+  }
   crewTab = el.dataset.tab as typeof crewTab;
   renderCrewPanel();
 });
 $('crew-panel').addEventListener('change', (e) => {
   const el = e.target as HTMLSelectElement;
+  // Everyday outfit (equipment E4): empty = don't care
+  if (el.dataset.outfit !== undefined) {
+    const c = sim.crew.find((x) => x.id === selectedCrew);
+    if (c) {
+      const k = el.dataset.outfit as SlotKey;
+      if (el.value === '') delete c.outfit[k];
+      else c.outfit[k] = el.value;
+    }
+    return;
+  }
   if (!el.dataset.prio) return;
   const c = sim.crew.find((x) => x.id === selectedCrew);
   if (c) c.priority[el.dataset.prio as JobKind] = Number(el.value);
@@ -1243,6 +1302,10 @@ $('debug-btn').onclick = toggleDebug;
 $('cut-btn').onclick = cutCable;
 $('help-btn').onclick = toggleHelp;
 $('help-close').onclick = toggleHelp;
+$('lang-btn').textContent = LANG === 'de' ? 'English' : 'Deutsch';
+$('lang-btn').onclick = () => { setLang(LANG === 'de' ? 'en' : 'de'); location.reload(); };
+document.documentElement.lang = LANG;
+translateStatic(document.body);
 
 // The side panels start below the top bar, whatever its height (it wraps on narrow windows)
 const topbar = $('topbar');
@@ -1268,9 +1331,9 @@ function refreshUi(): void {
     const v = b.dataset.speed!;
     b.disabled = scenarioLost();
     b.classList.toggle('on', v === 'pause' ? paused : !paused && Number(v) === SPEEDS[speedIdx]);
-    b.title = v === 'pause' ? `Pause (${keyLabel(keyMap.pause)})` : `Speed ${v}× (${keyLabel(keyMap[`speed${v}`])})`;
+    b.title = v === 'pause' ? `${tr('Pause')} (${keyLabel(keyMap.pause)})` : `${tr('Speed')} ${v}× (${keyLabel(keyMap[`speed${v}`])})`;
   });
-  $('view-btn').textContent = `View: ${VIEWS.find((v) => v.id === viewMode)!.name}`;
+  $('view-btn').textContent = `${tr('View')}: ${tr(VIEWS.find((v) => v.id === viewMode)!.name)}`;
   renderInfo();
   updateStatus();
   renderPanels();
@@ -1286,35 +1349,35 @@ const CONDITION_NAMES: Record<string, string> = {
 function simHtml(): string {
   const r = lastReport;
   if (!r) return '';
-  const days = (d: number) => (Number.isFinite(d) ? `${d.toFixed(0)} days` : 'unlimited');
+  const days = (d: number) => (Number.isFinite(d) ? `${d.toFixed(0)} ${tr('days')}` : tr('unlimited'));
   const shown = r.warnings.slice(0, 8).map((w) => `<div class="warn">⚠ ${w}</div>`).join('');
-  const more = r.warnings.length > 8 ? `<div class="warn">… ${r.warnings.length - 8} more</div>` : '';
+  const more = r.warnings.length > 8 ? `<div class="warn">${tr('… {n} more', { n: r.warnings.length - 8 })}</div>` : '';
   const pct = (x: number) => `${Math.round(x * 100)} %`;
-  const crewRows = r.crewInfo.map((c) => `<tr><td>${c.name}</td><td>${STATE_NAMES[c.state] ?? c.state}</td><td>${pct(c.food)} · ${pct(c.water)} · ${pct(c.rest)}</td><td>${c.conditions.map((k) => CONDITION_NAMES[k] ?? k).join(', ')}</td></tr>`).join('');
-  const corpseRows = r.corpseInfo.map((k) => `<tr><td>${k.name}</td><td colspan="3">corpse · ${k.decay}</td></tr>`).join('');
+  const crewRows = r.crewInfo.map((c) => `<tr><td>${c.name}</td><td>${tr(STATE_NAMES[c.state] ?? c.state)}</td><td>${pct(c.food)} · ${pct(c.water)} · ${pct(c.rest)}</td><td>${c.conditions.map((k) => tr(CONDITION_NAMES[k] ?? k)).join(', ')}</td></tr>`).join('');
+  const corpseRows = r.corpseInfo.map((k) => `<tr><td>${k.name}</td><td colspan="3">${tr('corpse')} · ${k.decay}</td></tr>`).join('');
   return `<hr class="sep-line">
-    <h3>Simulation · Day ${r.day}</h3>
+    <h3>${tr('Simulation · Day {day}', { day: r.day })}</h3>
     <table>
-      <tr><td>Crew</td><td>${r.crew} alive${r.corpses ? ` · ${r.corpses} corpse(s)` : ''}</td></tr>
-      <tr><td>Power</td><td>${r.supplyMW.toFixed(0)} / ${r.demandMW.toFixed(0)} MW</td></tr>
-      <tr><td>O2 avg</td><td>${r.avgO2.toFixed(1)} kPa</td></tr>
-      <tr><td>CO2 avg</td><td>${r.avgCO2.toFixed(2)} kPa</td></tr>
-      <tr><td>Water</td><td>${r.water.toFixed(0)} L · ${days(r.waterDays)}</td></tr>
-      <tr><td>Wastewater</td><td>${r.wastewater.toFixed(0)} L</td></tr>
-      <tr><td>Ice in hangar</td><td>${r.ice.toFixed(0)} L</td></tr>
-      <tr><td>Biomass</td><td>${r.biomass.toFixed(0)}</td></tr>
-      <tr><td>Food</td><td>${r.food.toFixed(0)} · ${days(r.foodDays)}</td></tr>
-      <tr><td>Ice chunks in reach</td><td>${r.chunks}</td></tr>
-      <tr><td>Random events</td><td>${sim.director.enabled ? 'on' : 'off'}${sim.director.active.length ? ' · ' + sim.director.active.length + ' running' : ''}</td></tr>
-      <tr><td>Jobs</td><td>${r.openJobs} open · ${r.buried} buried · ${r.jettisoned} jettisoned</td></tr>
-      ${r.contaminated ? `<tr><td>Contamination</td><td>${r.contaminated} triangle(s)</td></tr>` : ''}
-    </table>${crewRows || corpseRows ? `<table class="crew"><tr><td><b>Name</b></td><td><b>State</b></td><td><b>Food · water · rest</b></td><td><b>Conditions</b></td></tr>${crewRows}${corpseRows}</table>` : ''}${shown}${more}`;
+      <tr><td>${tr('Crew')}</td><td>${tr('{n} alive', { n: r.crew })}${r.corpses ? ` · ${r.corpses} ${tr('corpse(s)')}` : ''}</td></tr>
+      <tr><td>${tr('Power')}</td><td>${r.supplyMW.toFixed(0)} / ${r.demandMW.toFixed(0)} MW</td></tr>
+      <tr><td>${tr('O2 avg')}</td><td>${r.avgO2.toFixed(1)} kPa</td></tr>
+      <tr><td>${tr('CO2 avg')}</td><td>${r.avgCO2.toFixed(2)} kPa</td></tr>
+      <tr><td>${tr('Water')}</td><td>${r.water.toFixed(0)} L · ${days(r.waterDays)}</td></tr>
+      <tr><td>${tr('Wastewater')}</td><td>${r.wastewater.toFixed(0)} L</td></tr>
+      <tr><td>${tr('Ice in hangar')}</td><td>${r.ice.toFixed(0)} L</td></tr>
+      <tr><td>${tr('Biomass')}</td><td>${r.biomass.toFixed(0)}</td></tr>
+      <tr><td>${tr('Food')}</td><td>${r.food.toFixed(0)} · ${days(r.foodDays)}</td></tr>
+      <tr><td>${tr('Ice chunks in reach')}</td><td>${r.chunks}</td></tr>
+      <tr><td>${tr('Random events')}</td><td>${tr(sim.director.enabled ? 'on' : 'off')}${sim.director.active.length ? ' · ' + sim.director.active.length + ' ' + tr('running') : ''}</td></tr>
+      <tr><td>${tr('Jobs')}</td><td>${r.openJobs} ${tr('open')} · ${r.buried} ${tr('buried')} · ${r.jettisoned} ${tr('jettisoned')}</td></tr>
+      ${r.contaminated ? `<tr><td>${tr('Contamination')}</td><td>${r.contaminated} ${tr('triangle(s)')}</td></tr>` : ''}
+    </table>${crewRows || corpseRows ? `<table class="crew"><tr><td><b>${tr('Name')}</b></td><td><b>${tr('State')}</b></td><td><b>${tr('Food · water · rest')}</b></td><td><b>${tr('Conditions')}</b></td></tr>${crewRows}${corpseRows}</table>` : ''}${shown}${more}`;
 }
 
 // ---------- Crew panel ----------
 /** The crew member the crew panel shows (by crew id), or null when the panel is closed */
 let selectedCrew: number | null = null;
-let crewTab: 'physiology' | 'needs' | 'jobs' = 'needs';
+let crewTab: 'physiology' | 'needs' | 'gear' | 'jobs' = 'needs';
 
 /** The living crew member under point p (within 0.6 squares of their triangle), if any. */
 function crewAt(p: Pt): CrewMember | undefined {
@@ -1334,32 +1397,95 @@ let showAllParts = false;
 const pct = (x: number): string => `${Math.round(Math.max(0, Math.min(1, x)) * 100)} %`;
 
 function describeAction(c: CrewMember): string {
-  if (c.state === 'dead') return 'dead';
-  if (c.state === 'unconscious') return 'unconscious';
+  if (c.state === 'dead') return tr('dead');
+  if (c.state === 'unconscious') return tr('unconscious');
   const a = c.action;
-  if (!a) return 'idle';
+  if (!a) return tr('idle');
   if (a.kind === 'walk') {
-    if (a.goal === 'bunk') return 'walking to the bunk';
-    return a.goal === 'sickbay' ? 'walking to the sickbay' : 'walking to breathable air';
+    if (a.goal === 'bunk') return tr('walking to the bunk');
+    return tr(a.goal === 'sickbay' ? 'walking to the sickbay' : 'walking to breathable air');
   }
-  if (a.kind === 'eat') return 'eating';
-  if (a.kind === 'drink') return 'drinking';
-  if (a.kind === 'treat') return `being treated in the sickbay (${injured(c.body) ? 'injuries' : 'fever'})`;
+  if (a.kind === 'eat') return tr('eating');
+  if (a.kind === 'drink') return tr('drinking');
+  if (a.kind === 'treat') return tr('being treated in the sickbay ({what})', { what: tr(injured(c.body) ? 'injuries' : 'fever') });
   if (a.kind === 'job') {
     const j = ship.crewState?.jobs.find((x) => x.id === a.jobId);
-    if (!j) return 'job';
-    return `${JOB_NAMES[j.kind]}, ${j.stage === 0 ? 'first' : 'second'} stage`;
+    if (!j) return tr('job');
+    return `${tr(JOB_NAMES[j.kind])}, ${tr(j.stage === 0 ? 'first' : 'second')} ${tr('stage')}`;
   }
   if (a.kind === 'order') {
     const o = ship.orders.get(a.id);
-    return o ? `${o.mode === 'build' ? 'building' : 'taking down'} a ${ORDER_NAMES[o.what]}` : 'order';
+    return o ? `${tr(o.mode === 'build' ? 'building' : 'taking down')} ${tr(ORDER_NAMES[o.what])}` : tr('order');
   }
-  if (a.kind === 'suit') return a.mode === 'don' ? 'putting on a suit' : 'returning a suit';
-  return a.bunk ? 'sleeping in the bunk' : 'sleeping on the floor';
+  if (a.kind === 'dress') return tr(a.mode === 'don' ? 'putting on a suit' : a.mode === 'refill' ? 'refilling a suit' : a.mode === 'outfit' ? 'changing clothes' : 'returning a suit');
+  return tr(a.bunk ? 'sleeping in the bunk' : 'sleeping on the floor');
+}
+
+/** Gear tab (equipment framework E4): the slot grid, what the gear does, and the everyday outfit. */
+const GEAR_ROWS = ['head', 'torso', 'legs', 'feet'] as const;
+function gearSlotCell(c: CrewMember, key: SlotKey): string {
+  const uid = c.equipment[key];
+  const it = uid !== undefined ? sim.items[uid] : undefined;
+  const def = it ? ITEMS[it.def] : undefined;
+  if (!it || !def) return '<td class="slot empty">—</td>';
+  const leak = def.seals && it.condition < EVA_SEAL_MIN ? ' leak' : '';
+  return `<td class="slot${leak}" title="${tr(def.name)}"><span class="sw" style="background:${def.color}"></span>${tr(def.short)} <span class="cond">${pct(it.condition)}</span></td>`;
+}
+function gearTabHtml(c: CrewMember): string {
+  const g = gearStats(c.equipment, sim.items);
+  const sealedN = SECTIONS.filter((s) => g.sealed[s]).length;
+  const open = SECTIONS.filter((s) => !g.sealed[s]);
+  const vac = g.fullySealed ? `<span style="color:var(--ok)">${tr('sealed')} 4/4</span>`
+    : sealedN ? `<span style="color:var(--warn)">${tr('partly sealed')} ${sealedN}/4: ${open.map((s) => tr(s)).join(', ')} ${tr('open')}</span>`
+      : `<span style="color:var(--dim)">${tr('not sealed')}</span>`;
+  const air = airOfWorn(c.equipment, sim.items);
+  const grid = `<table class="gear"><tr><td></td>${LAYERS.map((l) => `<th>${tr(l[0].toUpperCase() + l.slice(1))}</th>`).join('')}</tr>
+    ${GEAR_ROWS.map((s) => `<tr><th>${tr(s[0].toUpperCase() + s.slice(1))}</th>${LAYERS.map((l) => gearSlotCell(c, `${s}.${l}`)).join('')}</tr>`).join('')}</table>`;
+  const summary = `<table>
+    <tr><td>${tr('Walking')}</td><td>×${g.walk.toFixed(2)}</td></tr>
+    <tr><td>${tr('Work')}</td><td>×${g.work.toFixed(2)}</td></tr>
+    <tr><td>${tr('Vacuum')}</td><td>${vac}</td></tr>
+    ${air ? `<tr><td>${tr('Air')}</td><td>${pct(air.air / air.max)}</td></tr>` : ''}
+  </table>`;
+  const onBoard = (id: string) => Object.values(sim.items).filter((i) => i.def === id).length;
+  const select = (key: SlotKey) => {
+    const want = c.outfit[key] ?? '';
+    const opts = Object.values(ITEMS)
+      .filter((d) => !d.hidden && !d.situational && slotsOf(d).includes(key))
+      .map((d) => `<option value="${d.id}" ${want === d.id ? 'selected' : ''}>${tr(d.name)} (${onBoard(d.id)} ${tr('on board')})</option>`).join('');
+    return `<label class="outfit-row"><span>${tr(key.split('.')[0][0].toUpperCase() + key.split('.')[0].slice(1))} ${tr(key.split('.')[1])}</span>
+      <select data-outfit="${key}"><option value="">${tr("Don't care")}</option><option value="none" ${want === 'none' ? 'selected' : ''}>${tr('Nothing')}</option>${opts}</select></label>`;
+  };
+  const outfitSet = Object.values(c.outfit).filter((v) => v !== undefined).length;
+  const outfit = `<h3>${tr('Outfit')}</h3><p>${tr('Everyday outfit')}: ${outfitSet} ${tr('slots set.')}</p>
+    <details><summary>${tr('Edit outfit')}</summary>${ALL_SLOTS.filter((k) => !isSituational(ITEMS[c.outfit[k] ?? ''])).map(select).join('')}</details>`;
+  const debug = debugOn ? `<h3>${tr('Debug')}</h3>
+    <p><select id="give-def">${Object.values(ITEMS).map((d) => `<option value="${d.id}">${tr(d.name)}${d.hidden ? ' (test)' : ''}</option>`).join('')}</select>
+    <button data-give="${c.id}">${tr('Give')}</button>
+    <button data-damage="${c.id}">${tr('Damage worn item')}</button></p>` : '';
+  return `${grid}${summary}${outfit}${debug}`;
+}
+
+/** Debug: puts an item on a crew member; a displaced item goes to the first storage that takes it, else it is lost. */
+function giveItem(c: CrewMember, defId: string): void {
+  const def = ITEMS[defId];
+  if (!def) return;
+  const uid = spawnItem(sim, defId);
+  for (const k of slotsOf(def)) {
+    const occ = c.equipment[k];
+    if (occ !== undefined) {
+      unequip(c.equipment, occ);
+      const odef = defOf(sim, occ);
+      const a = Object.keys(sim.storage).find((x) => odef && accepts(MACHINES[ship.machines.get(x) ?? '']?.storage?.accepts ?? [], odef));
+      if (a !== undefined) sim.storage[a].push(occ); else deleteItems(sim, [occ]);
+    }
+  }
+  equip(c.equipment, def, uid);
 }
 
 function crewTabHtml(c: CrewMember): string {
   if (crewTab === 'jobs') return jobsTabHtml(c);
+  if (crewTab === 'gear') return gearTabHtml(c);
   if (crewTab === 'physiology') {
     const cap = capacities(c.body);
     const caps: [string, number][] = [
@@ -1370,8 +1496,8 @@ function crewTabHtml(c: CrewMember): string {
     ];
     const pn = pain(c.body);
     const painColour = pn >= 0.6 ? 'var(--danger)' : pn >= 0.25 ? 'var(--warn)' : '';
-    const capRows = caps.map(([n, v]) => `<tr><td>${n}</td><td>${pct(v)}</td></tr>`).join('')
-      + `<tr><td>Pain</td><td style="color:${painColour}">${pct(pn)}</td></tr>`;
+    const capRows = caps.map(([n, v]) => `<tr><td>${tr(n)}</td><td>${pct(v)}</td></tr>`).join('')
+      + `<tr><td>${tr('Pain')}</td><td style="color:${painColour}">${pct(pn)}</td></tr>`;
     // Injuries first: parts that are hurt, missing or replaced, worst first (SM6 phase 4)
     const hurtParts = PARTS.filter((p) => c.body[p.id].missing || c.body[p.id].replacement || c.body[p.id].health < 1)
       .sort((a, b) => efficiency(c.body, a.id) - efficiency(c.body, b.id));
@@ -1382,31 +1508,32 @@ function crewTabHtml(c: CrewMember): string {
       const cause = c.body[p.id].cause ? `<span style="color:var(--dim)">${c.body[p.id].cause}</span>` : '';
       return `<tr class="${cls}"><td>${partName(p.id)}${p.vital ? ' ♥' : ''}</td><td>${cause}</td><td>${pct(e)}</td></tr>`;
     }).join('');
-    const none = !showAllParts && !hurtParts.length ? '<p style="color:var(--dim)">No injuries.</p>' : '';
-    const debugBtn = debugOn ? `<button data-injure="${c.id}">Injure (test)</button>` : '';
-    return `<table>${capRows}</table><h3>${showAllParts ? 'Body parts' : 'Injuries'}</h3>${none}<table>${partRows}</table>
-      <p><button data-allparts="1">${showAllParts ? 'Show injuries only' : 'Show all parts'}</button> ${debugBtn}</p>
-      <p>♥ = vital part: losing it is death.</p>`;
+    const none = !showAllParts && !hurtParts.length ? `<p style="color:var(--dim)">${tr('No injuries.')}</p>` : '';
+    const debugBtn = debugOn ? `<button data-injure="${c.id}">${tr('Injure (test)')}</button>` : '';
+    return `<table>${capRows}</table><h3>${tr(showAllParts ? 'Body parts' : 'Injuries')}</h3>${none}<table>${partRows}</table>
+      <p><button data-allparts="1">${tr(showAllParts ? 'Show injuries only' : 'Show all parts')}</button> ${debugBtn}</p>
+      <p>${tr('♥ = vital part: losing it is death.')}</p>`;
   }
   const bar = (label: string, v: number) =>
-    `<div class="bar"><span>${label}</span><div class="track"><i style="width:${Math.round(v * 100)}%"></i></div><b>${pct(v)}</b></div>`;
+    `<div class="bar"><span>${tr(label)}</span><div class="track"><i style="width:${Math.round(v * 100)}%"></i></div><b>${pct(v)}</b></div>`;
   const conds = c.conditions.length
-    ? c.conditions.map((x) => `<tr><td>${CONDITION_NAMES[x.id] ?? x.id}</td><td>${pct(x.severity)}</td></tr>`).join('')
-    : '<tr><td colspan="2">none</td></tr>';
-  const room = ship.roomAt(c.cell)?.type ?? '—';
-  const suitFrac = c.suit ? Math.min(1, c.suit.air / SUIT_O2) : 0;
-  const suitBar = c.suit
-    ? `<div class="bar"><span>Suit air</span><div class="track"><i style="width:${Math.round(suitFrac * 100)}%;background:${c.suit.air < SUIT_RETURN_AT * SUIT_O2 ? '#ffb86b' : '#7fd6ff'}"></i></div><b>${pct(suitFrac)}</b></div>`
+    ? c.conditions.map((x) => `<tr><td>${tr(CONDITION_NAMES[x.id] ?? x.id)}</td><td>${pct(x.severity)}</td></tr>`).join('')
+    : `<tr><td colspan="2">${tr('none')}</td></tr>`;
+  const room = tr(ship.roomAt(c.cell)?.type ?? '—');
+  const air = airOfWorn(c.equipment, sim.items);
+  const suitFrac = air ? Math.min(1, air.air / air.max) : 0;
+  const suitBar = air
+    ? `<div class="bar"><span>${tr('Suit air')}</span><div class="track"><i style="width:${Math.round(suitFrac * 100)}%;background:${air.air < SUIT_RETURN_AT * air.max ? '#ffb86b' : '#7fd6ff'}"></i></div><b>${pct(suitFrac)}</b></div>`
     : '';
   return `${bar('Food', c.food)}${bar('Water', c.water)}${bar('Rest', c.rest)}${suitBar}
-    <h3>Now</h3>
+    <h3>${tr('Now')}</h3>
     <table>
-      <tr><td>Doing</td><td>${describeAction(c)}</td></tr>
-      <tr><td>Room</td><td>${room}</td></tr>
-      <tr><td>Bunk</td><td>${c.bunk ? 'yes' : 'none'}</td></tr>
-      <tr><td>Wearing</td><td>${c.suit ? 'EVA suit' : 'nothing'}</td></tr>
+      <tr><td>${tr('Doing')}</td><td>${describeAction(c)}</td></tr>
+      <tr><td>${tr('Room')}</td><td>${room}</td></tr>
+      <tr><td>${tr('Bunk')}</td><td>${tr(c.bunk ? 'yes' : 'none')}</td></tr>
+      <tr><td>${tr('Wearing')}</td><td>${tr(wornUids(c.equipment).length ? 'EVA set' : 'nothing')}</td></tr>
     </table>
-    <h3>Conditions</h3>
+    <h3>${tr('Conditions')}</h3>
     <table>${conds}</table>`;
 }
 
@@ -1416,10 +1543,10 @@ function renderCrewPanel(): void {
   if (selectedCrew !== null && !c) selectedCrew = null;
   panel.hidden = !c;
   if (!c) return;
-  const tab = (id: 'physiology' | 'needs' | 'jobs', label: string) =>
-    `<button data-tab="${id}" class="${crewTab === id ? 'on' : ''}">${label}</button>`;
-  const state = c.state === 'dead' ? 'Dead' : (STATE_NAMES[c.state] ?? c.state);
-  panel.innerHTML = `<div class="tabs">${tab('physiology', 'Physiology')}${tab('needs', 'Needs')}${tab('jobs', 'Jobs')}<button data-close class="close" title="Close">×</button></div>
+  const tab = (id: 'physiology' | 'needs' | 'gear' | 'jobs', label: string) =>
+    `<button data-tab="${id}" class="${crewTab === id ? 'on' : ''}">${tr(label)}</button>`;
+  const state = tr(c.state === 'dead' ? 'Dead' : (STATE_NAMES[c.state] ?? c.state));
+  panel.innerHTML = `<div class="tabs">${tab('physiology', 'Physiology')}${tab('needs', 'Needs')}${tab('gear', 'Gear')}${tab('jobs', 'Jobs')}<button data-close class="close" title="${tr('Close')}">×</button></div>
     <div class="name">${c.name}</div>
     <div class="sub">${state}</div>
     ${crewTabHtml(c)}`;
@@ -1429,33 +1556,33 @@ function renderCrewPanel(): void {
 /** Airlock info (SM6 phase 7): the cycle state, the captain's cycle buttons and the hold toggle. */
 function airlockHtml(ar: AirlockRoom): string {
   const st = sim.airlocks[ar.room.anchor] ?? freshAirlock();
-  const sideName = (s: Side): string => beyond(ship, ar.room, sideEdge(ar, s))?.type ?? 'space';
-  const phase: Record<string, string> = { idle: 'idle', pumping: 'pumping', open: 'door open', closing: 'closing' };
-  const pump = ar.pumps.length ? '' : '<div class="warn">⚠ No pressure pump: the airlock cannot cycle.</div>';
+  const sideName = (s: Side): string => tr(beyond(ship, ar.room, sideEdge(ar, s))?.type ?? 'space');
+  const phase: Record<string, string> = { idle: tr('idle'), pumping: tr('pumping'), open: tr('door open'), closing: tr('closing') };
+  const pump = ar.pumps.length ? '' : `<div class="warn">⚠ ${tr('No pressure pump: the airlock cannot cycle.')}</div>`;
   const a = ar.room.anchor;
-  return `<table><tr><td>Airlock</td><td>${phase[st.phase]}${st.held ? ' · held sealed' : ''}</td></tr></table>${pump}
-    <div class="upkeep"><button data-cycle="${a}" data-side="A">Cycle to ${sideName('A')}</button><button data-cycle="${a}" data-side="B">Cycle to ${sideName('B')}</button><button data-hold="${a}">${st.held ? 'Release' : 'Hold sealed'}</button></div>`;
+  return `<table><tr><td>${tr('Airlock')}</td><td>${phase[st.phase]}${st.held ? ` · ${tr('held sealed')}` : ''}</td></tr></table>${pump}
+    <div class="upkeep"><button data-cycle="${a}" data-side="A">${tr('Cycle to {side}', { side: sideName('A') })}</button><button data-cycle="${a}" data-side="B">${tr('Cycle to {side}', { side: sideName('B') })}</button><button data-hold="${a}">${tr(st.held ? 'Release' : 'Hold sealed')}</button></div>`;
 }
 
 function roomHullRows(room: Room): string {
   const ex = exposureOf(ship, sim.breaches).get(room.anchor);
-  const hull = ex ? `<span style="color:#ff7b7b">Open to space: ${ex.open} open edge(s), ${ex.breaches} breach(es)</span>` : 'Sealed';
+  const hull = ex ? `<span style="color:#ff7b7b">${tr('Open to space')}: ${ex.open} ${tr('open edge(s)')}, ${ex.breaches} ${tr('breach(es)')}</span>` : tr('Sealed');
   const kpa = ((sim.o2[room.anchor] ?? 0) + (sim.co2[room.anchor] ?? 0)) / room.cells.length;
-  const vac = kpa < VACUUM_KPA ? ' · <span style="color:#9fb0c8">vacuum</span>' : '';
-  return `<tr><td>Hull</td><td>${hull}</td></tr><tr><td>Pressure</td><td>${kpa.toFixed(1)} kPa${vac}</td></tr>`;
+  const vac = kpa < VACUUM_KPA ? ` · <span style="color:#9fb0c8">${tr('vacuum')}</span>` : '';
+  return `<tr><td>${tr('Hull')}</td><td>${hull}</td></tr><tr><td>${tr('Pressure')}</td><td>${kpa.toFixed(1)} kPa${vac}</td></tr>`;
 }
 /** The fire row of a room (SM6 phase 10): how many triangles burn and how strong the fire is. */
 function fireRowHtml(room: Room): string {
   const burning = room.cells.filter((k) => (sim.fire[k] ?? 0) > 0);
   if (!burning.length) return '';
   const strongest = Math.max(...burning.map((k) => sim.fire[k]));
-  return `<tr><td>Fire</td><td class="warn">${burning.length} triangle${burning.length === 1 ? '' : 's'} burning, strongest ${Math.round(strongest * 100)} %</td></tr>`;
+  return `<tr><td>${tr('Fire')}</td><td class="warn">${burning.length} ${tr(burning.length === 1 ? 'triangle' : 'triangles')} ${tr('burning')}, ${tr('strongest')} ${Math.round(strongest * 100)} %</td></tr>`;
 }
 
 /** The seal button of a room (SM6 phase 10): closes all its doors. */
 function sealHtml(room: Room): string {
   const on = ship.sealedRooms.has(room.anchor);
-  return `<div class="upkeep"><button data-seal="${on ? 0 : 1}" data-anchor="${room.anchor}" title="Close all doors of this room. Crew only pass to escape or in suits.">${on ? 'Unseal doors' : 'Seal doors'}</button></div>`;
+  return `<div class="upkeep"><button data-seal="${on ? 0 : 1}" data-anchor="${room.anchor}" title="${tr('Close all doors of this room. Crew only pass to escape or in suits.')}">${tr(on ? 'Unseal doors' : 'Seal doors')}</button></div>`;
 }
 
 function renderInfo(): void {
@@ -1470,66 +1597,71 @@ function renderInfo(): void {
     const machineRows = sel.machines.map((a) => {
       const m = ship.machineAt(a)!;
       const iss = lastReport?.issues.get(a);
-      const power = m.state !== 'aus' && !(lastReport?.powered.has(a)) && !iss ? ' · no power' : '';
+      const power = m.state !== 'aus' && !(lastReport?.powered.has(a)) && !iss ? ` · ${tr('no power')}` : '';
       const cond = ship.conditionOf(a);
       const living = LIVING.includes(m.type);
-      const culture = living ? ` · culture ${Math.round(ship.cultureOf(a) * 100)} %` : '';
+      const culture = living ? ` · ${tr('culture')} ${Math.round(ship.cultureOf(a) * 100)} %` : '';
       // Electrolyser (SM6 phase 8): running state and the fill-target stepper
       const elec = m.type === 'elektrolyse';
       const target = ship.electroTarget.get(a) ?? ELECTRO_FILL_TARGET;
       // Suit locker (SM6 phase 6): the suits in it, each with its air
-      const suits = sim.lockers[a] ?? [];
-      const lockerRow = m.type === 'anzugspind'
-        ? `<tr><td>Suits</td><td>${suits.length} of ${SUITS_PER_LOCKER} in locker${suits.length ? ` (${suits.map((v) => Math.round((v / SUIT_O2) * 100) + ' %').join(', ')})` : ''}</td></tr>`
+      // Storage (equipment E4): how many it holds of its slots, by def, and what is held for whom
+      const stored = sim.storage[a] ?? [];
+      const spec = MACHINES[m.type]?.storage;
+      const groups = new Map<string, number>();
+      for (const u of stored) if (sim.items[u] && !sim.items[u].heldFor) groups.set(sim.items[u].def, (groups.get(sim.items[u].def) ?? 0) + 1);
+      const held = stored.filter((u) => sim.items[u]?.heldFor !== undefined).map((u) => `${ITEMS[sim.items[u].def].name} (${tr('held for')} ${sim.crew.find((x) => x.id === sim.items[u].heldFor)?.name ?? '?'})`);
+      const lockerRow = spec
+        ? `<tr><td>${tr('Holds')}</td><td>${stored.length} ${tr('of')} ${spec.slots}${groups.size ? ': ' + [...groups].map(([d, n]) => `${ITEMS[d].name} ×${n}`).join(', ') : ''}${held.length ? '; ' + held.join(', ') : ''}</td></tr>`
         : '';
       // Event (SM6 phase 9): a reactor under an event shows its output
       const ev = sim.director.active.find((x) => x.id === 'reactor' && x.anchor === a && sim.director.clock < x.until);
       const hours = ev ? Math.max(1, Math.ceil((ev.until - sim.director.clock) / (DAY_SECONDS / 24))) : 0;
       const stressRow = ev
-        ? `<tr><td>Event</td><td>Output ${Math.round(ev.factor * 100)} % for ${hours} more game ${hours === 1 ? 'hour' : 'hours'}${ev.stabilized ? ' (stabilized)' : ''}</td></tr>`
+        ? `<tr><td>${tr('Event')}</td><td>${tr('Output')} ${Math.round(ev.factor * 100)} % ${tr(hours === 1 ? 'for {n} more game hour' : 'for {n} more game hours', { n: hours })}${ev.stabilized ? ` (${tr('stabilized')})` : ''}</td></tr>`
         : '';
       const elecRow = elec
-        ? `<tr><td>Electrolyser</td><td>${sim.electroOn[a] ? 'running' : 'idle'} · fill ${Math.round(target * 100)} % <span class="upkeep"><button data-elec="-1" data-anchor="${a}">−</button><button data-elec="1" data-anchor="${a}">+</button></span></td></tr>`
+        ? `<tr><td>${tr('Electrolyser')}</td><td>${tr(sim.electroOn[a] ? 'running' : 'idle')} · ${tr('fill')} ${Math.round(target * 100)} % <span class="upkeep"><button data-elec="-1" data-anchor="${a}">−</button><button data-elec="1" data-anchor="${a}">+</button></span></td></tr>`
         : '';
-      const bar = `<div class="cbar" title="Condition"><i style="width:${Math.round(cond * 100)}%"></i></div>`;
+      const bar = `<div class="cbar" title="${tr('Condition')}"><i style="width:${Math.round(cond * 100)}%"></i></div>`;
       const buttons = crewAlive()
-        ? `<button data-upkeep="maintain" data-anchor="${a}">Maintain</button>${living ? `<button data-upkeep="reseed" data-anchor="${a}">Reseed</button>` : ''}`
+        ? `<button data-upkeep="maintain" data-anchor="${a}">${tr('Maintain')}</button>${living ? `<button data-upkeep="reseed" data-anchor="${a}">${tr('Reseed')}</button>` : ''}`
         : '';
-      return `<tr><td>${MACHINES[m.type].name}</td><td>${stateLabel(m.state)}${power} · condition ${Math.round(cond * 100)} %${culture}</td></tr>
+      return `<tr><td>${tr(MACHINES[m.type].name)}</td><td>${tr(stateLabel(m.state))}${power} · ${tr('condition')} ${Math.round(cond * 100)} %${culture}</td></tr>
         <tr><td colspan="2">${bar}${buttons ? `<div class="upkeep">${buttons}</div>` : ''}</td></tr>${elecRow}${lockerRow}${stressRow}${iss ? `<tr><td colspan="2" class="warn">⚠ ${iss.text}</td></tr>` : ''}`;
     }).join('');
-    html += `<h3>Room ${idx}</h3>
-      <div class="name">${sel.type}</div>
+    html += `<h3>${tr('Room')} ${idx}</h3>
+      <div class="name">${tr(sel.type)}</div>
       <table>
-        <tr><td>Floor triangles</td><td>${sel.cells.length}</td></tr>
-        <tr><td>Area</td><td>${(sel.cells.length * FIELD_AREA_M2).toFixed(0)} m²</td></tr>
-        <tr><td>Doors</td><td>${sel.doors.length}</td></tr>
+        <tr><td>${tr('Floor triangles')}</td><td>${sel.cells.length}</td></tr>
+        <tr><td>${tr('Area')}</td><td>${(sel.cells.length * FIELD_AREA_M2).toFixed(0)} m²</td></tr>
+        <tr><td>${tr('Doors')}</td><td>${sel.doors.length}</td></tr>
         ${roomHullRows(sel)}
         ${fireRowHtml(sel)}
-        ${machineRows || '<tr><td>Machines</td><td>none</td></tr>'}
+        ${machineRows || `<tr><td>${tr('Machines')}</td><td>${tr('none')}</td></tr>`}
       </table>${sealHtml(sel)}`;
     const ar = airlockRooms(ship).find((x) => x.room.anchor === sel.anchor);
     if (ar) html += airlockHtml(ar);
-    if (sel.type === 'Empty') html += '<div class="warn">⚠ No machine: the room has no type yet (tool "Place machine", key 8).</div>';
-    if (sel.doors.length === 0) html += '<div class="warn">⚠ No access: the room has no door.</div>';
+    if (sel.type === 'Empty') html += `<div class="warn">⚠ ${tr('No machine: the room has no type yet (tool "Place machine", key 8).')}</div>`;
+    if (sel.doors.length === 0) html += `<div class="warn">⚠ ${tr('No access: the room has no door.')}</div>`;
     html += '<hr class="sep-line">';
   }
   const breaches = sim.breaches.length;
-  html += `<h3>Ship</h3><table>
-    <tr><td>Floor triangles</td><td>${ship.floor.size}</td></tr>
-    <tr><td>Area</td><td>${(ship.floor.size * FIELD_AREA_M2).toFixed(0)} m²</td></tr>
-    <tr><td>Rooms</td><td>${rooms.length}</td></tr>
-    <tr><td>Machines</td><td>${ship.machines.size}</td></tr>
-    <tr><td>Cable triangles</td><td>${ship.cables.size}${ship.brokenCables.size ? ` (${ship.brokenCables.size} cut)` : ''}</td></tr>
-    <tr><td>O2 pipe triangles</td><td>${ship.pipes.size}</td></tr>
-    <tr><td>CO2 pipe triangles</td><td>${ship.co2Pipes.size}</td></tr>
-    <tr><td>Wall edges</td><td>${ship.walls.size}</td></tr>
-    <tr><td>Doors</td><td>${ship.doors.size}</td></tr>
-    <tr><td>Hull edges</td><td>${ship.platedEdges().length} plated, ${ship.openEdges().length} open</td></tr>
-    <tr><td>Breaches</td><td>${breaches}</td></tr></table>`;
-  if (rooms.length > 1 && noDoor.length) html += `<div class="warn">⚠ ${noDoor.length} room(s) without a door</div>`;
-  else if (rooms.length) html += '<div class="ok">✓ All rooms reachable through doors</div>';
-  if (!ship.floor.size) html += '<p>Choose "Place floor" (2) and start painting.</p>';
+  html += `<h3>${tr('Ship')}</h3><table>
+    <tr><td>${tr('Floor triangles')}</td><td>${ship.floor.size}</td></tr>
+    <tr><td>${tr('Area')}</td><td>${(ship.floor.size * FIELD_AREA_M2).toFixed(0)} m²</td></tr>
+    <tr><td>${tr('Rooms')}</td><td>${rooms.length}</td></tr>
+    <tr><td>${tr('Machines')}</td><td>${ship.machines.size}</td></tr>
+    <tr><td>${tr('Cable triangles')}</td><td>${ship.cables.size}${ship.brokenCables.size ? ` (${ship.brokenCables.size} ${tr('cut')})` : ''}</td></tr>
+    <tr><td>${tr('O2 pipe triangles')}</td><td>${ship.pipes.size}</td></tr>
+    <tr><td>${tr('CO2 pipe triangles')}</td><td>${ship.co2Pipes.size}</td></tr>
+    <tr><td>${tr('Wall edges')}</td><td>${ship.walls.size}</td></tr>
+    <tr><td>${tr('Doors')}</td><td>${ship.doors.size}</td></tr>
+    <tr><td>${tr('Hull edges')}</td><td>${ship.platedEdges().length} ${tr('plated')}, ${ship.openEdges().length} ${tr('open')}</td></tr>
+    <tr><td>${tr('Breaches')}</td><td>${breaches}</td></tr></table>`;
+  if (rooms.length > 1 && noDoor.length) html += `<div class="warn">⚠ ${noDoor.length} ${tr('room(s) without a door')}</div>`;
+  else if (rooms.length) html += `<div class="ok">✓ ${tr('All rooms reachable through doors')}</div>`;
+  if (!ship.floor.size) html += `<p>${tr('Choose "Place floor" (2) and start painting.')}</p>`;
   html += simHtml();
   $('info').innerHTML = html;
 }
@@ -1540,26 +1672,26 @@ function updateStatus(): void {
   let extra = '';
   if (mouse) {
     const [i, j, d] = pointToCell(mouse[0], mouse[1]);
-    pos = ` · Square <b>(${i}, ${j})</b> triangle ${d}`;
+    pos = ` · ${tr('Square')} <b>(${i}, ${j})</b> ${tr('triangle')} ${d}`;
     const m = ship.machineAt(cellKey(i, j, d));
     if (m) {
-      pos += ` · ${MACHINES[m.type].name}: ${stateLabel(m.state)}, facing ${m.facing * 45}°`;
+      pos += ` · ${tr(MACHINES[m.type].name)}: ${tr(stateLabel(m.state))}, ${tr('facing')} ${m.facing * 45}°`;
       const iss = lastReport?.issues.get(m.anchor);
       if (iss && lastReport) extra = ` · <span title="${esc(explain(ship, sim, lastReport, m.anchor).join(' '))}" style="color:#ffb86b">${iss.text}</span>`;
     }
     if (tool === 'machine') {
       const problem = ship.machineProblem(cellKey(i, j, d), machineId);
-      extra = problem ? ` · <span style="color:#ff8a6d">${problem}</span>` : ' · <span style="color:#7fe0a0">fits</span>';
+      extra = problem ? ` · <span style="color:#ff8a6d">${problem}</span>` : ` · <span style="color:#7fe0a0">${tr('fits')}</span>`;
     }
   }
   if (flash && Date.now() < flash.until) extra = ` · <span style="color:#ffb86b">${flash.text}</span>`;
   let size = '';
   const tg = currentTarget();
-  if (tg?.edges) size = ` · ${tg.edges.length} edges (${lengthMeters(tg.edges).toFixed(1)} m)`;
-  else if (tg?.cells) size = ` · ${tg.cells.length} triangles`;
-  else if (stroke?.shape === 'free') size = ` · ${stroke.edges.size} edges`;
-  const shapeInfo = isShapeTool() ? ` · Shape: <b>${SHAPES[shape].name}</b>` : '';
-  $('status').innerHTML = `<b>${t.name}</b> – ${t.hint}${shapeInfo}${pos}${extra}${size} · Zoom ${cam.scale.toFixed(0)}`;
+  if (tg?.edges) size = ` · ${tg.edges.length} ${tr('edges')} (${lengthMeters(tg.edges).toFixed(1)} m)`;
+  else if (tg?.cells) size = ` · ${tg.cells.length} ${tr('triangles')}`;
+  else if (stroke?.shape === 'free') size = ` · ${stroke.edges.size} ${tr('edges')}`;
+  const shapeInfo = isShapeTool() ? ` · ${tr('Shape:')} <b>${tr(SHAPES[shape].name)}</b>` : '';
+  $('status').innerHTML = `<b>${tr(t.name)}</b> – ${tr(t.hint)}${shapeInfo}${pos}${extra}${size} · ${tr('Zoom')} ${cam.scale.toFixed(0)}`;
 }
 
 // ---------- Drawing ----------
@@ -1610,14 +1742,14 @@ function applyDebug(): void {
   for (const id of ['breach-btn', 'seal-btn', 'cut-btn', 'event-select', 'event-fire']) $(id).hidden = !debugOn;
   applyEvents();
   document.querySelectorAll<HTMLElement>('[data-tool="cut"]').forEach((b) => { b.hidden = !debugOn; });
-  $('debug-btn').textContent = `Debug: ${debugOn ? 'on' : 'off'}`;
+  $('debug-btn').textContent = `${tr('Debug')}: ${tr(debugOn ? 'on' : 'off')}`;
   if (!debugOn && tool === 'cut') setTool('select');
 }
 // Events (SM6 phase 9): the director's switch, and a debug button that fires one event now
 const eventSelect = $('event-select') as HTMLSelectElement;
-eventSelect.innerHTML = EVENT_IDS.map((id) => `<option value="${id}">${EVENT_NAMES[id]}</option>`).join('');
+eventSelect.innerHTML = EVENT_IDS.map((id) => `<option value="${id}">${tr(EVENT_NAMES[id])}</option>`).join('');
 function applyEvents(): void {
-  $('events-btn').textContent = `Events: ${sim.director.enabled ? 'on' : 'off'}`;
+  $('events-btn').textContent = `${tr('Events')}: ${tr(sim.director.enabled ? 'on' : 'off')}`;
 }
 $('events-btn').onclick = () => {
   sim.director.enabled = !sim.director.enabled;
@@ -1627,7 +1759,7 @@ $('events-btn').onclick = () => {
 $('event-fire').onclick = () => {
   if (!debugOn) return;
   const id = eventSelect.value as EventId;
-  flashMsg(fireEvent(ship, sim, id) ? `Event fired: ${EVENT_NAMES[id]}.` : 'That event cannot happen now.');
+  flashMsg(fireEvent(ship, sim, id) ? tr('Event fired: {name}.', { name: tr(EVENT_NAMES[id]) }) : tr('That event cannot happen now.'));
   afterSimChange();
 };
 
@@ -1672,7 +1804,7 @@ function fluctuation(): string {
 function overlay(): Overlay {
   const ov: Overlay = {
     brushCells: [], brushMode: 'add', edgePreview: [], edgeMode: 'wall', latticeMarker: null,
-    hoverRoom: null, selectedRoom: null, machinePreview: null,
+    hoverRoom: null, selectedRoom: null, selectedMachine: selectedMachine, machinePreview: null,
     roomFlags: roomFlagCache,
     openEdges: ship.openEdges(),
     vacuumRooms: lastReport?.vacuum ?? [],
@@ -1856,39 +1988,39 @@ function resourceItems(rep: Report): ResItem[] {
   const alive = rep.crewTotal - sim.crew.filter((c) => c.state === 'dead').length;
   return [
     {
-      key: 'power', label: 'Power', value: `${fmtNum(rep.supplyMW)} / ${fmtNum(rep.demandMW)}`, small: 'MW',
+      key: 'power', label: tr('Power'), value: `${fmtNum(rep.supplyMW)} / ${fmtNum(rep.demandMW)}`, small: 'MW',
       color: 'var(--res-power)', trend: trendOf('margin', margin), red: rep.supplyMW < rep.demandMW,
-      title: `Power: supply ${fmtNum(rep.supplyMW)} MW, demand ${fmtNum(rep.demandMW)} MW.${fluctuation()}`, click: 'energie',
+      title: tr('Power: supply {supply} MW, demand {demand} MW.', { supply: fmtNum(rep.supplyMW), demand: fmtNum(rep.demandMW) }) + fluctuation(), click: 'energie',
     },
     {
       key: 'o2', label: 'O₂', value: `${fmtNum(rep.o2Stored)} / ${fmtNum(rep.o2Capacity)}`, small: `${rep.avgO2.toFixed(1)} kPa`,
       color: 'var(--res-o2)', trend: trendOf('o2', rep.o2Stored), red: rep.o2Stored === 0 || rep.avgO2 < O2_TARGET_MIN,
-      title: `Oxygen in the tanks: ${fmtNum(rep.o2Stored)} of ${fmtNum(rep.o2Capacity)}. Average in the ship: ${rep.avgO2.toFixed(1)} kPa.`, click: 'luft',
+      title: tr('Oxygen in the tanks: {stock} of {cap}. Average in the ship: {avg} kPa.', { stock: fmtNum(rep.o2Stored), cap: fmtNum(rep.o2Capacity), avg: rep.avgO2.toFixed(1) }), click: 'luft',
     },
     {
       key: 'co2', label: 'CO₂', value: `${fmtNum(rep.co2Stored)} / ${fmtNum(rep.co2Capacity)}`, small: `${rep.avgCO2.toFixed(1)} kPa`,
       color: 'var(--res-co2)', trend: trendOf('co2', rep.co2Stored), red: rep.avgCO2 > CO2_SAFE_MAX,
-      title: `CO₂ in the tanks: ${fmtNum(rep.co2Stored)} of ${fmtNum(rep.co2Capacity)}. Average in the ship: ${rep.avgCO2.toFixed(1)} kPa.`, click: 'co2',
+      title: tr('CO₂ in the tanks: {stock} of {cap}. Average in the ship: {avg} kPa.', { stock: fmtNum(rep.co2Stored), cap: fmtNum(rep.co2Capacity), avg: rep.avgCO2.toFixed(1) }), click: 'co2',
     },
     {
-      key: 'water', label: 'Water', value: `${fmtNum(rep.water)} L`, small: daysLabel(rep.waterDays),
+      key: 'water', label: tr('Water'), value: `${fmtNum(rep.water)} L`, small: daysLabel(rep.waterDays),
       color: 'var(--res-water)', trend: trendOf('water', rep.water), red: rep.waterDays < RUNOUT_RED_DAYS,
-      title: `Water: ${fmtNum(rep.water)} L, about ${daysLabel(rep.waterDays)} left. Ice in the hangar: ${fmtNum(sim.ice)} L.`, click: 'wasser',
+      title: tr('Water: {water} L, about {days} left. Ice in the hangar: {ice} L.', { water: fmtNum(rep.water), days: daysLabel(rep.waterDays), ice: fmtNum(sim.ice) }), click: 'wasser',
     },
     {
-      key: 'food', label: 'Food', value: fmtNum(rep.food), small: daysLabel(rep.foodDays),
+      key: 'food', label: tr('Food'), value: fmtNum(rep.food), small: daysLabel(rep.foodDays),
       color: 'var(--res-food)', trend: trendOf('food', rep.food), red: rep.foodDays < RUNOUT_RED_DAYS,
-      title: `Food: ${fmtNum(rep.food)} units, about ${daysLabel(rep.foodDays)} left.`,
+      title: tr('Food: {food} units, about {days} left.', { food: fmtNum(rep.food), days: daysLabel(rep.foodDays) }),
     },
     {
-      key: 'ice', label: 'Ice', value: `${fmtNum(sim.ice)} L`, small: '',
+      key: 'ice', label: tr('Ice'), value: `${fmtNum(sim.ice)} L`, small: '',
       color: 'var(--res-ice)', trend: trendOf('ice', sim.ice), red: sim.ice === 0 && rep.waterDays < 5,
-      title: 'Ice in the hangar. Grab chunks while they are in reach.',
+      title: tr('Ice in the hangar. Grab chunks while they are in reach.'),
     },
     {
-      key: 'crew', label: 'Crew', value: `${alive} / ${rep.crewTotal}`, small: '',
+      key: 'crew', label: tr('Crew'), value: `${alive} / ${rep.crewTotal}`, small: '',
       color: 'var(--res-crew)', red: alive < rep.crewTotal,
-      title: `${alive} alive of ${rep.crewTotal}. Click: select the first living crew member.`, click: 'crew',
+      title: tr('{alive} alive of {total}. Click: select the first living crew member.', { alive, total: rep.crewTotal }), click: 'crew',
     },
   ];
 }
@@ -1916,10 +2048,12 @@ function renderPanels(): void {
 function checkAlerts(): void {
   let fresh = false;
   for (const e of sim.log) {
-    if (e.sev !== 'danger' || seenDanger.has(e)) continue;
+    // A crew member who collapses gets a card, but does not pause the game (it is a warning, not a danger)
+    const collapse = e.sev === 'warn' && e.cat === 'crew';
+    if ((e.sev !== 'danger' && !collapse) || seenDanger.has(e)) continue;
     seenDanger.add(e);
     alertCards.push(e);
-    fresh = true;
+    if (!collapse) fresh = true;
   }
   if (fresh && autopause && !paused) {
     paused = true;

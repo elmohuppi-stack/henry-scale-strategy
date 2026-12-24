@@ -100,7 +100,8 @@ describe('the sickbay', () => {
       reached = cells.has(c.cell) && c.action?.kind === 'treat';
     }
     expect(reached).toBe(true);
-    for (let n = 0; n < 4 * DAY_SECONDS / DT && c.action?.kind === 'treat'; n++) stepSim(ship, sim, DT);
+    // Treatment may pause for food or water, and goes on until healed enough
+    for (let n = 0; n < 4 * DAY_SECONDS / DT && !healedEnough(c.body); n++) stepSim(ship, sim, DT);
     expect(healedEnough(c.body)).toBe(true);
     expect(c.action?.kind).not.toBe('treat');
     // The healed entry waits for every part to be back at 1, which happens after they leave the sickbay

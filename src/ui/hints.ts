@@ -1,5 +1,6 @@
 // First-time hints (SM6 phase 12, spec §4.2): a short card the first time a mechanic matters. Seen hints are kept per browser.
 import { esc } from './format';
+import { tr } from './i18n';
 
 export type HintId = 'start' | 'breach' | 'vacuum' | 'fire' | 'broken' | 'power' | 'dieoff' | 'suit';
 
@@ -70,8 +71,8 @@ export class Hints {
     this.shown = this.queue.shift()!;
     this.due = 0;
     const h = HINTS[this.shown];
-    this.el.innerHTML = `<div class="hint-card"><b>${esc(h.title)}</b><p>${esc(h.text)}</p>
-      <div class="hint-foot"><button data-hint-off>Don't show hints</button><button class="on" data-hint-ok>OK</button></div></div>`;
+    this.el.innerHTML = `<div class="hint-card"><b>${esc(tr(h.title))}</b><p>${esc(tr(h.text))}</p>
+      <div class="hint-foot"><button data-hint-off>${tr("Don't show hints")}</button><button class="on" data-hint-ok>${tr('OK')}</button></div></div>`;
     this.el.hidden = false;
   }
 

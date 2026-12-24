@@ -23,7 +23,7 @@ describe('event director (SM6 phase 9)', () => {
     const ship = createDefaultShip();
     const sim = createSim(ship, seeded(1));
     expect(sim.director.enabled).toBe(false);
-    for (let n = 0; n < Math.round((3 * DAY_SECONDS) / DT); n++) stepSim(ship, sim, DT);
+    for (let n = 0; n < Math.round(180 / DT); n++) stepSim(ship, sim, DT); // three minutes of sim time
     expect(sim.director.history).toEqual([]);
   });
 
@@ -154,9 +154,10 @@ describe('the five events (SM6 phase 9)', () => {
 
 describe('director on the example ship (balance check, SM6 phase 9)', () => {
   it('a 30-day Normal run has between 10 and 25 events', () => {
-    const stats = runShip({ events: true, difficulty: 'normal', seed: 1 });
+    // The same 30 real minutes as the 30 tuned 60-second days: 2.5 game days of 12 minutes
+    const stats = runShip({ events: true, difficulty: 'normal', seed: 1, days: (30 * 60) / DAY_SECONDS });
     const total = Object.values(stats.events).reduce((s, n) => s + n, 0);
     expect(total).toBeGreaterThanOrEqual(10);
     expect(total).toBeLessThanOrEqual(25);
-  }, 240_000);
+  }, 1_500_000);
 });

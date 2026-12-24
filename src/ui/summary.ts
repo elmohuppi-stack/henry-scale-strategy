@@ -2,6 +2,7 @@
 import type { LogEntry } from '../sim/log';
 import type { ScenarioState } from '../sim/scenario';
 import { esc } from './format';
+import { tr } from './i18n';
 
 /** Entries in "Key moments" (spec p11 §2) */
 export const SUMMARY_TOP_LOG = 10;
@@ -34,23 +35,23 @@ export function summaryHtml(d: SummaryInput): string {
   if (!r) return '';
   const won = r.kind === 'won';
   const s = d.scenario.stats;
-  const title = won ? 'The ship held.' : 'The ship is silent.';
+  const title = tr(won ? 'The ship held.' : 'The ship is silent.');
   const colour = won ? 'var(--ok)' : 'var(--danger)';
-  const diff = d.scenario.difficulty[0].toUpperCase() + d.scenario.difficulty.slice(1);
-  const cell = (label: string, value: string): string => `<div><small class="dim">${esc(label)}</small><div class="stat">${esc(value)}</div></div>`;
+  const diff = tr(d.scenario.difficulty[0].toUpperCase() + d.scenario.difficulty.slice(1));
+  const cell = (label: string, value: string): string => `<div><small class="dim">${esc(tr(label))}</small><div class="stat">${esc(value)}</div></div>`;
   const lost = s.deaths.length
-    ? `<h3>Lost crew</h3><ul class="plain">${s.deaths.map((x) => `<li>${esc(x.name)} · day ${x.day} · ${esc(x.cause)}</li>`).join('')}</ul>`
+    ? `<h3>${tr('Lost crew')}</h3><ul class="plain">${s.deaths.map((x) => `<li>${esc(x.name)} · day ${x.day} · ${esc(x.cause)}</li>`).join('')}</ul>`
     : '';
   const moments = keyMoments(d.log);
   const moment = moments.length
-    ? `<h3>Key moments</h3><ul class="plain">${moments.map((e) => `<li><small class="dim">${esc(d.time(e.t))}</small> ${esc(e.text)}</li>`).join('')}</ul>`
+    ? `<h3>${tr('Key moments')}</h3><ul class="plain">${moments.map((e) => `<li><small class="dim">${esc(d.time(e.t))}</small> ${esc(e.text)}</li>`).join('')}</ul>`
     : '';
   const buttons = won
-    ? '<button class="on" data-keep>Keep playing</button><button data-newgame>New game</button>'
-    : '<button data-look>Look around</button><button class="on" data-newgame>New game</button>';
+    ? `<button class="on" data-keep>${tr('Keep playing')}</button><button data-newgame>${tr('New game')}</button>`
+    : `<button data-look>${tr('Look around')}</button><button class="on" data-newgame>${tr('New game')}</button>`;
   return `<div class="modal-card" role="dialog" aria-label="Run summary" style="width:560px">
     <h2 style="color:${colour}">${title}</h2>
-    <small class="dim">${esc(diff)} · seed ${d.scenario.seed} · ${r.day - 1} days</small>
+    <small class="dim">${esc(diff)} · ${tr('seed')} ${d.scenario.seed} · ${r.day - 1} ${tr('days')}</small>
     <div class="grid3">
       ${cell('Crew survived', `${d.crewAlive} / ${d.crewTotal}`)}
       ${cell('Events', String(d.events))}
