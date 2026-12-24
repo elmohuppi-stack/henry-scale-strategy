@@ -1,5 +1,6 @@
 // The resource bar under the top bar (SM6 phase 1, spec §4.5 and §6.1).
 import { esc } from './format';
+import { tr } from './i18n';
 
 export type Trend = 'up' | 'down' | 'flat';
 
@@ -28,7 +29,7 @@ const ARROW: Record<Trend, string> = { up: '↑', down: '↓', flat: '→' };
 export function renderResourceBar(el: HTMLElement, day: string, items: ResItem[], progress?: number): void {
   const bar = progress === undefined ? '' : `<i class="goalbar"><i style="width:${Math.round(Math.max(0, Math.min(1, progress)) * 100)}%"></i></i>`;
   const parts = [
-    `<span class="res day" title="Game day and clock time">${esc(day)}${bar}</span>`,
+    `<span class="res day" title="${tr('Game day and clock time')}">${esc(day)}${bar}</span>`,
     ...items.map((it) => `<span class="res${it.red ? ' red' : ''}${it.click ? ' click' : ''}" data-key="${it.key}"${it.click ? ` data-click="${it.click}"` : ''} title="${esc(it.title)}">`
       + (it.color ? `<i class="sw" style="background:${it.color}"></i>` : '')
       + `<span class="lbl">${esc(it.label)}</span> <b>${esc(it.value)}</b>`

@@ -22,7 +22,7 @@ function ship(builtSquares: [number, number][], bunks: [number, number][] = []):
 function worldOf(s: Ship, crew: CrewMember[]): CrewWorld {
   const air = emptyAir(s);
   return {
-    crew, corpses: [], jobs: [], contamination: {}, stats: { buried: 0, jettisoned: 0 },
+    crew, corpses: [], jobs: [], contamination: {}, stats: { buried: 0, jettisoned: 0 }, items: {}, storage: {},
     ...air, food: 100, water: 100, wastewater: 0, rng: () => 0.99, notes: [], breaches: [], powered: new Set(),
   };
 }
@@ -100,7 +100,7 @@ describe('planned construction (M5.5)', () => {
     const s = ship([[0, 0]]);
     s.addOrder({ mode: 'decon', what: 'pipe', key: K(0, 0, 2) });
     const data = JSON.parse(JSON.stringify(s.toJSON()));
-    expect(data.version).toBe(20);
+    expect(data.version).toBe(21);
     const back = Ship.fromJSON(data);
     expect([...back.orders.values()]).toEqual([{ mode: 'decon', what: 'pipe', key: K(0, 0, 2) }]);
     const old = { ...data, version: 8 };

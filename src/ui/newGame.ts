@@ -2,6 +2,7 @@
 import { GOAL_DAYS, type ScenarioMode } from '../sim/scenario';
 import type { Difficulty } from '../sim/events';
 import { esc } from './format';
+import { tr } from './i18n';
 
 export type ShipChoice = 'example' | 'current' | 'empty';
 export interface NewGameChoice { ship: ShipChoice; mode: ScenarioMode; difficulty: Difficulty; seed: number }
@@ -75,30 +76,30 @@ export function openNewGame(root: HTMLElement, hasCurrent: boolean, onStart: (c:
   const draw = (): void => {
     const survive = c.mode === 'survive';
     const warn = c.ship === 'empty' && survive
-      ? '<div class="warn">An empty ship has no air or crew quarters: the crew will not survive without building first. The goal timer starts at once.</div>'
+      ? `<div class="warn">${tr('An empty ship has no air or crew quarters: the crew will not survive without building first. The goal timer starts at once.')}</div>`
       : '';
-    root.innerHTML = `<div class="modal-card" role="dialog" aria-label="New game" style="width:480px">
-      <h2>New game</h2>
-      <h3>Ship</h3>
+    root.innerHTML = `<div class="modal-card" role="dialog" aria-label="${tr('New game')}" style="width:480px">
+      <h2>${tr('New game')}</h2>
+      <h3>${tr('Ship')}</h3>
       <div class="cards">${(Object.keys(SHIP_NAME) as ShipChoice[]).map((s) => {
         const [name, desc] = SHIP_NAME[s];
         const off = s === 'current' && !hasCurrent;
-        return `<button class="card${c.ship === s ? ' on' : ''}" data-ship="${s}"${off ? ' disabled title="No current ship"' : ''}><b>${esc(name)}</b><small>${esc(desc)}</small></button>`;
+        return `<button class="card${c.ship === s ? ' on' : ''}" data-ship="${s}"${off ? ` disabled title="${tr('No current ship')}"` : ''}><b>${esc(tr(name))}</b><small>${esc(tr(desc))}</small></button>`;
       }).join('')}</div>
-      <h3>Goal</h3>
-      <label class="radio"><input type="radio" name="mode" value="survive"${survive ? ' checked' : ''}> Survive ${GOAL_DAYS} days: events happen; keep everyone alive</label>
-      <label class="radio"><input type="radio" name="mode" value="build"${survive ? '' : ' checked'}> Free build: no goal, no events</label>
-      <h3>Difficulty</h3>
-      <div class="seg">${(Object.keys(DIFF_TEXT) as Difficulty[]).map((d) => `<button data-diff="${d}"${c.difficulty === d ? ' class="on"' : ''}${survive ? '' : ' disabled'}>${d[0].toUpperCase()}${d.slice(1)}</button>`).join('')}</div>
-      <small class="dim">${survive ? esc(DIFF_TEXT[c.difficulty]) : 'Difficulty applies to survive runs only.'}</small>
-      <h3>Seed</h3>
-      <div class="row"><input type="number" id="ng-seed" min="1" step="1" value="${c.seed}" style="width:120px"> <button data-reroll title="Re-roll the seed">🎲</button></div>
+      <h3>${tr('Goal')}</h3>
+      <label class="radio"><input type="radio" name="mode" value="survive"${survive ? ' checked' : ''}> ${tr('Survive {days} days: events happen; keep everyone alive', { days: GOAL_DAYS })}</label>
+      <label class="radio"><input type="radio" name="mode" value="build"${survive ? '' : ' checked'}> ${tr('Free build: no goal, no events')}</label>
+      <h3>${tr('Difficulty')}</h3>
+      <div class="seg">${(Object.keys(DIFF_TEXT) as Difficulty[]).map((d) => `<button data-diff="${d}"${c.difficulty === d ? ' class="on"' : ''}${survive ? '' : ' disabled'}>${tr(d[0].toUpperCase() + d.slice(1))}</button>`).join('')}</div>
+      <small class="dim">${survive ? esc(tr(DIFF_TEXT[c.difficulty])) : tr('Difficulty applies to survive runs only.')}</small>
+      <h3>${tr('Seed')}</h3>
+      <div class="row"><input type="number" id="ng-seed" min="1" step="1" value="${c.seed}" style="width:120px"> <button data-reroll title="${tr('Re-roll the seed')}">🎲</button></div>
       ${warn}
       <div class="modal-foot">
-        <button data-cancel>Cancel</button>
-        <button class="on" data-start>Start</button>
+        <button data-cancel>${tr('Cancel')}</button>
+        <button class="on" data-start>${tr('Start')}</button>
       </div>
-      <small class="dim">This replaces the current game. It cannot be undone.</small>
+      <small class="dim">${tr('This replaces the current game. It cannot be undone.')}</small>
     </div>`;
   };
 

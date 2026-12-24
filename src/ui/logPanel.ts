@@ -1,6 +1,7 @@
 // The ship log panel, bottom left (SM6 phase 1, spec §6.2).
 import type { LogEntry } from '../sim/log';
 import { esc, formatTime } from './format';
+import { tr } from './i18n';
 
 export type LogFilter = 'all' | 'danger' | 'warn' | 'crew' | 'events';
 export const LOG_FILTERS: { id: LogFilter; name: string }[] = [
@@ -25,9 +26,9 @@ export function filterLog(entries: LogEntry[], f: LogFilter): LogEntry[] {
 }
 
 export function renderLog(el: HTMLElement, entries: LogEntry[], f: LogFilter, open: boolean): void {
-  const chips = LOG_FILTERS.map((c) => `<button class="chip${c.id === f ? ' on' : ''}" data-filter="${c.id}">${c.name}</button>`).join('');
-  const header = `<div class="lhead"><h3>Ship log</h3><div class="chips">${chips}</div>`
-    + `<button class="icon" data-logtoggle title="${open ? 'Collapse' : 'Open'} the log">${open ? '▾' : '▴'}</button></div>`;
+  const chips = LOG_FILTERS.map((c) => `<button class="chip${c.id === f ? ' on' : ''}" data-filter="${c.id}">${tr(c.name)}</button>`).join('');
+  const header = `<div class="lhead"><h3>${tr('Ship log')}</h3><div class="chips">${chips}</div>`
+    + `<button class="icon" data-logtoggle title="${tr(open ? 'Collapse the log' : 'Open the log')}">${open ? '▾' : '▴'}</button></div>`;
   if (!open) {
     el.innerHTML = header;
     return;
@@ -42,6 +43,6 @@ export function renderLog(el: HTMLElement, entries: LogEntry[], f: LogFilter, op
         + `<span class="time">${esc(time.short)}</span>`
         + `<span class="text"><i class="dot ${e.sev}"></i>${esc(e.text)}${e.count > 1 ? ` <em>×${e.count}</em>` : ''}</span></div>`;
     }).join('')
-    : '<p class="empty">Nothing has happened yet.</p>';
+    : `<p class="empty">${tr('Nothing has happened yet.')}</p>`;
   el.innerHTML = `${header}<div class="list">${rows}</div>`;
 }

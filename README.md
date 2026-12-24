@@ -72,3 +72,6 @@ The mockup is not a simulation; the values are examples.
 
 ## Next steps
 Milestone M6, the playable ship: events inside the ship (fire, reactor fluctuation, algae die-off, clogged filter), a ship log and warnings, a 30-day sandbox, and a playtest with someone new. See [docs/04-implementation-plan.md](docs/04-implementation-plan.md#m6--playable-ship-approx-23-weeks).
+
+## Reminder: line endings
+Some files in the working copy use CRLF and others LF, after edits from several sessions. Git on this machine (`core.autocrlf = true`) converts them on commit, so the committed files are fine, but the working copy is mixed and git prints "LF will be replaced by CRLF" warnings. To do: convert all source files to one line ending, and once that is done, add a `.gitattributes` file so it stays that way.

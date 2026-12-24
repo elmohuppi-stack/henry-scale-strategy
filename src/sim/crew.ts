@@ -7,11 +7,17 @@
 // job work and skills are in real seconds.
 
 import {
-  DAY_SECONDS, FOOD_PER_PERSON_DAY, O2_PER_PERSON_DAY, CO2_SUFFOCATE, O2_SAFE_MAX, O2_SUFFOCATE, RESP_QUOTIENT, WATER_PER_PERSON_DAY,
-  LOW_PRESSURE_KPA, VACUUM_KPA, DECOMP_PER_S, DECOMP_RECOVER_PER_S, DECOMP_CONSCIOUSNESS, DECOMP_INJURY_PER_S, SUFFOCATION_PER_S,
-  SUFFOCATION_RECOVER_PER_S, SUIT_O2, SUIT_START_MIN, SUIT_DON_S, SUIT_DOFF_S, SUIT_WORK_FACTOR, SUIT_WALK_FACTOR, SUIT_REFILL_PER_S,
-  RESCUE_CARRY_SPEED, SUIT_RETURN_AT, SUITS_PER_LOCKER, SUIT_SLEEP_RANGE,
+  BROKEN_AT, DAY_SECONDS, FOOD_PER_PERSON_DAY, O2_PER_PERSON_DAY, CO2_SUFFOCATE, O2_SAFE_MAX, O2_SUFFOCATE, RESP_QUOTIENT, WATER_PER_PERSON_DAY,
+  LOW_PRESSURE_KPA, VACUUM_KPA, DECOMP_PER_S, DECOMP_RECOVER_PER_S, DECOMP_CONSCIOUSNESS, SUFFOCATION_PER_S,
+  SUFFOCATION_RECOVER_PER_S, SUIT_START_MIN, SUIT_REFILL_PER_S,
+  RESCUE_CARRY_SPEED, SUIT_RETURN_AT, SUIT_SLEEP_RANGE, EVA_SEAL_MIN, VACUUM_SHARE, VACUUM_SURFACE_PER_S, VACUUM_EYES_PER_S, VACUUM_LUNGS_PER_S,
 } from './constants';
+import {
+  ALL_SLOTS, accepts, deleteItems, defOf, destroyWorn, equip, gearStats, airOfWorn, hasTag, isSituational, ITEMS, EVA_SET, RECOVER_TAGS,
+  DRESS_S_DEFAULT, slotsOf, spawnItem, stockCount, unequip, wornUids, SECTIONS, surfaceParts,
+  type Item, type ItemDef, type Section, type SlotKey,
+} from './items';
+import { MACHINES, type StorageSpec } from './machines';
 import { badAir, breathable, drainTanks, levelAt, levelOf, type AirState } from './air';
 import { avoidSet, burningNear, burningRooms, burnsAdjacent, EXTINGUISH_PER_S, FIRE_AVOID_I } from './fire';
 import { capacities, freshBody, healedEnough, healStep, immunity, injure, injured, PARTS, pain, type Body, vitalDestroyed } from './body';
@@ -43,7 +49,7 @@ const HOUR = DAY_SECONDS / 24;
 export const NEED_LOW = 0.3;
 /** Need losses per game day (a need of 1 lasts one day) */
 const FOOD_FALL_PER_DAY = 1;
-const WATER_FALL_PER_DAY = 1;
+const WATER_FALL_PER_DAY = 2; // water runs out twice as fast as food and rest
 const REST_FALL_PER_DAY = 1;
 const REST_GAIN_BUNK_PER_DAY = 3;
 const REST_GAIN_FLOOR_PER_DAY = 1.5;
@@ -94,13 +100,8 @@ export type Action =
   | { kind: 'sleep'; bunk: string | null }
   | { kind: 'job'; jobId: number }
   | { kind: 'order'; id: string; done: number; need?: number }
-  | { kind: 'suit'; locker: string; mode: 'don' | 'doff' | 'refill'; done: number }
+  | { kind: 'dress'; storage: string; mode: 'don' | 'doff' | 'refill' | 'outfit'; queue: DressStep[]; done: number }
   | { kind: 'treat' };
-
-/** A suit worn by a crew member: the O2 left in it (SM6 phase 6). */
-export interface SuitState {
-  air: number;
-}
 
 export interface CrewMember {
   id: number;
@@ -135,14 +136,20 @@ export interface CrewMember {
   traits: string[];
   /** Genes (see GENE_NAMES) */
   genes: string[];
-  /** The suit worn, or null (SM6 phase 6) */
-  suit: SuitState | null;
+  /** Equipment worn: the item uid in each slot (equipment framework E1) */
+  equipment: Partial<Record<SlotKey, number>>;
+  /** The everyday outfit set by the captain: the def wanted per slot, or 'none'. Missing = don't care (E3) */
+  outfit: Partial<Record<SlotKey, string>>;
+  /** Seconds until an idle crew member checks the outfit again (E3) */
+  outfitWait?: number;
   /** The crew member carrying this one (rescue), or null */
   carriedBy: number | null;
 }
 
 export interface Corpse {
   id: number;
+  /** Equipment the dead crew member wore, by slot (equipment E3) */
+  equipment?: Partial<Record<SlotKey, number>>;
   name: string;
   /** Triangle where the crew member died */
   cell: string;
@@ -165,8 +172,10 @@ export interface CrewRoster {
   scenario?: ScenarioState | null;
   /** The ship log (SM6 phase 1); absent in older saves */
   log?: LogEntry[];
-  /** Suits held in each suit locker, by anchor: the O2 in each suit (SM6 phase 6); absent in older saves */
-  lockers?: Record<string, number[]>;
+  /** Every item in the game, by uid (equipment framework E1) */
+  items: Record<number, Item>;
+  /** Item uids held in each storage machine, by anchor (equipment framework E1; replaces the suit lockers) */
+  storage: Record<string, number[]>;
   /** The event director (SM6 phase 9); absent in older saves */
   director?: DirectorState;
   /** Fire: intensity per burning triangle, and the time each scorch mark was made (SM6 phase 10) */
@@ -185,6 +194,10 @@ export interface CrewWorld extends CrewRoster, JobWorld, AirState {
   rng: () => number;
   /** Airlock cycles by room anchor (SM6 phase 7); not saved */
   airlocks?: Record<string, AirlockState>;
+  /** Items whose seal is leaking and was logged (equipment E2; not saved) */
+  leaking?: number[];
+  /** Storage machine type by anchor, as of the last step: names the machine when it is removed (not saved) */
+  storageKind?: Record<string, string>;
   /** Last seen health per crew member and part, to log losses (SM6 phase 4; not saved) */
   seenHealth?: Record<number, Record<string, number>>;
   /** Crew members with an injury, and those being treated for one (SM6 phase 4; not saved) */
@@ -209,7 +222,7 @@ export function newMember(id: number, name: string, cell: string, bunk: string |
   return {
     id, name, state: 'awake', cell, bunk, path: [], progress: 0, action: null,
     food: 1, water: 1, rest: 1, conditions: [], body: freshBody(), cooldown: 0, searchWait: 0,
-    carrying: null, priority: defaultPriorities(), skills: defaultSkills(), traits: [], genes: [], suit: null, carriedBy: null,
+    carrying: null, priority: defaultPriorities(), skills: defaultSkills(), traits: [], genes: [], equipment: {}, outfit: {}, carriedBy: null,
   };
 }
 
@@ -222,7 +235,7 @@ export function spawnCrew(ship: Ship, rng: () => number): CrewRoster {
     [names[i], names[j]] = [names[j], names[i]];
   }
   const crew = bunks.slice(0, CREW_SIZE).map((bunk, i) => newMember(i + 1, names[i], bunk, bunk));
-  return { crew, corpses: [], jobs: [], contamination: {}, stats: { buried: 0, jettisoned: 0 }, log: [] };
+  return { crew, corpses: [], jobs: [], contamination: {}, stats: { buried: 0, jettisoned: 0 }, log: [], items: {}, storage: {} };
 }
 
 export function condition(c: CrewMember, id: ConditionId): number {
@@ -278,14 +291,20 @@ export function stepCrew(ship: Ship, sim: CrewWorld, dt: number, closedDoors: Se
     airlock: ship.airlockDoors, passAirlock: true, onAirlock: (edge) => requestAirlock(ship, sim, edge),
   };
   const sick = sickbayCells(ship, sim.powered);
-  lockersStep(ship, sim, dt);
+  storageStep(ship, sim, dt);
   addRescueJobs(ship, sim, unsafe);
+  addRecoverJobs(ship, sim);
   for (const c of sim.crew) {
     if (!isAlive(c)) continue;
-    const cw: Walkable = { ...walk, suited: isSuited(c) };
+    const g = gearStats(c.equipment, sim.items);
+    const cw: Walkable = {
+      ...walk, suited: g.fullySealed && g.airItem !== null && g.air > 0, walkFactor: g.walk, workFactor: g.work,
+    };
     const stages = STAGES.map((id) => condition(c, id));
     breathe(ship, sim, c, dt);
     needsAndConditions(ship, c, sim, dt, sick);
+    wearStep(sim, c, dt);
+    c.outfitWait = Math.max(0, (c.outfitWait ?? 0) - dt);
     bodyChanges(sim, c);
     stageChanges(sim, c, stages);
     if (!isAlive(c)) { die(ship, sim, c); continue; }
@@ -302,9 +321,9 @@ export function stepCrew(ship: Ship, sim: CrewWorld, dt: number, closedDoors: Se
         c.cooldown = 0;
       }
     }
-    // Suit air running low: stop work and go back to a locker, if one can be reached (SM6 phase 6)
-    if (c.state !== 'unconscious' && c.suit !== null && c.suit.air < SUIT_RETURN_AT * SUIT_O2
-      && (c.action?.kind === 'job' || c.action?.kind === 'order') && findLocker(ship, sim, c, cw, 'doff') !== null) {
+    // Suit air running low: stop work and go to a storage that refills it, if one can be reached (SM6 phase 6)
+    if (c.state !== 'unconscious' && (c.action?.kind === 'job' || c.action?.kind === 'order') && lowAir(c, KITS[0], sim)
+      && findKitStorage(ship, sim, c, cw, KITS[0], 'refill') !== null) {
       writeLog(sim, { cat: 'crew', sev: 'warn', title: `${c.name}'s suit low`, cell: c.cell, crew: c.id, text: `${c.name}'s suit is low on air: returning to a locker.` });
       releaseJobs(sim.jobs, c, false);
       c.action = null;
@@ -479,12 +498,15 @@ function followVictims(sim: CrewWorld): void {
   }
 }
 
-// ---------- Vacuum, suits and lockers (SM6 phases 5 and 6) ----------
+// ---------- Vacuum, EVA sets and storage (SM6 phases 5 and 6; equipment framework E1–E3) ----------
 const FLEE_RETRY_S = 0.5;
+/** Seconds between two checks of an idle crew member's everyday outfit (plan §3) */
+export const OUTFIT_CHECK_S = 5;
 
-/** Does the crew member wear a suit with air left? */
-export function isSuited(c: CrewMember): boolean {
-  return c.suit !== null && c.suit.air > 0;
+/** Is the crew member suited: every section sealed, and breathing from the gear (the path rules and the map) */
+export function isSuited(c: CrewMember, items: Record<number, Item>): boolean {
+  const g = gearStats(c.equipment, items);
+  return g.fullySealed && g.airItem !== null && g.air > 0;
 }
 
 /** How bad the air is at a triangle: 0 = safe, 1 = vacuum. 0 outside the ship. */
@@ -511,54 +533,238 @@ export function inVacuum(ship: Ship, sim: AirState, cell: string): boolean {
   return levelOf(sim, 'o2', room.anchor, room.cells.length) + levelOf(sim, 'co2', room.anchor, room.cells.length) < VACUUM_KPA;
 }
 
+// ---------- Kits (plan §4.8) ----------
+
 /**
- * Lockers (SM6 phase 6): a built locker holds two full suits; a removed one loses them.
- * A powered locker refills the suits it holds from the O2 of its room, shared between the suits in need.
+ * A situational kit: put on by the crew member themselves when the work needs it. The vacuum kit is the EVA set
+ * (one piece with its tag in each section).
  */
-function lockersStep(ship: Ship, sim: CrewWorld, dt: number): void {
-  const lockers = (sim.lockers ??= {});
-  const anchors = [...ship.machines].filter(([, t]) => t === 'anzugspind').map(([a]) => a);
-  for (const k of Object.keys(lockers)) if (!anchors.includes(k)) delete lockers[k];
-  for (const a of anchors) if (lockers[a] === undefined) lockers[a] = Array.from({ length: SUITS_PER_LOCKER }, () => SUIT_O2);
-  const o2Tanks = ship.machineList().filter((m) => m.type === 'o2tank');
-  for (const a of anchors) {
-    if (!sim.powered.has(a)) continue;
-    const list = lockers[a];
-    const need = list.reduce((s, v) => s + Math.max(0, SUIT_O2 - v), 0);
-    if (need <= 0) continue;
-    // Suits refill from the O2 tanks (SM6 phase 6), shared in proportion to what each tank holds, as the vents share
-    const have = o2Tanks.reduce((s, t) => s + (sim.tanks[t.anchor] ?? 0), 0);
-    const give = Math.min(need, have, SUIT_REFILL_PER_S * dt * list.length);
-    if (give <= 0) continue;
-    drainTanks(sim as unknown as AirState, o2Tanks, give);
-    for (let i = 0; i < list.length; i++) list[i] = Math.min(SUIT_O2, list[i] + give * (Math.max(0, SUIT_O2 - list[i]) / need));
+export interface Kit {
+  id: string;
+  name: string;
+  /** Items to use: the tag they carry */
+  tag: string;
+  sections: readonly Section[];
+  /** Whether the job or order at `target` needs the kit. `unsafe` is the set of triangles in unsafe air. */
+  needed: (ship: Ship, sim: CrewWorld, c: CrewMember, target: string, unsafe: Set<string>) => boolean;
+  /** Share of full air an air item must have to start (SUIT_START_MIN) */
+  minAir?: number;
+  /** Share of full air below which the wearer goes to refill (SUIT_RETURN_AT) */
+  returnAt?: number;
+}
+
+export const KITS: Kit[] = [{
+  id: 'vacuum', name: 'EVA set', tag: 'eva', sections: SECTIONS,
+  needed: (_ship, _sim, _c, target, unsafe) => unsafe.has(target),
+  minAir: SUIT_START_MIN, returnAt: SUIT_RETURN_AT,
+}];
+
+/** One step of a dress action: take the item off (to the storage) or put it on (from the storage) */
+export interface DressStep {
+  uid: number;
+  on: boolean;
+  /** Taken off for a kit: it waits in storage for the crew member, and goes back on afterwards */
+  held?: boolean;
+}
+
+/** Does the crew member wear any piece of this kit? */
+function wearsKit(c: CrewMember, kit: Kit, sim: CrewWorld): boolean {
+  return wornUids(c.equipment).some((u) => hasTag(defOf(sim, u), kit.tag));
+}
+
+/** The crew member wears the kit ready: every section sealed, and (if the kit needs air) enough air to start */
+function kitReady(c: CrewMember, kit: Kit, sim: CrewWorld): boolean {
+  const g = gearStats(c.equipment, sim.items);
+  if (!kit.sections.every((s) => g.sealed[s])) return false;
+  if (kit.minAir === undefined) return true;
+  return g.airItem !== null && g.air >= kit.minAir * g.airMax;
+}
+
+/** Sections the kit must be put on for: not sealed, or the air piece is too low to start with */
+function missingSections(c: CrewMember, kit: Kit, sim: CrewWorld): Section[] {
+  const g = gearStats(c.equipment, sim.items);
+  const out = kit.sections.filter((s) => !g.sealed[s]);
+  if (kit.minAir !== undefined) {
+    const air = airOfWorn(c.equipment, sim.items);
+    // Only the torso piece carries air in this framework
+    if ((!air || air.air < kit.minAir * air.max) && kit.sections.includes('torso') && !out.includes('torso')) out.push('torso');
   }
+  return out;
+}
+
+/** The best piece of the kit for a section in a storage list: sealing, with the air the kit needs, not held */
+function bestPiece(sim: CrewWorld, list: number[], kit: Kit, s: Section, minAir: number): number | undefined {
+  let best: number | undefined;
+  let bestScore = -1;
+  for (const u of list) {
+    const it = sim.items[u];
+    const def = it ? ITEMS[it.def] : undefined;
+    if (!it || !def || !hasTag(def, kit.tag) || !def.covers.includes(s) || it.heldFor !== undefined) continue;
+    if (def.seals && it.condition < EVA_SEAL_MIN) continue;
+    if (def.air !== undefined && (it.air ?? 0) < minAir * def.air) continue;
+    const score = it.condition + 0.001 * (it.air ?? 0);
+    if (score > bestScore) { bestScore = score; best = u; }
+  }
+  return best;
 }
 
 /**
- * Suits: an unsuited crew member fetches a suit before a job in unsafe air; a suited one returns it when it
- * has no job and stands in safe air. Returns true if an action was set.
+ * The steps that put the picked items on: each one first takes off what occupies its slots. What is taken off is
+ * held for the crew member when `heldOf` says so (everyday clothes), or simply stocked (kit pieces).
  */
-function suitTask(ship: Ship, sim: CrewWorld, c: CrewMember, walk: Walkable): boolean {
-  const mode = suitMode(ship, sim, c, walk);
-  if (mode === null) return false;
-  const a = findLocker(ship, sim, c, walk, mode);
-  if (a === null) {
-    if (mode === 'refill') return shelterLowAir(ship, sim, c, walk);
-    // Outside work and no suit in any locker (SM6 phase 6)
-    if (mode === 'don' && !Object.values(sim.lockers ?? {}).some((l) => l.some((v) => v >= SUIT_START_MIN * SUIT_O2))) {
-      writeLog(sim, { cat: 'crew', sev: 'warn', title: 'No EVA suit', cell: c.cell, crew: c.id, text: 'Needs an EVA suit: none free.' });
+function dressQueue(c: CrewMember, sim: CrewWorld, picks: number[], heldOf: (def: ItemDef) => boolean): DressStep[] {
+  const queue: DressStep[] = [];
+  const offd = new Set<number>();
+  for (const uid of picks) {
+    const def = ITEMS[sim.items[uid].def];
+    for (const key of slotsOf(def)) {
+      const occ = c.equipment[key];
+      if (occ === undefined || occ === uid || offd.has(occ)) continue;
+      offd.add(occ);
+      const odef = defOf(sim, occ);
+      queue.push({ uid: occ, on: false, held: odef !== undefined && heldOf(odef) });
     }
-    return false;
+    queue.push({ uid, on: true });
   }
-  if (mode === 'refill') releaseJobs(sim.jobs, c, false); // progress kept, as for unconsciousness (spec §4.3)
-  c.action = { kind: 'suit', locker: a, mode, done: 0 };
+  return queue;
+}
+
+/** Storage machines (powered or not) whose spec passes `ok`, nearest first */
+function storagesNear(ship: Ship, sim: CrewWorld, c: CrewMember, ok: (a: string) => boolean): string[] {
+  const [cx, cy] = centroid(...parseCell(c.cell));
+  return Object.keys(sim.storage)
+    .filter((a) => storageSpec(ship, a) !== null && sim.powered.has(a) && ok(a))
+    .map((a) => {
+      const [x, y] = centroid(...parseCell(a));
+      return { a, d: Math.hypot(x - cx, y - cy) };
+    })
+    .sort((p, q) => p.d - q.d)
+    .map((p) => p.a);
+}
+
+/** The first of the candidates (in order) that the crew member can walk to; tries a few only (path searches cost) */
+function reachableFirst(ship: Ship, c: CrewMember, walk: Walkable, cands: string[], limit = 3): string | null {
+  for (const a of cands.slice(0, limit)) if (findPath(ship, c.cell, a, walk) !== null) return a;
+  return null;
+}
+
+function storageSpec(ship: Ship, a: string): StorageSpec | null {
+  const t = ship.machines.get(a);
+  return t ? MACHINES[t]?.storage ?? null : null;
+}
+
+function hasRoom(ship: Ship, sim: CrewWorld, a: string): boolean {
+  const spec = storageSpec(ship, a);
+  return spec !== null && stockCount(sim, sim.storage[a] ?? []) < spec.slots;
+}
+
+/** The kind of dress action: put the kit on ('don'), take it off ('doff'), refill its air ('refill') or change an everyday outfit */
+type DressMode = 'don' | 'doff' | 'refill' | 'outfit';
+
+/** Whether a kit is needed for this crew member now, and which dress action follows (null: none). */
+function kitMode(ship: Ship, sim: CrewWorld, c: CrewMember, walk: Walkable, kit: Kit): DressMode | null {
+  const unsafe = walk.unsafe ?? new Set<string>();
+  const jobOutside = sim.jobs.some((j) => j.assignee === null && prio(c, j.kind) > 0 && kit.needed(ship, sim, c, jobTarget(j), unsafe));
+  const orderOutside = [...ship.orders.values()].some((o) => {
+    const s = orderStand(ship, o);
+    return s !== null && kit.needed(ship, sim, c, s, unsafe);
+  });
+  const outside = jobOutside || orderOutside;
+  if (!wearsKit(c, kit, sim)) return outside ? 'don' : null;
+  const holding = sim.jobs.some((j) => j.assignee === c.id);
+  if (lowAir(c, kit, sim)) return 'refill';
+  if (outside) return kitReady(c, kit, sim) ? null : 'don';
+  if (!holding && !unsafe.has(c.cell)) return 'doff';
+  return null;
+}
+
+/** The worn air is below the kit's return share */
+function lowAir(c: CrewMember, kit: Kit, sim: CrewWorld): boolean {
+  const air = airOfWorn(c.equipment, sim.items);
+  return air !== null && kit.returnAt !== undefined && air.air < kit.returnAt * air.max;
+}
+
+/** Where a kit action happens, and its steps: the nearest storage that holds all the missing pieces, or refills, or takes the kit off. */
+function findKitStorage(ship: Ship, sim: CrewWorld, c: CrewMember, walk: Walkable, kit: Kit, mode: DressMode): { storage: string; queue: DressStep[] } | null {
+  if (mode === 'refill') {
+    const a = reachableFirst(ship, c, walk, storagesNear(ship, sim, c, (x) => storageSpec(ship, x)?.refillsAir === true));
+    return a === null ? null : { storage: a, queue: [] };
+  }
+  if (mode === 'don') {
+    const missing = missingSections(c, kit, sim);
+    if (!missing.length) return null;
+    const minAir = kit.minAir ?? 0;
+    for (const a of storagesNear(ship, sim, c, (x) => storageSpec(ship, x)?.accepts !== undefined)) {
+      const list = sim.storage[a] ?? [];
+      const picks: number[] = [];
+      let complete = true;
+      for (const s of missing) {
+        const p = bestPiece(sim, list, kit, s, minAir);
+        if (p === undefined) { complete = false; break; }
+        if (!picks.includes(p)) picks.push(p);
+      }
+      if (!complete) continue;
+      // Everything the kit displaces must fit: the kit pieces it takes off go to this storage
+      const queue = dressQueue(c, sim, picks, (d) => !hasTag(d, kit.tag));
+      const kitBack = queue.filter((s) => !s.on && !s.held).length;
+      const spec = storageSpec(ship, a)!;
+      if (stockCount(sim, list) - picks.length + kitBack > spec.slots) continue;
+      if (reachableFirst(ship, c, walk, [a], 1) === null) continue;
+      return { storage: a, queue };
+    }
+    return null;
+  }
+  // doff: the storage that holds the crew member's held items first, else the nearest that takes the kit back
+  const kitPieces = wornUids(c.equipment).filter((u) => hasTag(defOf(sim, u), kit.tag));
+  const holders = storagesNear(ship, sim, c, (x) => (sim.storage[x] ?? []).some((u) => sim.items[u]?.heldFor === c.id));
+  const takers = storagesNear(ship, sim, c, (x) => {
+    const spec = storageSpec(ship, x)!;
+    return kitPieces.every((u) => accepts(spec.accepts, defOf(sim, u)!)) && stockCount(sim, sim.storage[x] ?? []) + kitPieces.length <= spec.slots;
+  });
+  const a = reachableFirst(ship, c, walk, [...holders, ...takers], 4);
+  if (a === null) return null;
+  const held = (sim.storage[a] ?? []).filter((u) => sim.items[u]?.heldFor === c.id);
+  const queue: DressStep[] = [
+    ...kitPieces.map((uid): DressStep => ({ uid, on: false, held: false })),
+    ...held.map((uid): DressStep => ({ uid, on: true })),
+  ];
+  return { storage: a, queue };
+}
+
+/** Starts a dress action at the storage: the crew member walks there first. */
+function startDress(c: CrewMember, storage: string, mode: DressMode, queue: DressStep[]): boolean {
+  c.action = { kind: 'dress', storage, mode, queue, done: 0 };
   c.path = [];
   c.progress = 0;
   return true;
 }
 
-/** Low air and no locker with a free slot: the crew member goes to a safe room and keeps the suit until a slot frees (spec §4.3). */
+/**
+ * Kits: an unsuited crew member fetches the EVA set before a job in unsafe air; a suited one returns it when it has
+ * no job and stands in safe air; low air goes to refill. Returns true if an action was set.
+ */
+function kitTask(ship: Ship, sim: CrewWorld, c: CrewMember, walk: Walkable): boolean {
+  for (const kit of KITS) {
+    const mode = kitMode(ship, sim, c, walk, kit);
+    if (mode === null || mode === 'outfit') continue;
+    const found = findKitStorage(ship, sim, c, walk, kit, mode);
+    if (!found) {
+      if (mode === 'refill') return shelterLowAir(ship, sim, c, walk);
+      if (mode === 'don') {
+        // Outside work and no kit in any storage (SM6 phase 6)
+        const spare = Object.values(sim.storage).some((l) => l.some((u) => hasTag(defOf(sim, u), kit.tag) && sim.items[u].heldFor === undefined && (sim.items[u].air ?? 1) >= (kit.minAir ?? 0) * (defOf(sim, u)!.air ?? 1)));
+        if (!spare) writeLog(sim, { cat: 'crew', sev: 'warn', title: `No free ${kit.name}`, cell: c.cell, crew: c.id, text: `Needs ${kit.name}: none free.` });
+      }
+      return false;
+    }
+    if (mode === 'refill') releaseJobs(sim.jobs, c, false); // progress kept, as for unconsciousness (spec §4.3)
+    startDress(c, found.storage, mode, found.queue);
+    return true;
+  }
+  return false;
+}
+
+/** Low air and no refill storage in reach: the crew member goes to a safe room and keeps the gear until it can refill. */
 function shelterLowAir(ship: Ship, sim: CrewWorld, c: CrewMember, walk: Walkable): boolean {
   const unsafe = walk.unsafe ?? new Set<string>();
   releaseJobs(sim.jobs, c, false);
@@ -573,75 +779,230 @@ function shelterLowAir(ship: Ship, sim: CrewWorld, c: CrewMember, walk: Walkable
   return true;
 }
 
-/** Whether the crew member should take a suit ('don'), take it off ('doff'), refill the one worn ('refill'), or neither (null). */
-function suitMode(ship: Ship, sim: CrewWorld, c: CrewMember, walk: Walkable): 'don' | 'doff' | 'refill' | null {
-  const unsafe = walk.unsafe ?? new Set<string>();
-  const jobOutside = sim.jobs.some((j) => j.assignee === null && prio(c, j.kind) > 0 && unsafe.has(jobTarget(j)));
-  const orderOutside = [...ship.orders.values()].some((o) => {
-    const s = orderStand(ship, o);
-    return s !== null && unsafe.has(s);
-  });
-  const outside = jobOutside || orderOutside;
-  if (c.suit === null) return outside ? 'don' : null;
-  const holding = sim.jobs.some((j) => j.assignee === c.id);
-  const lowAir = c.suit.air < SUIT_RETURN_AT * SUIT_O2;
-  if (lowAir) return 'refill';
-  if (!outside && !holding && !unsafe.has(c.cell)) return 'doff';
-  return null;
+/**
+ * Everyday outfit (plan §4.8): an idle crew member compares their slots with the outfit the captain set.
+ * On the first mismatch they fetch the wanted item from the nearest storage, or take off what they wear there.
+ */
+function outfitTask(ship: Ship, sim: CrewWorld, c: CrewMember, walk: Walkable): boolean {
+  for (const key of ALL_SLOTS) {
+    const want = c.outfit[key];
+    if (want === undefined) continue;
+    const worn = c.equipment[key];
+    if (worn !== undefined && isSituational(defOf(sim, worn))) continue; // a kit piece is worn here
+    if (want === 'none') {
+      if (worn === undefined) continue;
+      const def = defOf(sim, worn)!;
+      const a = reachableFirst(ship, c, walk, storagesNear(ship, sim, c, (x) => accepts(storageSpec(ship, x)!.accepts, def) && hasRoom(ship, sim, x)));
+      if (a === null) continue;
+      return startDress(c, a, 'outfit', [{ uid: worn, on: false, held: false }]);
+    }
+    if (worn !== undefined && sim.items[worn]?.def === want) continue;
+    const def = ITEMS[want];
+    if (!def || isSituational(def) || def.hidden) continue;
+    const displaced = worn !== undefined ? defOf(sim, worn) : undefined;
+    const a = reachableFirst(ship, c, walk, storagesNear(ship, sim, c, (x) => {
+      const list = sim.storage[x] ?? [];
+      if (!list.some((u) => sim.items[u]?.def === want && sim.items[u].heldFor === undefined)) return false;
+      return displaced === undefined || accepts(storageSpec(ship, x)!.accepts, displaced);
+    }));
+    if (a === null) continue;
+    const pick = (sim.storage[a] ?? []).find((u) => sim.items[u]?.def === want && sim.items[u].heldFor === undefined)!;
+    return startDress(c, a, 'outfit', dressQueue(c, sim, [pick], () => false));
+  }
+  return false;
 }
 
-/** The nearest reachable locker that can serve the mode (a suit to take, or room to return one). */
-function findLocker(ship: Ship, sim: CrewWorld, c: CrewMember, walk: Walkable, mode: 'don' | 'doff' | 'refill'): string | null {
-  const lockers = sim.lockers ?? {};
-  const cands = Object.keys(lockers)
-    .filter((a) => ship.machines.get(a) === 'anzugspind' && sim.powered.has(a))
-    .filter((a) => (mode === 'don' ? lockers[a].some((v) => v >= SUIT_START_MIN * SUIT_O2) : lockers[a].length < SUITS_PER_LOCKER))
-    .map((a) => {
-      const [x, y] = centroid(...parseCell(a));
-      const [cx, cy] = centroid(...parseCell(c.cell));
-      return { a, d: Math.hypot(x - cx, y - cy) };
-    })
-    .sort((p, q) => p.d - q.d);
-  for (const { a } of cands.slice(0, 3)) if (findPath(ship, c.cell, a, walk) !== null) return a;
-  return null;
-}
-
-/** Walks to the locker, then puts a suit on (the fullest one) or takes the worn suit off and returns it. */
-function suitStep(ship: Ship, sim: CrewWorld, c: CrewMember, a: Extract<Action, { kind: 'suit' }>, dt: number, walk: Walkable): void {
-  const r = walkTo(ship, c, a.locker, dt, walk);
+/** Walks to the storage, then takes the next step of the dress action (one item at a time, at its dress time) */
+function dressStep(ship: Ship, sim: CrewWorld, c: CrewMember, a: Extract<Action, { kind: 'dress' }>, dt: number, walk: Walkable): void {
+  const r = walkTo(ship, c, a.storage, dt, walk);
   if (r === 'blocked') { c.action = null; c.cooldown = RETRY_S; return; }
   if (r !== 'arrived') return;
-  if (a.mode === 'refill') {
-    // The worn suit refills from the O2 tanks at the suit rate, until full or the tanks are empty (spec §4.5)
-    if (c.suit === null) { c.action = null; return; }
-    const o2Tanks = ship.machineList().filter((m) => m.type === 'o2tank');
-    const have = o2Tanks.reduce((s, t) => s + (sim.tanks[t.anchor] ?? 0), 0);
-    const give = Math.min(SUIT_O2 - c.suit.air, have, SUIT_REFILL_PER_S * dt);
-    if (give > 0) {
-      c.suit.air += give;
-      drainTanks(sim as unknown as AirState, o2Tanks, give);
-    }
-    if (c.suit.air >= SUIT_O2 || give <= 0) c.action = null;
+  if (a.mode === 'refill') { refillWorn(ship, sim, c, dt); return; }
+  const step = a.queue[0];
+  if (!step) {
+    finishDress(sim, c, a.mode);
+    c.action = null;
     return;
   }
+  const item = sim.items[step.uid];
+  const def = item ? ITEMS[item.def] : undefined;
+  if (!item || !def) { a.queue.shift(); return; }
   a.done += dt;
-  if (a.done < (a.mode === 'don' ? SUIT_DON_S : SUIT_DOFF_S)) return;
-  const lockers = (sim.lockers ??= {});
-  const list = lockers[a.locker] ?? (lockers[a.locker] = []);
-  if (a.mode === 'don') {
-    let best = -1;
-    for (let i = 0; i < list.length; i++) if (best < 0 || list[i] > list[best]) best = i;
-    if (best >= 0) {
-      c.suit = { air: list[best] };
-      list.splice(best, 1);
-      writeLog(sim, { cat: 'crew', sev: 'info', title: c.name + ' suited up', cell: c.cell, crew: c.id, text: c.name + ' puts on a suit.' });
-    }
-  } else if (c.suit !== null) {
-    list.push(c.suit.air);
-    c.suit = null;
-    writeLog(sim, { cat: 'crew', sev: 'info', title: c.name + ' took the suit off', cell: c.cell, crew: c.id, text: c.name + ' returns the suit to the locker.' });
+  if (a.done < (def.dressS ?? DRESS_S_DEFAULT)) return;
+  a.done = 0;
+  a.queue.shift();
+  const list = (sim.storage[a.storage] ??= []);
+  if (step.on) {
+    const i = list.indexOf(step.uid);
+    if (i < 0) return; // taken meanwhile
+    if (slotsOf(def).some((k) => c.equipment[k] !== undefined)) return; // the slot is busy: skip
+    list.splice(i, 1);
+    equip(c.equipment, def, step.uid);
+    delete item.heldFor;
+  } else {
+    if (!wornUids(c.equipment).includes(step.uid)) return;
+    unequip(c.equipment, step.uid);
+    list.push(step.uid);
+    if (step.held) item.heldFor = c.id;
+    else delete item.heldFor;
   }
-  c.action = null;
+}
+
+/** The log line when a kit action ends (plan §7 texts) */
+function finishDress(sim: CrewWorld, c: CrewMember, mode: DressMode): void {
+  const kit = KITS[0];
+  if (mode === 'don' && kitReady(c, kit, sim)) {
+    writeLog(sim, { cat: 'crew', sev: 'info', title: c.name + ' suited up', cell: c.cell, crew: c.id, text: `${c.name} puts on the ${kit.name}.` });
+  } else if (mode === 'doff' && !wearsKit(c, kit, sim)) {
+    writeLog(sim, { cat: 'crew', sev: 'info', title: c.name + ' took the suit off', cell: c.cell, crew: c.id, text: `${c.name} returns the ${kit.name}.` });
+  }
+}
+
+/** The air item worn refills from the O2 tanks at the suit rate, until full or the tanks are empty (spec §4.5) */
+function refillWorn(ship: Ship, sim: CrewWorld, c: CrewMember, dt: number): void {
+  const air = airOfWorn(c.equipment, sim.items);
+  if (!air) { c.action = null; return; }
+  const o2Tanks = ship.machineList().filter((m) => m.type === 'o2tank');
+  const have = o2Tanks.reduce((s, t) => s + (sim.tanks[t.anchor] ?? 0), 0);
+  const give = Math.min(air.max - air.air, have, SUIT_REFILL_PER_S * dt);
+  if (give > 0) {
+    sim.items[air.uid].air = air.air + give;
+    drainTanks(sim as unknown as AirState, o2Tanks, give);
+  }
+  if (air.air + Math.max(0, give) >= air.max || give <= 0) c.action = null;
+}
+
+/**
+ * Storage machines (SM6 phase 6; equipment E1 and E2). A new one is stocked (a suit locker with two full EVA sets);
+ * a removed one loses its items, with a log entry for each held one. A powered storage refills the air of its items
+ * from the O2 tanks and repairs them while the machine works.
+ */
+function storageStep(ship: Ship, sim: CrewWorld, dt: number): void {
+  const store = sim.storage;
+  const kinds = (sim.storageKind ??= {});
+  const anchors = [...ship.machines].filter(([, t]) => MACHINES[t]?.storage).map(([a]) => a);
+  for (const k of Object.keys(store)) {
+    if (anchors.includes(k)) continue;
+    const lost = store[k];
+    const kind = (MACHINES[kinds[k] ?? '']?.name ?? 'storage').toLowerCase();
+    for (const uid of lost) {
+      const it = sim.items[uid];
+      const holder = it?.heldFor !== undefined ? sim.crew.find((x) => x.id === it.heldFor) : undefined;
+      if (holder && it) {
+        writeLog(sim, { cat: 'crew', sev: 'info', title: 'Gear lost', crew: holder.id, text: `${holder.name}'s ${ITEMS[it.def].name.toLowerCase()} was lost with the ${kind}.` });
+      }
+    }
+    if (lost.length) writeLog(sim, { cat: 'system', sev: 'info', title: 'Gear lost', text: `${lost.length} item(s) were lost with the ${kind}.` });
+    deleteItems(sim, lost);
+    delete store[k];
+    delete kinds[k];
+  }
+  for (const a of anchors) {
+    kinds[a] = ship.machines.get(a)!;
+    if (store[a] !== undefined) continue;
+    store[a] = [];
+    if (ship.machines.get(a) === 'anzugspind') {
+      for (let n = 0; n < 2; n++) for (const id of EVA_SET) store[a].push(spawnItem(sim, id));
+    }
+  }
+  const o2Tanks = ship.machineList().filter((m) => m.type === 'o2tank');
+  for (const a of anchors) {
+    if (!sim.powered.has(a)) continue;
+    const spec = storageSpec(ship, a)!;
+    const list = store[a];
+    if (spec.refillsAir) {
+      const airy = list.filter((u) => sim.items[u] && defOf(sim, u)?.air !== undefined);
+      const need = airy.reduce((s, u) => s + Math.max(0, defOf(sim, u)!.air! - (sim.items[u].air ?? 0)), 0);
+      if (need > 0) {
+        // Shared between the items in need, in proportion to what each one lacks (as the vents share)
+        const have = o2Tanks.reduce((s, t) => s + (sim.tanks[t.anchor] ?? 0), 0);
+        const give = Math.min(need, have, SUIT_REFILL_PER_S * dt * airy.length);
+        if (give > 0) {
+          drainTanks(sim as unknown as AirState, o2Tanks, give);
+          for (const u of airy) {
+            const it = sim.items[u];
+            const max = defOf(sim, u)!.air!;
+            it.air = Math.min(max, (it.air ?? 0) + give * (Math.max(0, max - (it.air ?? 0)) / need));
+          }
+        }
+      }
+    }
+    if (spec.repairsPerDay !== undefined && ship.conditionOf(a) > BROKEN_AT) {
+      for (const u of list) {
+        const it = sim.items[u];
+        if (it) it.condition = Math.min(1, it.condition + (spec.repairsPerDay * dt) / DAY_SECONDS);
+      }
+    }
+  }
+}
+
+// ---------- Corpses and gear (plan §4.9) ----------
+
+/** The gear a corpse keeps that a recover job takes back (the items with a recover tag) */
+export function recoverableGear(corpse: Corpse, sim: CrewWorld): number[] {
+  return wornUids(corpse.equipment ?? {}).filter((u) => ITEMS[sim.items[u]?.def ?? '']?.tags.some((t) => RECOVER_TAGS.includes(t)));
+}
+
+/**
+ * Makes sure a corpse with recoverable gear has a recover job when a storage takes the gear. Returns true when the
+ * gear is being recovered (so the corpse waits for it) and false when there is nothing to wait for.
+ */
+export function ensureRecoverJob(ship: Ship, sim: CrewWorld, corpse: Corpse): boolean {
+  const gear = recoverableGear(corpse, sim);
+  if (!gear.length) return false;
+  if (sim.jobs.some((j) => j.kind === 'recover' && j.corpse === corpse.id)) return true;
+  const defs = gear.map((u) => ITEMS[sim.items[u].def]);
+  const [cx, cy] = centroid(...parseCell(corpse.cell));
+  const cands = Object.keys(sim.storage)
+    .filter((a) => storageSpec(ship, a) !== null && defs.every((d) => accepts(storageSpec(ship, a)!.accepts, d)))
+    .sort((a, b) => {
+      const [ax, ay] = centroid(...parseCell(a));
+      const [bx, by] = centroid(...parseCell(b));
+      return Math.hypot(ax - cx, ay - cy) - Math.hypot(bx - cx, by - cy);
+    });
+  const to = cands[0];
+  if (to === undefined) return false;
+  addJob(sim.jobs, { kind: 'recover', cell: corpse.cell, to, corpse: corpse.id });
+  return true;
+}
+
+/** Recover jobs for every corpse with gear; a job for a corpse that moved follows it */
+function addRecoverJobs(ship: Ship, sim: CrewWorld): void {
+  for (const corpse of sim.corpses) {
+    ensureRecoverJob(ship, sim, corpse);
+    for (const j of sim.jobs) if (j.kind === 'recover' && j.corpse === corpse.id && j.stage === 0) j.cell = corpse.cell;
+  }
+}
+
+// ---------- Wear and seals (plan §4.4, §7) ----------
+
+/**
+ * What the worn gear does each step: the items wear out while worn (wearPerDay); a seal that drops below EVA_SEAL_MIN
+ * is logged once ("Suit leaking"); an item that wears out is destroyed.
+ */
+function wearStep(sim: CrewWorld, c: CrewMember, dt: number): void {
+  const leaking = (sim.leaking ??= []);
+  for (const uid of wornUids(c.equipment)) {
+    const it = sim.items[uid];
+    const def = it ? ITEMS[it.def] : undefined;
+    if (!it || !def) continue;
+    if (def.wearPerDay) {
+      it.condition = Math.max(0, it.condition - perDay(def.wearPerDay, dt));
+      if (it.condition <= 0) { destroyWorn(sim, c, uid); continue; }
+    }
+    if (def.seals) {
+      const bad = it.condition < EVA_SEAL_MIN;
+      if (bad && !leaking.includes(uid)) {
+        leaking.push(uid);
+        writeLog(sim, {
+          cat: 'crew', sev: 'danger', title: 'Suit leaking', crew: c.id, cell: c.cell,
+          text: `${c.name}'s ${def.name.toLowerCase()} is leaking. Their ${def.covers.join(' and ')} ${def.covers.length > 1 ? 'are' : 'is'} not sealed.`,
+        });
+      } else if (!bad && leaking.includes(uid)) {
+        leaking.splice(leaking.indexOf(uid), 1);
+      }
+    }
+  }
 }
 
 // ---------- Ship log entries (SM6 phase 1) ----------
@@ -687,7 +1048,7 @@ function stageChanges(sim: CrewWorld, c: CrewMember, before: number[]): void {
 function stateChanges(ship: Ship, sim: CrewWorld, c: CrewMember, before: CrewState): void {
   if (before !== 'unconscious' && c.state === 'unconscious') {
     writeLog(sim, {
-      cat: 'crew', sev: 'danger', title: `${c.name} collapsed`, cell: c.cell, crew: c.id,
+      cat: 'crew', sev: 'warn', title: `${c.name} collapsed`, cell: c.cell, crew: c.id,
       text: `${c.name} lost consciousness in the ${roomName(ship, c.cell)}: ${causeOf(c)}.`,
     });
   } else if (before === 'unconscious' && c.state === 'awake') {
@@ -705,9 +1066,10 @@ function breathe(ship: Ship, sim: CrewWorld, c: CrewMember, dt: number): void {
   const rate = c.genes.includes('metabolic_overdrive') ? OVERDRIVE : 1;
   const effort = c.state === 'asleep' ? 0.7 : c.action?.kind === 'job' || c.action?.kind === 'order' ? 1.3 : 1;
   const want = (O2_PER_PERSON_DAY * rate * effort * dt) / DAY_SECONDS;
-  if (c.suit !== null && c.suit.air > 0) {
-    // A suit gives the air to breathe: the room is not touched and no CO2 goes into it
-    c.suit.air = Math.max(0, c.suit.air - want);
+  const g = gearStats(c.equipment, sim.items);
+  if (g.airItem !== null && g.air > 0) {
+    // The air item gives the air to breathe: the room is not touched and no CO2 goes into it
+    sim.items[g.airItem].air = Math.max(0, g.air - want);
     return;
   }
   const have = sim.o2[room.anchor] ?? 0;
@@ -716,9 +1078,22 @@ function breathe(ship: Ship, sim: CrewWorld, c: CrewMember, dt: number): void {
   sim.co2[room.anchor] = (sim.co2[room.anchor] ?? 0) + took * RESP_QUOTIENT;
 }
 
+/**
+ * Metabolism this game hour: a random speed from 70 % to 130 %, drawn from the crew member and the hour, so the same
+ * run always gives the same numbers and no state is saved.
+ */
+export function metabolism(id: number, simTime: number): number {
+  const hour = Math.floor(simTime / HOUR);
+  let h = Math.imul(id + 1, 73856093) ^ Math.imul(hour + 7, 19349663);
+  h = Math.imul(h ^ (h >>> 13), 0x5bd1e995);
+  h ^= h >>> 15;
+  return 0.7 + 0.6 * ((h >>> 0) / 4294967296);
+}
+
 function needsAndConditions(ship: Ship, c: CrewMember, sim: CrewWorld, dt: number, sick: Set<string>): void {
   const b = capacities(c.body, c.traits);
-  const g = c.genes.includes('metabolic_overdrive') ? OVERDRIVE : 1;
+  const met = metabolism(c.id, sim.time ?? 0);
+  const g = (c.genes.includes('metabolic_overdrive') ? OVERDRIVE : 1) * met;
   c.food = clamp01(c.food - perDay(FOOD_FALL_PER_DAY * g, dt));
   c.water = clamp01(c.water - perDay(WATER_FALL_PER_DAY * g, dt));
   if (c.state === 'asleep') {
@@ -730,7 +1105,7 @@ function needsAndConditions(ship: Ship, c: CrewMember, sim: CrewWorld, dt: numbe
     // Resting in the sickbay: the bunk rate, so a long treatment does not exhaust them
     c.rest = clamp01(c.rest + perDay(REST_GAIN_BUNK_PER_DAY, dt));
   } else {
-    c.rest = clamp01(c.rest - perDay(REST_FALL_PER_DAY, dt));
+    c.rest = clamp01(c.rest - perDay(REST_FALL_PER_DAY * met, dt));
   }
 
   // Healing: a treated crew member on a working med bed heals faster (SM6 phase 4)
@@ -751,24 +1126,38 @@ function needsAndConditions(ship: Ship, c: CrewMember, sim: CrewWorld, dt: numbe
   const poison = condition(c, 'poisoning');
   const breathingNow = b.breathing * (1 - 0.4 * poison);
   const sev = vacuumSeverity(ship, sim, c.cell);
-  const suited = isSuited(c);
-  const bad = suited ? 0 : Math.max(
+  const gear = gearStats(c.equipment, sim.items);
+  const breathingGear = gear.airItem !== null && gear.air > 0;
+  const bad = breathingGear ? 0 : Math.max(
     Math.max(0, 1 - o2 / O2_SUFFOCATE),
     Math.min(1, Math.max(0, (co2 - CO2_SUFFOCATE) / CO2_SUFFOCATE)),
   );
-  // Decompression (SM6 phase 5): unsuited in thin air, the body loses pressure and the lungs, eyes and torso are hurt
+  // Decompression (SM6 phase 5, equipment E2): each unsealed section lets through its share of the vacuum. Its surface
+  // parts are hurt; the eyes and lungs take more while the head is open.
+  const open = SECTIONS.reduce((s, k) => s + (gear.sealed[k] ? 0 : VACUUM_SHARE[k]), 0);
   const decomp = condition(c, 'decompression');
-  if (sev > 0 && !suited) {
-    setCondition(c, 'decompression', decomp + DECOMP_PER_S * sev * dt);
-    for (const id of ['lung_l', 'lung_r']) injure(c.body, id, DECOMP_INJURY_PER_S.lungs * sev * dt, 'vacuum');
-    for (const id of ['eye_l', 'eye_r']) injure(c.body, id, DECOMP_INJURY_PER_S.eyes * sev * dt, 'vacuum');
-    injure(c.body, 'torso', DECOMP_INJURY_PER_S.torso * sev * dt, 'vacuum');
+  if (sev > 0 && open > 0) {
+    setCondition(c, 'decompression', decomp + DECOMP_PER_S * sev * open * dt);
+    for (const s of SECTIONS) {
+      if (gear.sealed[s]) continue;
+      for (const part of surfaceParts(s)) {
+        const rate = part === 'eye_l' || part === 'eye_r' ? VACUUM_EYES_PER_S : VACUUM_SURFACE_PER_S;
+        injure(c.body, part, rate * sev * dt, 'vacuum');
+      }
+    }
+    if (!gear.sealed.head) for (const id of ['lung_l', 'lung_r']) injure(c.body, id, VACUUM_LUNGS_PER_S * sev * dt, 'vacuum');
   } else {
     setCondition(c, 'decompression', decomp - DECOMP_RECOVER_PER_S * dt);
   }
-  // Suffocation is acute (SM6 phase 5). In vacuum the decompression covers it, so it does not rise there.
+  // Suffocation is acute (SM6 phase 5). In vacuum the decompression covers it, so it does not rise there,
+  // except for someone sealed in a full set whose air is empty (plan §4.6): they suffocate at the vacuum rate.
   const suf = condition(c, 'suffocation');
-  if (bad > 0) {
+  const emptySealed = sev > 0 && gear.fullySealed && !breathingGear;
+  if (breathingGear) {
+    setCondition(c, 'suffocation', suf - SUFFOCATION_RECOVER_PER_S * dt);
+  } else if (emptySealed) {
+    setCondition(c, 'suffocation', suf + SUFFOCATION_PER_S * sev * (2 - breathingNow) * g * dt);
+  } else if (bad > 0) {
     if (sev === 0) setCondition(c, 'suffocation', suf + SUFFOCATION_PER_S * bad * (2 - breathingNow) * g * dt);
   } else {
     setCondition(c, 'suffocation', suf - SUFFOCATION_RECOVER_PER_S * dt);
@@ -873,9 +1262,13 @@ function die(ship: Ship, sim: CrewWorld, c: CrewMember): void {
   c.action = null;
   c.path = [];
   releaseJobs(sim.jobs, c, true);
-  dropCarried(ship, sim.corpses, c);
+  dropCarried(ship, sim.corpses, c, sim);
+  // Held items lose their holder: they are free stock now (plan §5)
+  for (const it of Object.values(sim.items)) if (it.heldFor === c.id) delete it.heldFor;
   const id = Math.max(0, ...sim.corpses.map((k) => k.id)) + 1;
-  sim.corpses.push({ id, name: c.name, cell: c.cell, age: 0 });
+  // A dead crew member keeps what they wore (plan §4.9)
+  sim.corpses.push({ id, name: c.name, cell: c.cell, age: 0, equipment: { ...c.equipment } });
+  c.equipment = {};
 }
 
 /** A crew member's priority for a job kind; saves from before a kind existed get the default. */
@@ -940,16 +1333,14 @@ function decide(ship: Ship, sim: CrewWorld, c: CrewMember, walk: Walkable, sick:
     return;
   }
   if (c.rest < NEED_LOW) {
-    // Going to sleep: the suit is returned first, if a locker is within SUIT_SLEEP_RANGE squares (SM6 phase 6)
-    if (c.suit !== null && !walk.unsafe?.has(c.cell)) {
-      const a = findLocker(ship, sim, c, walk, 'doff');
-      if (a !== null) {
-        const [x, y] = centroid(...parseCell(a));
+    // Going to sleep: the kit is returned first, if a storage is within SUIT_SLEEP_RANGE squares (SM6 phase 6, E3)
+    if (wearsKit(c, KITS[0], sim) && !walk.unsafe?.has(c.cell)) {
+      const found = findKitStorage(ship, sim, c, walk, KITS[0], 'doff');
+      if (found !== null) {
+        const [x, y] = centroid(...parseCell(found.storage));
         const [cx, cy] = centroid(...parseCell(c.cell));
         if (Math.hypot(x - cx, y - cy) <= SUIT_SLEEP_RANGE) {
-          c.action = { kind: 'suit', locker: a, mode: 'doff', done: 0 };
-          c.path = [];
-          c.progress = 0;
+          startDress(c, found.storage, 'doff', found.queue);
           return;
         }
       }
@@ -966,7 +1357,9 @@ function decide(ship: Ship, sim: CrewWorld, c: CrewMember, walk: Walkable, sick:
     sleepHere(c, null); // no bunk or no way to it: sleep on the floor
     return;
   }
-  if ((condition(c, 'fever') >= FEVER_SEEK || injured(c.body)) && sick.size) {
+  // A crew member interrupted by hunger or thirst goes back to the sickbay until healed enough (SM6 phase 4: leaves at 0.9)
+  const inTreatment = (sim.treating ?? []).includes(c.id) && !healedEnough(c.body);
+  if ((condition(c, 'fever') >= FEVER_SEEK || injured(c.body) || inTreatment) && sick.size) {
     if (sick.has(c.cell)) { c.action = { kind: 'treat' }; return; }
     const p = findNearest(ship, c.cell, (k) => sick.has(k), walk);
     if (p && p.length) {
@@ -975,13 +1368,18 @@ function decide(ship: Ship, sim: CrewWorld, c: CrewMember, walk: Walkable, sick:
       return;
     }
   }
-  if (suitTask(ship, sim, c, walk)) return;
+  if (kitTask(ship, sim, c, walk)) return;
   // A job already in hand comes first (a carrier who was unconscious goes on with it)
   const mine = sim.jobs.find((j) => j.assignee === c.id);
   if (mine) { c.action = { kind: 'job', jobId: mine.id }; return; }
   if (c.searchWait > 0) return;
   if (!pickJob(ship, sim, c, walk)) {
     pickOrder(ship, sim, c, walk);
+    // Lowest priority: the everyday outfit, checked every OUTFIT_CHECK_S of idle time (E3)
+    if (c.action === null && (c.outfitWait ?? 0) <= 0) {
+      c.outfitWait = OUTFIT_CHECK_S;
+      outfitTask(ship, sim, c, walk);
+    }
     // Nothing reachable: wait a moment before searching again (needs are still checked every step)
     if (c.action === null) c.searchWait = SEARCH_RETRY_S;
   }
@@ -995,23 +1393,25 @@ function pickOrder(ship: Ship, sim: CrewWorld, c: CrewMember, walk: Walkable): b
   if (ship.orders.size === 0 || c.priority.build === 0) return false;
   const taken = new Set<string>();
   for (const x of sim.crew) if (x.id !== c.id && x.action?.kind === 'order') taken.add(x.action.id);
-  const [cx, cy] = centroid(...parseCell(c.cell));
-  const cands: { id: string; stand: string; d: number }[] = [];
+  // One stand point per order: the built side it is worked from. Every order is considered, not only the nearest few.
+  const byStand = new Map<string, string>();
   for (const [id, o] of ship.orders) {
     if (taken.has(id)) continue;
     const stand = orderStand(ship, o);
-    if (stand === null) continue;
-    const [x, y] = centroid(...parseCell(stand));
-    cands.push({ id, stand, d: Math.hypot(x - cx, y - cy) });
+    if (stand !== null && !byStand.has(stand)) byStand.set(stand, id);
   }
-  cands.sort((a, b) => a.d - b.d);
-  for (const k of cands.slice(0, 6)) {
-    if (k.stand !== c.cell && findPath(ship, c.cell, k.stand, walk) === null) continue;
-    c.action = { kind: 'order', id: k.id, done: 0, need: orderWork(ship, ship.orders.get(k.id)!) };
+  if (!byStand.size) return false;
+  const start = (id: string) => {
+    c.action = { kind: 'order', id, done: 0, need: orderWork(ship, ship.orders.get(id)!) };
     return true;
-  }
-  // Something was waiting but none is reachable: look again in a few seconds (path searches are not free)
-  if (cands.length) c.cooldown = RETRY_S;
+  };
+  const here = byStand.get(c.cell);
+  if (here !== undefined) return start(here);
+  // The nearest stand this crew member can walk to, in one search
+  const p = findNearest(ship, c.cell, (k) => byStand.has(k), walk);
+  if (p && p.length) return start(byStand.get(p[p.length - 1])!);
+  // Orders exist but none is reachable: look again in a few seconds (path searches are not free)
+  c.cooldown = RETRY_S;
   return false;
 }
 
@@ -1052,8 +1452,8 @@ function runAction(ship: Ship, sim: CrewWorld, c: CrewMember, dt: number, walk: 
     jobStep(ship, sim, c, a.jobId, dt, walk);
   } else if (a.kind === 'order') {
     orderStep(ship, sim, c, a, dt, walk);
-  } else if (a.kind === 'suit') {
-    suitStep(ship, sim, c, a, dt, walk);
+  } else if (a.kind === 'dress') {
+    dressStep(ship, sim, c, a, dt, walk);
   } else if (a.kind === 'treat') {
     // Stays in the sickbay until the fever is gone; a hungry or thirsty crew member goes to eat or drink first
     if ((condition(c, 'fever') < 0.05 && healedEnough(c.body)) || c.food < NEED_LOW || c.water < NEED_LOW) c.action = null;
@@ -1095,7 +1495,7 @@ function walkTo(ship: Ship, c: CrewMember, target: string, dt: number, walk: Wal
   }
   // The goal machine may be walked on in full (a bunk covers a whole square)
   const stepWalk: Walkable = { ...walk, goalAnchor: walk.occ.get(target) };
-  c.progress += WALK_HOPS_PER_SEC * capacities(c.body, c.traits).moving * (isSuited(c) ? SUIT_WALK_FACTOR : 1)
+  c.progress += WALK_HOPS_PER_SEC * capacities(c.body, c.traits).moving * (walk.walkFactor ?? 1)
     * (c.carrying?.kind === 'crew' ? RESCUE_CARRY_SPEED : 1) * dt;
   while (c.progress >= 1 && c.path.length) {
     const next = c.path[0];
@@ -1149,9 +1549,10 @@ function jobStep(ship: Ship, sim: CrewWorld, c: CrewMember, jobId: number, dt: n
     return;
   }
   if (r !== 'arrived') return;
-  const skill = jobSkill(job);
-  job.done += dt * skillSpeed(c.skills[skill]) * painSpeed(c.body) * (isSuited(c) ? SUIT_WORK_FACTOR : 1);
-  c.skills[skill] += dt;
+  const skill = jobSkill(job); // null for a job with no skill (recover)
+  const speed = skill ? skillSpeed(c.skills[skill]) : 1;
+  job.done += dt * speed * painSpeed(c.body) * (walk.workFactor ?? 1);
+  if (skill !== null) c.skills[skill] += dt;
   if (job.done >= (job.work ?? WORK_S[job.kind])) {
     const finished = finishStage(ship, sim, sim, c, job, sim.notes);
     if (finished) c.action = null;

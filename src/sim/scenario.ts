@@ -10,7 +10,7 @@ import type { Report, SimState } from './world';
 import type { Ship } from './ship';
 
 /** The goal of a survive run, in game days (spec p11 §2) */
-export const GOAL_DAYS = 30;
+export const GOAL_DAYS = 4;
 
 export type ScenarioMode = 'survive' | 'build';
 

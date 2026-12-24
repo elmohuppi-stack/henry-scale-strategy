@@ -5,7 +5,8 @@ import { seeded } from '../src/sim/rng';
 import { injure } from '../src/sim/body';
 import { isAlive } from '../src/sim/crew';
 import { stepEdges, type Walkable } from '../src/sim/path';
-import { SUIT_O2 } from '../src/sim/constants';
+import { EVA_O2 } from '../src/sim/constants';
+import { wearEva, torsoAir } from './helpers/eva';
 import { applyOrder } from '../src/sim/orders';
 
 /** Turns off the machines that use power and are not the reactor, the suit lockers, the tanks or the air machines, so the lockers have power. */
@@ -62,9 +63,9 @@ describe('smaller SM6 gaps (phases 1 to 9)', () => {
     lockersOnly(ship);
     const locker = ship.machineList().find((m) => m.type === 'anzugspind');
     expect(locker).toBeDefined();
-    sim.lockers[locker!.anchor] = [0, 0];
+    for (const u of sim.storage[locker!.anchor]) if (sim.items[u].air !== undefined) sim.items[u].air = 0;
     for (let i = 0; i < 20; i++) stepSim(ship, sim, DT);
-    expect(sim.lockers[locker!.anchor].every((v) => v > 0)).toBe(true);
+    expect(sim.storage[locker!.anchor].filter((u) => sim.items[u].air !== undefined).every((u) => sim.items[u].air! > 0)).toBe(true);
   });
 
   it('a crew member with low air refills the suit they wear at a locker with a free slot (SM6 phase 6)', () => {
@@ -72,16 +73,15 @@ describe('smaller SM6 gaps (phases 1 to 9)', () => {
     lockersOnly(ship);
     const locker = ship.machineList().find((m) => m.type === 'anzugspind');
     expect(locker).toBeDefined();
-    sim.lockers[locker!.anchor] = [SUIT_O2];
     const c = sim.crew[1];
-    c.suit = { air: SUIT_O2 * 0.05 };
-    let best = c.suit.air;
-    for (let i = 0; i < 4000 && c.suit; i++) {
+    wearEva(sim, c, EVA_O2 * 0.05);
+    let best = torsoAir(sim, c);
+    for (let i = 0; i < 4000; i++) {
       stepSim(ship, sim, DT);
-      if (c.suit) best = Math.max(best, c.suit.air);
-      if (best > SUIT_O2 * 0.5) break;
+      best = Math.max(best, torsoAir(sim, c));
+      if (best > EVA_O2 * 0.5) break;
     }
-    expect(best).toBeGreaterThan(SUIT_O2 * 0.5);
+    expect(best).toBeGreaterThan(EVA_O2 * 0.5);
   });
 
   it('an airlock door order replaces a wall, and taking it down restores the wall (SM6 phase 7)', () => {

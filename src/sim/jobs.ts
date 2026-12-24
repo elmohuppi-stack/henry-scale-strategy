@@ -11,9 +11,10 @@ import { spacePump } from './airlock';
 import { MACHINES } from './machines';
 import { CULTURE_START, RESEED_BIOMASS } from './constants';
 import type { Ship } from './ship';
+import { ALL_SLOTS, deleteItems, equip, ITEMS, RECOVER_TAGS, stockCount, wornUids, type ItemStore } from './items';
 import type { Corpse, CrewMember, CrewRoster } from './crew';
 
-export type JobKind = 'build' | 'repair' | 'relocate' | 'bury' | 'jettison' | 'haul' | 'maintain' | 'fix' | 'reseed' | 'rescue' | 'stabilize' | 'extinguish';
+export type JobKind = 'build' | 'repair' | 'relocate' | 'bury' | 'jettison' | 'haul' | 'maintain' | 'fix' | 'reseed' | 'rescue' | 'stabilize' | 'extinguish' | 'recover';
 
 /** The nine skills (competency). Each starts at 0; a level of 30 is the soft maximum. */
 export type Skill =
@@ -31,16 +32,18 @@ export const SKILL_NAMES: Record<Skill, string> = {
 export const JOB_NAMES: Record<JobKind, string> = {
   build: 'Build', repair: 'Repair', relocate: 'Relocate', bury: 'Bury', jettison: 'Jettison', haul: 'Haul ice',
   maintain: 'Maintain', fix: 'Repair machine', reseed: 'Reseed', rescue: 'Rescue', stabilize: 'Stabilize reactor', extinguish: 'Extinguish',
+  recover: 'Recover gear',
 };
 /** Which skill a job trains and speeds up. Hauling and burial count as construction work. */
-export const JOB_SKILL: Record<JobKind, Skill> = {
+export const JOB_SKILL: Record<JobKind, Skill | null> = {
   build: 'construction', repair: 'repair', relocate: 'construction', bury: 'construction', jettison: 'construction',
   haul: 'construction',
   maintain: 'repair', fix: 'repair', reseed: 'bioCulturing', rescue: 'doctoring', stabilize: 'repair', extinguish: 'repair',
+  recover: null, // gear recovery has no skill
 };
 /** Work per stage in real seconds at level 0 */
 export const WORK_S: Record<JobKind, number> = {
-  build: 6, repair: 4, relocate: 3, bury: 3, jettison: 3, haul: 3, maintain: 4, fix: 6, reseed: 4, rescue: 1, stabilize: 4, extinguish: 1,
+  build: 6, repair: 4, relocate: 3, bury: 3, jettison: 3, haul: 3, maintain: 4, fix: 6, reseed: 4, rescue: 1, stabilize: 4, extinguish: 1, recover: 3,
 };
 
 /** Experience (work seconds) needed to go from level L to L+1: linear up to the soft maximum, exponential above. */
@@ -101,7 +104,9 @@ export interface Job {
 export type Carried =
   | { kind: 'machine'; type: string; facing: number; from: string; condition: number; culture?: number }
   | { kind: 'corpse'; corpse: Corpse }
-  | { kind: 'crew'; id: number };
+  | { kind: 'crew'; id: number }
+  /** Gear taken off a corpse, carried to a storage (equipment E3): the item uids and the corpse they came from */
+  | { kind: 'items'; uids: number[]; corpse: number };
 
 /** What a job completion may change: the ship's breaches and the powered machines. */
 export interface JobWorld {
@@ -133,7 +138,7 @@ export function jobTarget(j: Job): string {
 }
 
 /** Skill of the crew member needed for a job. */
-export function jobSkill(j: Job): Skill {
+export function jobSkill(j: Job): Skill | null {
   return JOB_SKILL[j.kind];
 }
 
@@ -157,7 +162,7 @@ export function addRepairJobs(ship: Ship, world: JobWorld, jobs: Job[]): void {
  * Adds a burial or jettison job for every corpse that has none: bury when the ship has a sarcophagus,
  * otherwise jettison when it has a pressure pump (airlock).
  */
-export function addCorpseJobs(ship: Ship, corpses: Corpse[], jobs: Job[]): void {
+export function addCorpseJobs(ship: Ship, corpses: Corpse[], jobs: Job[], recovering: (corpse: Corpse) => boolean = () => false): void {
   const sarc = [...ship.machines].find(([, t]) => t === 'sarkophag');
   const pump = spacePump(ship);
   if (!sarc && !pump) return;
@@ -166,6 +171,8 @@ export function addCorpseJobs(ship: Ship, corpses: Corpse[], jobs: Job[]): void 
   const has = new Set(jobs.filter((j) => j.corpse !== undefined).map((j) => j.corpse));
   for (const c of corpses) {
     if (has.has(c.id)) continue;
+    // Gear on the corpse is taken back first (equipment E3)
+    if (recovering(c)) continue;
     if (sarc) addJob(jobs, { kind: 'bury', cell: c.cell, to: sarc[0], corpse: c.id });
     else if (pump && !(pumpRoom && pumpRoom.cells.includes(c.cell))) addJob(jobs, { kind: 'jettison', cell: c.cell, to: pump, corpse: c.id });
     has.add(c.id);
@@ -202,10 +209,17 @@ export function restoreMachine(ship: Ship, cell: string, m: { condition: number;
  * Puts what a crew member carries back on the ship, where they stand (or at the pick-up place).
  * Used when the crew member dies with an item in hand.
  */
-export function dropCarried(ship: Ship, corpses: Corpse[], c: CrewMember): void {
+export function dropCarried(ship: Ship, corpses: Corpse[], c: CrewMember, store: ItemStore): void {
   const carried = c.carrying;
   if (!carried) return;
-  if (carried.kind === 'crew') {
+  if (carried.kind === 'items') {
+    // The gear goes back on the corpse it came from; with no corpse left it is lost
+    const corpse = corpses.find((k) => k.id === carried.corpse);
+    for (const uid of carried.uids) {
+      const def = store.items[uid] ? ITEMS[store.items[uid].def] : undefined;
+      if (corpse && def) { corpse.equipment ??= {}; equip(corpse.equipment, def, uid); } else deleteItems(store, [uid]);
+    }
+  } else if (carried.kind === 'crew') {
     // The person carried is put down by the crew step (followVictims)
   } else if (carried.kind === 'corpse') {
     corpses.push({ ...carried.corpse, cell: c.cell });
@@ -320,6 +334,35 @@ export function finishStage(ship: Ship, roster: CrewRoster, world: JobWorld, c: 
       notes.push(`Relocation waits: the spot for ${MACHINES[c.carrying.type]?.name ?? c.carrying.type} is not free.`);
       return false;
     }
+    case 'recover': {
+      // Equipment (E3): stage 0 takes the recoverable gear off the corpse; stage 1 stocks it in the storage
+      if (job.stage === 0) {
+        const corpse = roster.corpses.find((k) => k.id === job.corpse);
+        if (!corpse) return fail('Gear recovery stopped: the corpse is gone.');
+        const uids = wornUids(corpse.equipment ?? {}).filter((u) => (ITEMS[roster.items[u]?.def ?? '']?.tags ?? []).some((t) => RECOVER_TAGS.includes(t)));
+        if (!uids.length) return remove();
+        for (const k of ALL_SLOTS) if (corpse.equipment && uids.includes(corpse.equipment[k] ?? -1)) delete corpse.equipment[k];
+        c.carrying = { kind: 'items', uids, corpse: corpse.id };
+        job.stage = 1;
+        job.done = 0;
+        return false;
+      }
+      if (!c.carrying || c.carrying.kind !== 'items') return fail('Gear recovery stopped: nothing to stock.');
+      const uids = c.carrying.uids;
+      const spec = ship.machines.get(job.to!) ? MACHINES[ship.machines.get(job.to!)!]?.storage : undefined;
+      const list = (roster.storage[job.to!] ??= []);
+      if (!spec) { deleteItems(roster, uids); c.carrying = null; return fail('Gear recovery stopped: the storage is gone. The gear is lost.'); }
+      if (stockCount(roster, list) + uids.length > spec.slots) {
+        // Waits with the gear in hand until a slot frees
+        job.done = WORK_S.recover;
+        notes.push('Gear recovery waits: the storage is full.');
+        return false;
+      }
+      list.push(...uids);
+      c.carrying = null;
+      (world.finished ??= []).push({ title: 'Gear recovered', text: `${c.name} recovered ${uids.length} item(s) from a body.` });
+      return remove();
+    }
     case 'bury':
     case 'jettison': {
       if (job.stage === 0) {
@@ -340,6 +383,12 @@ export function finishStage(ship: Ship, roster: CrewRoster, world: JobWorld, c: 
       }
       const corpse = c.carrying.corpse;
       c.carrying = null;
+      const lostGear = wornUids(corpse.equipment ?? {});
+      if (lostGear.length) {
+        deleteItems(roster, lostGear);
+        writeLog(roster, { cat: 'system', sev: 'info', title: 'Gear lost', text: `${lostGear.length} item(s) were lost with ${corpse.name}'s body.` });
+      }
+      corpse.equipment = {};
       if (job.kind === 'bury') {
         roster.stats.buried += 1;
       } else {
@@ -353,7 +402,7 @@ export function finishStage(ship: Ship, roster: CrewRoster, world: JobWorld, c: 
 
 /** Crew members' priorities per job kind: 0 = never, 4 = first. Default 2. */
 export function defaultPriorities(): Record<JobKind, number> {
-  return { build: 2, repair: 2, relocate: 2, bury: 2, jettison: 2, haul: 2, maintain: 2, fix: 3, reseed: 3, rescue: 4, stabilize: 4, extinguish: 4 };
+  return { build: 2, repair: 2, relocate: 2, bury: 2, jettison: 2, haul: 2, maintain: 2, fix: 3, reseed: 3, rescue: 4, stabilize: 4, extinguish: 4, recover: 3 };
 }
 /** Experience per skill (work seconds), all 0 at the start. */
 export function defaultSkills(): Record<Skill, number> {

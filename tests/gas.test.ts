@@ -114,7 +114,7 @@ describe('gas per closed room', () => {
     const co2Before = (sim.co2[room.anchor] ?? 0);
     // One crew member standing still (added by hand, awake, no bunk)
     sim.crew.push(newMember(1, 'T', K(3, 0, 0), null));
-    run(s, sim, 600); // one game day
+    run(s, sim, Math.round(DAY_SECONDS / DT)); // one game day
     const used = before - (sim.o2[room.anchor] ?? 0);
     expect(used).toBeGreaterThan(0.4 * 120);
     expect(used).toBeLessThan(1.6 * 120);

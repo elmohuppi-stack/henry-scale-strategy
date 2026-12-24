@@ -387,3 +387,15 @@ The 30-day example-ship tests are rerun with the crew, and their limits adjusted
 2. **Day length:** stays 60 seconds for now. It will get longer later, so all action times and need rates are written per game day, and walking speed is in real seconds.
 3. **Crew size:** 9. The example ship gets 4 more bunks (9 in total).
 4. **Walking speed and action times:** the suggested values in sections 4 and 5, to be tuned in play.
+
+## Equipment: adding an item
+
+Clothing and suits are items defined in `src/sim/items.ts` (`ITEMS`). A new item needs only a definition, with no changes to the crew step, the save format or the UI.
+
+1. **Pick the slots:** `covers` is the list of body sections (`head`, `torso`, `legs`, `feet`). `layer` is `skin`, `vest` or `shell`. Damage passes from the outermost layer inwards.
+2. **Set the effects:** `walk` and `work` are multipliers (1 = none). `seals` says whether a full section seals it against vacuum, with `EVA_SEAL_MIN` as the threshold for condition. `protect` gives a share of each damage kind that the item absorbs, and `insulation` and `air` do what they say.
+3. **Set the wear:** `wearPerDay` is condition lost per game day while worn. Damage also wears it (`ITEM_WEAR_PER_DAMAGE`).
+4. **Tags:** `clothing` and `eva` are the tags the game reads. `eva` makes a body recoverable from a corpse (`RECOVER_TAGS`) and lets a suit locker accept it.
+5. **Storage:** a storage machine lists what it `accepts` in `machines.ts`. A `Wardrobe` takes anything.
+6. **Test items:** mark the def `hidden: true` so it stays out of the shop and the everyday-outfit lists. The Gear tab's debug list still shows it, marked "(test)".
+7. **Check it:** `registryProblems()` must come back empty. Run `npx vitest run tests/items.test.ts`.
