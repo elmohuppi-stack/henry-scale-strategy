@@ -108,7 +108,8 @@ export function createDefaultShip(): Ship {
     let placed = 0;
     for (const { k } of sorted) {
       if (placed >= count) break;
-      if (doorSquares.has(squareKey(k))) continue;
+      // A bed is 1 × 2 squares: none of its squares may block a door
+      if (machineCells(type, k).some((c) => doorSquares.has(squareKey(c)))) continue;
       if (ship.placeMachine(k, type)) {
         // A machine that walls part of the room off from its door would leave crew and pipes no way in: undo it
         if (roomStaysOpen(ship, label, name)) placed++;
