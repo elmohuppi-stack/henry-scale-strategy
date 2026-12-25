@@ -11,9 +11,6 @@ import type { Difficulty } from '../src/sim/events';
 export const HARNESS_DAYS_DEFAULT = 30;
 /** How often the harness samples the stocks, in sim seconds (one game hour) */
 export const HARNESS_SAMPLE_S = 2.5;
-/** The time limit of the 30-day test, in ms */
-// Time budget for a 30-day run. Measured: about 6 s on an idle machine, about 17 s under load (SM6 phase 1).
-export const HARNESS_TIME_LIMIT_MS = 30_000;
 
 export interface RunOptions {
   ship?: Ship;
