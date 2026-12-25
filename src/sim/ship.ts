@@ -10,7 +10,7 @@
 //  - Room type = type of the most common machine in the room ("Empty" if there is none).
 //  - Cables (power) and pipes (oxygen) lie on floor triangles.
 
-import { cellEdges, cellKey, edgeCells, edgeKey, neighbor, parseCell, squareAnchor, EDGE_INDICES } from './grid';
+import { cellEdges, cellKey, edgeCells, edgeKey, neighbor, parseCell, squareAnchor, squareKey, subTiles, EDGE_INDICES } from './grid';
 import { MACHINES, machineCells, type MachineState } from './machines';
 import { migrateConditions, newMember, type CrewRoster, type CrewMember, type Corpse } from './crew';
 import type { LogEntry } from './log';
@@ -448,25 +448,34 @@ export class Ship {
   private computeAll(): Derived {
     const byCell = new Map<string, number>();
     const rooms: Room[] = [];
+    // Rooms are sets of connected squares (step 2 of the square-grid overhaul). A square's four triangles
+    // always share one room; walls and doors sit on the square sides, so the flood fill crosses only sides.
     for (const start of [...this.floor].sort()) {
       if (byCell.has(start)) continue;
       const id = rooms.length;
       const cells: string[] = [];
       const doors = new Set<string>();
-      const stack = [start];
-      byCell.set(start, id);
+      const [si, sj] = parseCell(start);
+      const stack: [number, number][] = [[si, sj]];
+      const seenSq = new Set<string>([squareKey(si, sj)]);
       while (stack.length) {
-        const k = stack.pop()!;
-        cells.push(k);
-        const [i, j, d] = parseCell(k);
-        for (const e of EDGE_INDICES) {
-          const n = cellKey(...neighbor(i, j, d, e));
+        const [i, j] = stack.pop()!;
+        for (const sub of subTiles(i, j)) {
+          if (!this.floor.has(cellKey(...sub))) continue;
+          const k = cellKey(...sub);
+          byCell.set(k, id);
+          cells.push(k);
+        }
+        for (const d of [0, 1, 2, 3]) {
+          if (!this.floor.has(cellKey(i, j, d))) continue;
+          const ek = edgeKey(i, j, d, 2);
+          const [ni, nj, nd] = neighbor(i, j, d, 2);
+          const n = cellKey(ni, nj, nd);
           if (!this.floor.has(n)) continue;
-          const ek = edgeKey(i, j, d, e);
           if (this.doors.has(ek) || this.airlockDoors.has(ek)) { doors.add(ek); continue; }
-          if (this.walls.has(ek) || byCell.has(n)) continue;
-          byCell.set(n, id);
-          stack.push(n);
+          if (this.walls.has(ek) || seenSq.has(squareKey(ni, nj))) continue;
+          seenSq.add(squareKey(ni, nj));
+          stack.push([ni, nj]);
         }
       }
       rooms.push({ id, cells, doors: [...doors], anchor: start, machines: [], type: 'Empty', open: [] });

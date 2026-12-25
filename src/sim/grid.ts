@@ -252,3 +252,35 @@ export function pointInPolygon(x: number, y: number, pts: readonly Pt[]): boolea
   }
   return inside;
 }
+
+// ---------- Square units (square-grid overhaul, step 1) ----------
+// A square is the simulation unit: 1 m per side, 1 m². Its four triangles are quarter sub-tiles (0.25 m²).
+// These helpers work on square keys "i,j". They sit next to the triangle API and do not change it yet.
+
+/** Square key "i,j" of a square. */
+export const squareKey = (i: number, j: number): string => `${i},${j}`;
+
+/** Parse a square key "i,j". */
+export function parseSquare(key: string): [number, number] {
+  const p = key.split(',').map(Number);
+  return [p[0], p[1]];
+}
+
+/** The square a triangle belongs to, as a square key. */
+export function squareOfCell(i: number, j: number, _d: number): string {
+  return squareKey(i, j);
+}
+
+/** The four triangle sub-tiles of a square, d = 0..3. */
+export function subTiles(i: number, j: number): Cell[] {
+  return [[i, j, 0], [i, j, 1], [i, j, 2], [i, j, 3]];
+}
+
+/** The four neighbouring squares across the sides, in d order (bottom, right, top, left). */
+export function squareNeighbors(i: number, j: number): [number, number][] {
+  return [[i, j - 1], [i + 1, j], [i, j + 1], [i - 1, j]];
+}
+
+/** Area of one square in m² (1 m sides) and of one sub-tile. */
+export const SQUARE_AREA_M2 = 1;
+export const SUBTILE_AREA_M2 = 0.25;
