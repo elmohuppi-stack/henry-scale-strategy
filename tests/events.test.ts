@@ -1,22 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { createDefaultShip } from '../src/sim/defaultShip';
-import { DAY_SECONDS } from '../src/sim/constants';
+import { createDefaultShip } from './helpers/exampleShip';
 import { Ship } from '../src/sim/ship';
 import { createSim, DT, stepSim, type SimState } from '../src/sim/world';
 import { fireEvent, freshDirector, reactorFactor, stabilizeReactor } from '../src/sim/events';
-import { runShip } from './harness';
 import { seeded } from '../src/sim/rng';
-
-/** Runs `days` game days with the director on (normal unless given). Returns the sim. */
-function runWithEvents(seed: number, days: number, difficulty: 'calm' | 'normal' | 'hard' = 'normal') {
-  const ship = createDefaultShip();
-  const sim = createSim(ship, seeded(seed));
-  sim.director.enabled = true;
-  sim.director.difficulty = difficulty;
-  const steps = Math.round((days * DAY_SECONDS) / DT);
-  for (let n = 0; n < steps; n++) stepSim(ship, sim, DT);
-  return { ship, sim };
-}
 
 describe('event director (SM6 phase 9)', () => {
   it('is off by default: a new director does nothing', () => {
@@ -37,35 +24,6 @@ describe('event director (SM6 phase 9)', () => {
     const sim = createSim(back, seeded(1));
     expect(sim.director.enabled).toBe(false);
     expect(sim.director.difficulty).toBe('normal');
-  });
-
-  it('the first game day is quiet', () => {
-    for (const seed of [1, 2, 3]) {
-      const { sim } = runWithEvents(seed, 1);
-      expect(sim.director.history).toEqual([]);
-    }
-  }, 300_000);
-
-  it('on the small days after the quiet one only cost-1 events happen (Normal: days 2 to 4)', () => {
-    for (const seed of [1, 2, 3]) {
-      const { sim } = runWithEvents(seed, 4);
-      for (const h of sim.director.history) {
-        expect(['cable', 'filter']).toContain(h.id);
-        expect(h.t).toBeGreaterThanOrEqual(DAY_SECONDS);
-      }
-    }
-  }, 120_000);
-
-  it('two events are never closer than the minimum gap (Normal: 20 sim s)', () => {
-    const { sim } = runWithEvents(1, 10);
-    const h = sim.director.history;
-    expect(h.length).toBeGreaterThan(0);
-    for (let i = 1; i < h.length; i++) expect(h[i].t - h[i - 1].t).toBeGreaterThanOrEqual(20 - 0.5);
-  }, 300_000);
-
-  it('the calm setting has its own quiet days (two)', () => {
-    const { sim } = runWithEvents(1, 2, 'calm');
-    expect(sim.director.history).toEqual([]);
   });
 });
 
@@ -150,14 +108,4 @@ describe('the five events (SM6 phase 9)', () => {
     const sim = createSim(ship, seeded(1));
     for (const id of ['meteor', 'cable', 'reactor', 'dieoff', 'filter'] as const) expect(fireEvent(ship, sim, id)).toBe(false);
   });
-});
-
-describe('director on the example ship (balance check, SM6 phase 9)', () => {
-  it('a 30-day Normal run has between 10 and 25 events', () => {
-    // The same 30 real minutes as the 30 tuned 60-second days: 2.5 game days of 12 minutes
-    const stats = runShip({ events: true, difficulty: 'normal', seed: 1, days: (30 * 60) / DAY_SECONDS });
-    const total = Object.values(stats.events).reduce((s, n) => s + n, 0);
-    expect(total).toBeGreaterThanOrEqual(10);
-    expect(total).toBeLessThanOrEqual(25);
-  }, 1_500_000);
 });

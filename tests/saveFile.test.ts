@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createDefaultShip } from '../src/sim/defaultShip';
+import { createDefaultShip } from './helpers/exampleShip';
 import { Ship, SHIP_VERSION } from '../src/sim/ship';
 import { createSim, DT, stepSim } from '../src/sim/world';
 import { seeded } from '../src/sim/rng';

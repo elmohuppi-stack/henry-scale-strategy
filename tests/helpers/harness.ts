@@ -1,24 +1,23 @@
 // Headless harness (SM6 spec p00 §4.4): runs the ship for many game days without rendering.
 // Test helper only, not shipped. Ice chunks in reach are grabbed each step, as a player with the grab tool would.
-import { createDefaultShip } from '../src/sim/defaultShip';
-import { DAY_SECONDS } from '../src/sim/constants';
-import { createSim, DT, grabChunkAt, stepSim, type Report, type SimState } from '../src/sim/world';
-import { seeded } from '../src/sim/rng';
-import { isAlive, type CrewMember } from '../src/sim/crew';
-import type { Ship } from '../src/sim/ship';
-import type { Difficulty } from '../src/sim/events';
+import { createDefaultShip } from './exampleShip';
+import { DAY_SECONDS } from '../../src/sim/constants';
+import { createSim, DT, grabChunkAt, stepSim, type Report, type SimState } from '../../src/sim/world';
+import { seeded } from '../../src/sim/rng';
+import { isAlive, type CrewMember } from '../../src/sim/crew';
+import type { Ship } from '../../src/sim/ship';
+import type { Difficulty } from '../../src/sim/events';
 
 export const HARNESS_DAYS_DEFAULT = 30;
 /** How often the harness samples the stocks, in sim seconds (one game hour) */
 export const HARNESS_SAMPLE_S = 2.5;
-/** The time limit of the 30-day test, in ms */
-// Time budget for a 30-day run. Measured: about 6 s on an idle machine, about 17 s under load (SM6 phase 1).
-export const HARNESS_TIME_LIMIT_MS = 30_000;
 
 export interface RunOptions {
   ship?: Ship;
   days?: number;
   seed?: number;
+  /** Grabs ice in reach each step, as a player would; on by default */
+  grabIce?: boolean;
   /** Turns the event director on (SM6 phase 9); off by default */
   events?: boolean;
   difficulty?: Difficulty;
@@ -31,6 +30,10 @@ export interface RunStats {
   minWater: number;
   minFood: number;
   minAvgO2: number;
+  /** Food left at the end, in days for the living crew */
+  foodDays: number;
+  /** Warnings shown at the end */
+  warnings: string[];
   maxAvgCO2: number;
   /** Game hours (samples) in which the grid sheds load: demand above supply, before shedding (SM6 phase 12) */
   brownoutHours: number;
@@ -59,14 +62,14 @@ export function runShip(o: RunOptions = {}): RunStats {
   if (o.difficulty) sim.director.difficulty = o.difficulty;
   const stats: RunStats = {
     daysRun: 0, deaths: [], minO2Stored: Infinity, minWater: Infinity, minFood: Infinity,
-    minAvgO2: Infinity, maxAvgCO2: -Infinity, brownoutHours: 0, events: {}, log: [],
+    minAvgO2: Infinity, maxAvgCO2: -Infinity, foodDays: 0, warnings: [], brownoutHours: 0, events: {}, log: [],
   };
   const dead = new Set<number>();
   const steps = Math.round((days * DAY_SECONDS) / DT);
   const sampleEvery = Math.round(HARNESS_SAMPLE_S / DT);
   let rep: Report | null = null;
   for (let n = 0; n < steps; n++) {
-    for (const c of [...sim.chunks]) grabChunkAt(sim, [c.x, c.y], 2);
+    if (o.grabIce !== false) for (const c of [...sim.chunks]) grabChunkAt(sim, [c.x, c.y], 2);
     rep = stepSim(ship, sim, DT);
     for (const c of sim.crew) {
       if (isAlive(c) || dead.has(c.id)) continue;
@@ -81,6 +84,10 @@ export function runShip(o: RunOptions = {}): RunStats {
       stats.maxAvgCO2 = Math.max(stats.maxAvgCO2, rep.avgCO2);
       if (rep.shedMW > 0) stats.brownoutHours += 1; // the grid sheds load this hour (SM6 phase 12 metric)
     }
+  }
+  if (rep) {
+    stats.foodDays = rep.foodDays;
+    stats.warnings = rep.warnings;
   }
   for (const h of sim.director.history) stats.events[h.id] = (stats.events[h.id] ?? 0) + 1;
   stats.log = sim.log.map((e) => `${e.sev}: ${e.text}`);

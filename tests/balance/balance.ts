@@ -1,7 +1,7 @@
 // Balance measurement (SM6 phase 12, spec §4.3): the untouched example ship with the event director on,
 // 30 game days, seeds 1–20 per difficulty. Test helper only, not shipped. Run with `npm run balance`.
-import type { Difficulty } from '../src/sim/events';
-import { runShip, type RunStats } from './harness';
+import type { Difficulty } from '../../src/sim/events';
+import { runShip, type RunStats } from '../helpers/harness';
 
 export const BALANCE_SEEDS = 20;
 export const BALANCE_DAYS = 30;

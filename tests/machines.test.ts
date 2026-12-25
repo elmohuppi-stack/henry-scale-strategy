@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { cellKey, edgeKey, EDGE_INDICES, neighbor, parseCell } from '../src/sim/grid';
 import { MACHINES, machineCells } from '../src/sim/machines';
-import { createDefaultShip } from '../src/sim/defaultShip';
+import { createDefaultShip } from './helpers/exampleShip';
 import { Ship } from '../src/sim/ship';
 
 /** Six by two squares of floor. */

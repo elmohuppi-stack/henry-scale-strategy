@@ -44,7 +44,9 @@ Open items are listed under "Status" in [docs/04-implementation-plan.md](docs/04
 ```bash
 npm install
 npm run dev      # development server, then open http://localhost:5173
-npm test         # tests for grid, ship model, machines and simulation
+npm test         # quick tests (under a minute)
+npm run test:long   # whole 30-day voyages (minutes), after changes to the simulation rules
+npm run balance  # balance table over many seeds (hours)
 npm run build    # type check and production build
 ```
 
@@ -72,6 +74,9 @@ The mockup is not a simulation; the values are examples.
 
 ## Next steps
 Milestone M6, the playable ship: events inside the ship (fire, reactor fluctuation, algae die-off, clogged filter), a ship log and warnings, a 30-day sandbox, and a playtest with someone new. See [docs/04-implementation-plan.md](docs/04-implementation-plan.md#m6--playable-ship-approx-23-weeks).
+
+## To do: simulation speed
+A 30-day run of the example ship takes about 2 minutes on the development machine (about 5.5 s per game day). The tests that need such runs are in `tests/long` and `tests/balance`, outside `npm test`. The cost is spread over many small per-crew calculations in `body.ts`, `items.ts`, `crew.ts` and `grid.ts` (`parseCell`), not one hotspot. Speed up the simulation in measured steps, checking the balance tests after each one. The 30-day test (`tests/long/voyage.test.ts`) checks the game outcome only, not speed.
 
 ## Reminder: line endings
 Some files in the working copy use CRLF and others LF, after edits from several sessions. Git on this machine (`core.autocrlf = true`) converts them on commit, so the committed files are fine, but the working copy is mixed and git prints "LF will be replaced by CRLF" warnings. To do: convert all source files to one line ending, and once that is done, add a `.gitattributes` file so it stays that way.

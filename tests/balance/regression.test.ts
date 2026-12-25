@@ -1,5 +1,5 @@
 // Balance regression (SM6 phase 12, spec §4.3): the example ship with events on, 30 game days, seeds 1–5.
-// Slow (several minutes): run with `npx vitest run tests/balance.test.ts`. Not in `npm test`.
+// Slow (several minutes): run with `npm run balance:test`. Not in `npm test`.
 import { describe, expect, it } from 'vitest';
 import { balanceRow } from './balance';
 

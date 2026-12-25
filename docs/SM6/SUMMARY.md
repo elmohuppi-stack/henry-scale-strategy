@@ -70,7 +70,7 @@ Phases 5 and 6 were built together: after phase 5 alone, nobody could repair a v
 **Not done or not decided:**
 
 1. **Balance against the survival targets.** With the current event rates and the power shortage kept, the Calm target (18 of 20 seeds with no deaths) is not met, the Normal target (mean at most 1.5 deaths) is not met, and Hard meets its numeric target only because every seed loses the whole crew. The most recent measurements are in [balance-log.md](balance-log.md). The conflict is that the spec wants 10 to 25 events in a 30-day Normal run, while the survival targets need fewer dangerous ones.
-2. **The balance regression test** (`tests/balance.test.ts`) fails on Normal for the same reason.
+2. **The balance regression test** (`tests/balance/regression.test.ts`) fails on Normal for the same reason.
 3. **The graphics checklist** (phase 12, §4.4) is not ticked. Every sprite and effect exists, but comparing them with the mockup needs a visual judgement that was not made.
 4. **The two playtests** with people who haven't played the game. The template is `playtest-template.md`. None has been run.
 5. **Reduced motion** is checked in code only, not in the browser.
