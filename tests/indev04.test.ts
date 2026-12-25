@@ -32,7 +32,8 @@ function cutSquare(s: Ship, i: number, j: number, cut: boolean): void {
 /** Lcg: deterministic random numbers for the tests */
 /** Nine bunks in row j: the crew lives on the ship and uses air, water and food (crew only exists on bunks). */
 function crewBunks(s: Ship, j: number): void {
-  for (let i = 0; i < 9; i++) expect(s.placeMachine(K(i, j, 0), 'koje')).toBe(true);
+  // Bunks are 1 × 2 squares, two squares apart, from x = 20 so they stay clear of the reactor (x = 10) and the kuehler
+  for (let i = 0; i < 9; i++) expect(s.placeMachine(K(20 + 2 * i, j, 0), 'koje')).toBe(true);
 }
 
 function lcg(seed: number): () => number {
@@ -136,17 +137,17 @@ describe('biomass, food and wastewater', () => {
   it('without a recycler the wastewater piles up; with one it is processed', () => {
     const none = patch(60, 3);
     crewBunks(none, 0);
-    none.placeMachine(K(10, 1, 0), 'reaktor');
-    none.placeMachine(K(14, 1, 0), 'kuehler');
+    expect(none.placeMachine(K(10, 1, 0), 'reaktor')).toBe(true);
+    expect(none.placeMachine(K(14, 1, 0), 'kuehler')).toBe(true);
     const simNone = createSim(none);
     // two game days: the crew drinks when thirsty, so the wastewater builds up over time
     const repNone = run(none, simNone, Math.round((2 * DAY_SECONDS) / DT));
 
     const with_ = patch(60, 3);
     crewBunks(with_, 0);
-    with_.placeMachine(K(10, 1, 0), 'reaktor');
-    with_.placeMachine(K(14, 1, 0), 'kuehler');
-    with_.placeMachine(K(40, 1, 0), 'aufbereiter');
+    expect(with_.placeMachine(K(10, 1, 0), 'reaktor')).toBe(true);
+    expect(with_.placeMachine(K(14, 1, 0), 'kuehler')).toBe(true);
+    expect(with_.placeMachine(K(40, 1, 0), 'aufbereiter')).toBe(true);
     const simWith = createSim(with_);
     const repWith = run(with_, simWith, Math.round((2 * DAY_SECONDS) / DT));
 

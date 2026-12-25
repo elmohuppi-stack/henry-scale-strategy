@@ -143,7 +143,8 @@ describe('M3: power', () => {
 
 /** Nine bunks in row j: the crew lives on the ship and uses air, water and food (crew only exists on bunks). */
 function crewBunks(s: Ship, j: number): void {
-  for (let i = 0; i < 9; i++) expect(s.placeMachine(K(i, j, 0), 'koje')).toBe(true);
+  // Bunks are 1 × 2 squares, two squares apart, from x = 20 so they stay clear of the reactor (x = 10) and the kuehler
+  for (let i = 0; i < 9; i++) expect(s.placeMachine(K(20 + 2 * i, j, 0), 'koje')).toBe(true);
 }
 
 describe('M4: air, water, food', { timeout: 20000 }, () => {

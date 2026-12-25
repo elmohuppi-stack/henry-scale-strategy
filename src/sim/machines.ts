@@ -58,7 +58,7 @@ export const MACHINES: Record<string, MachineType> = {
   kuehler: { id: 'kuehler', name: 'Cooling loop', roomType: 'Reactor', radius: 0, color: '#9fe0ff', short: 'Cooler', base: 3, act: 0, prio: 1, wear: 0.03, defState: 'aktiv' },
   batterie: { id: 'batterie', name: 'Battery', roomType: 'Reactor', radius: 0, color: '#ffe27a', short: 'Battery', base: 0, act: 0, prio: 2, wear: 0.01, defState: 'aktiv' },
   triebwerk: { id: 'triebwerk', name: 'Engine', roomType: 'Engine room', radius: 1.0, color: '#ff8a3d', short: 'Engine', base: 5, act: 30, prio: 3, wear: 0.02, defState: 'aus' },
-  koje: { id: 'koje', name: 'Bunk', roomType: 'Crew quarters', radius: 0, color: '#d7b6ff', short: 'Bunk', base: 2, act: 0, prio: 2, wear: 0.005, defState: 'bereit' },
+  koje: { id: 'koje', name: 'Bunk', roomType: 'Crew quarters', radius: 0, color: '#d7b6ff', short: 'Bunk', base: 2, act: 0, prio: 2, wear: 0.005, defState: 'bereit', footprint: [[0, 0], [1, 0]] },
   med: { id: 'med', name: 'Med bed', roomType: 'Sickbay', radius: 0, color: '#9df5c9', short: 'Med', base: 2, act: 6, prio: 2, wear: 0.01, defState: 'bereit',
     footprint: [[0, 0], [1, 0]] },
   labor: { id: 'labor', name: 'Research station', roomType: 'Laboratory', radius: 0, color: '#b48cff', short: 'Lab', base: 3, act: 10, prio: 4, wear: 0.01, defState: 'aus' },

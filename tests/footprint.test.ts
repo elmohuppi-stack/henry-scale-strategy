@@ -10,9 +10,9 @@ describe('machine footprints (M5.6 phase 3)', () => {
     expect(bed).not.toContain(cellKey(3, 4, 0));
   });
 
-  it('med beds are 1 × 2 squares, bunks stay one square (see the plan, step 3), a plus for radius 1', () => {
-    expect(machineCells('koje', cellKey(2, 2, 0)).length).toBe(4); // a 2-square bunk breaks rescue and locker walks
-    expect(machineCells('med', cellKey(2, 2, 0)).length).toBe(8); // two squares, four triangles each
+  it('beds are 1 × 2 squares, a plus for radius 1', () => {
+    expect(machineCells('koje', cellKey(2, 2, 0)).length).toBe(8); // two squares, four triangles each
+    expect(machineCells('med', cellKey(2, 2, 0)).length).toBe(8);
     expect(machineCells('algentank', cellKey(2, 2, 0)).length).toBe(20); // radius 1: plus of five squares
   });
 });

@@ -2,7 +2,7 @@
 // Room polygons use whole-square coordinates (x, y), converted to lattice points (2x, 2y).
 
 import { cellKey, cellsInPolygon, centroid, EDGE_INDICES, edgeCells, edgeKey, edgeWorld, type Lattice, neighbor, parseCell, type Pt } from './grid';
-import { machineCells } from './machines';
+import { machineCells, MACHINES } from './machines';
 import { CO2_NET_TYPES, O2_NET_TYPES } from './air';
 import { Ship } from './ship';
 
@@ -104,7 +104,8 @@ export function createDefaultShip(): Ship {
     const mx = sx / cells.length, my = sy / cells.length;
     const sorted = cells
       .map((k) => { const [x, y] = centroid(...parseCell(k)); return { k, d: Math.hypot(x - mx, y - my) }; })
-      .sort((a, b) => a.d - b.d);
+      // Beds go on the outside of a room first, so the middle stays open for walking (2-square beds)
+      .sort((a, b) => (type === 'koje' ? b.d - a.d : a.d - b.d));
     let placed = 0;
     for (const { k } of sorted) {
       if (placed >= count) break;
@@ -112,7 +113,7 @@ export function createDefaultShip(): Ship {
       if (machineCells(type, k).some((c) => doorSquares.has(squareKey(c)))) continue;
       if (ship.placeMachine(k, type)) {
         // A machine that walls part of the room off from its door would leave crew and pipes no way in: undo it
-        if (roomStaysOpen(ship, label, name)) placed++;
+        if (roomStaysOpen(ship, label, name) && allReachable(ship)) placed++;
         else ship.removeMachineAt(k);
       }
     }
@@ -157,6 +158,31 @@ export function createDefaultShip(): Ship {
  * True when the free floor of a room is one piece and touches its door(s), so that crew can walk from the door to
  * every free square of the room, and pipes can leave the room (SM6 phase 12: the air pump was walled in).
  */
+/** Every machine with a footprint can be reached, so a later placement cannot wall in an earlier bed. */
+function allReachable(ship: Ship): boolean {
+  for (const m of ship.machineList()) {
+    if (MACHINES[m.type]?.footprint && !machineReachable(ship, m.type, m.anchor)) return false;
+  }
+  return true;
+}
+
+/** A machine can be reached: some triangle of its footprint has an open side to a free triangle outside the footprint. */
+function machineReachable(ship: Ship, type: string, anchor: string): boolean {
+  const cells = machineCells(type, anchor);
+  const own = new Set(cells);
+  const occ = ship.derive().occ;
+  for (const c of cells) {
+    const [i, j, d] = parseCell(c);
+    for (const e of EDGE_INDICES) {
+      const n = cellKey(...neighbor(i, j, d, e));
+      if (own.has(n) || !ship.floor.has(n) || occ.has(n)) continue;
+      if (ship.walls.has(edgeKey(i, j, d, e))) continue;
+      return true;
+    }
+  }
+  return false;
+}
+
 function roomStaysOpen(ship: Ship, label: Map<string, string>, name: string): boolean {
   const occ = ship.derive().occ;
   const free = new Set<string>();
