@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import creditsMd from 'virtual:credits-md';
 import { parseSoundCredits } from '../src/menu/credits';
-import { MADE_BY } from '../src/credits';
 
 // Every clip in public/audio, found at build time
 const clips = Object.keys(import.meta.glob('../public/audio/*.{ogg,mp3,wav}'))
@@ -21,8 +20,5 @@ describe('credits (M5)', () => {
     expect(rows.length).toBeGreaterThanOrEqual(7);
     expect(rows[0].files).toBe('click, error, tick');
     expect(rows[0].licence).toBe('CC0');
-  });
-  it('the "Made by" line is present', () => {
-    expect(MADE_BY.length).toBeGreaterThan(0);
   });
 });

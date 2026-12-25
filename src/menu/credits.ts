@@ -2,7 +2,7 @@
 // (imported as raw text at build time), and what the game is built with.
 
 import creditsMd from 'virtual:credits-md';
-import { BUILT_WITH, MADE_BY } from '../credits';
+import { BUILT_WITH } from '../credits';
 import { esc } from '../ui/format';
 import { tr } from '../ui/i18n';
 
@@ -36,8 +36,6 @@ export function openCredits(root: HTMLElement): void {
     .map((r) => `<tr><td>${esc(r.files)}</td><td>${esc(r.source)}</td><td>${esc(r.licence)}</td></tr>`).join('');
   root.innerHTML = `<div class="modal-card" role="dialog" aria-label="${tr('Credits')}" style="width:440px">
     <h2>${tr('Credits')}</h2>
-    <h3>${tr('Made by')}</h3>
-    ${MADE_BY.map((l) => `<p>${esc(l)}</p>`).join('')}
     <h3>${tr('Sound')}</h3>
     <table class="credits"><tr><th>${tr('File')}</th><th>${tr('Source')}</th><th>${tr('Licence')}</th></tr>${sound}</table>
     <h3>${tr('Built with')}</h3>

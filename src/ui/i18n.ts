@@ -82,7 +82,6 @@ export const DE: Record<string, string> = {
   "Load": "Laden",
   "Load Game": "Spiel laden",
   "Load game": "Spiel laden",
-  "Made by": "Von",
   "Made with a newer version": "Mit einer neueren Version gespeichert",
   "Main menu": "Hauptmenü",
   "Mute all": "Alles stumm",
