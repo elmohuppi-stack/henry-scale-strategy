@@ -1,7 +1,7 @@
 // Equipment framework flows (plan §10 checks 2, 7): a v20 save migrates, a vacuum job takes the jacket off and back on,
 // and a dead crew member's gear is recovered.
 import { describe, expect, it } from 'vitest';
-import { createDefaultShip } from '../src/sim/defaultShip';
+import { createDefaultShip } from './helpers/exampleShip';
 import { createSim, DT, stepSim, syncSim, type SimState } from '../src/sim/world';
 import { seeded } from '../src/sim/rng';
 import { deleteItems } from '../src/sim/items';

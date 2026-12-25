@@ -1,10 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { cellKey } from '../src/sim/grid';
-import { createDefaultShip } from '../src/sim/defaultShip';
 import { Ship, type ShipData } from '../src/sim/ship';
 import {
   breachRandom, createSim, cutRandomCable, DAY_SECONDS, DT, grabChunkAt, repairBreachAt, type SimState, stepSim,
-  CHUNK_LITERS, START_WATER,
+  CHUNK_LITERS,
 } from '../src/sim/world';
 
 const K = (i: number, j: number, d: number) => cellKey(i, j, d);
@@ -134,14 +133,14 @@ describe('biomass, food and wastewater', () => {
     expect(rep.biomass).toBeGreaterThan(0);
   });
 
-  it('without a recycler the wastewater piles up; with one it is processed', () => {
+  it('without a recycler the wastewater piles up; with one it is processed and water is saved', () => {
     const none = patch(60, 3);
     crewBunks(none, 0);
     expect(none.placeMachine(K(10, 1, 0), 'reaktor')).toBe(true);
     expect(none.placeMachine(K(14, 1, 0), 'kuehler')).toBe(true);
     const simNone = createSim(none);
-    // two game days: the crew drinks when thirsty, so the wastewater builds up over time
-    const repNone = run(none, simNone, Math.round((2 * DAY_SECONDS) / DT));
+    // one game day: the crew drinks when thirsty, so the wastewater builds up over time
+    const repNone = run(none, simNone, Math.round(DAY_SECONDS / DT));
 
     const with_ = patch(60, 3);
     crewBunks(with_, 0);
@@ -149,11 +148,12 @@ describe('biomass, food and wastewater', () => {
     expect(with_.placeMachine(K(14, 1, 0), 'kuehler')).toBe(true);
     expect(with_.placeMachine(K(40, 1, 0), 'aufbereiter')).toBe(true);
     const simWith = createSim(with_);
-    const repWith = run(with_, simWith, Math.round((2 * DAY_SECONDS) / DT));
+    const repWith = run(with_, simWith, Math.round(DAY_SECONDS / DT));
 
     expect(repNone.wastewater).toBeGreaterThan(20);
     expect(repWith.wastewater).toBeLessThan(repNone.wastewater);
-  });
+    expect(repWith.water).toBeGreaterThan(repNone.water);
+  }, 300_000);
 });
 
 describe('ice chunks', () => {
@@ -244,36 +244,4 @@ describe('save format 7', () => {
     const conv = Ship.fromJSON(v5);
     expect(conv.machineAt(K(1, 0, 0))?.type).toBe('o2auslass');
   });
-});
-
-describe('example ship over 30 days', () => {
-  /** Collects every chunk that is in reach, like a player with the grab tool. */
-  function playDays(days: number, grab: boolean) {
-    const ship = createDefaultShip();
-    const sim = createSim(ship, lcg(7));
-    let rep = stepSim(ship, sim, DT);
-    let lowestWater = Infinity;
-    const steps = Math.round((days * DAY_SECONDS) / DT);
-    for (let s = 1; s < steps; s++) {
-      if (grab) for (const c of [...sim.chunks]) grabChunkAt(sim, [c.x, c.y], 2);
-      rep = stepSim(ship, sim, DT);
-      lowestWater = Math.min(lowestWater, sim.water);
-    }
-    return { rep, sim, lowestWater };
-  }
-
-  it('with the ice chunks collected, crew, air and food stay alive for 30 days', () => {
-    const { rep, sim } = playDays(30, true);
-    expect(sim.water).toBeGreaterThan(0);
-    expect(rep.foodDays).toBeGreaterThan(5);
-    expect(rep.avgO2).toBeGreaterThan(15);
-    expect(sim.food).toBeGreaterThan(0);
-  }, 1_500_000);
-
-  it('without ice the water runs out within a few weeks', () => {
-    const { rep, lowestWater } = playDays(30, false);
-    expect(lowestWater).toBe(0);
-    expect(rep.warnings.some((w) => w.includes('drinking water'))).toBe(true);
-    expect(START_WATER).toBeGreaterThan(0);
-  }, 1_500_000);
 });

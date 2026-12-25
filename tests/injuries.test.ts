@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { freshBody, healedEnough, healStep, injure, injured, pain, injureRandomOuter, HEAL_PER_DAY } from '../src/sim/body';
 import { capacities } from '../src/sim/body';
-import { createDefaultShip } from '../src/sim/defaultShip';
+import { createDefaultShip } from './helpers/exampleShip';
 import { createSim, DT, stepSim, syncSim } from '../src/sim/world';
 import { sickbayCells } from '../src/sim/crew';
 import { DAY_SECONDS } from '../src/sim/constants';

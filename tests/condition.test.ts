@@ -5,9 +5,7 @@ import { createSim, DT, stepSim, type SimState } from '../src/sim/world';
 import { outputFactor } from '../src/sim/health';
 import { stepCulture } from '../src/sim/condition';
 import { restoreMachine } from '../src/sim/jobs';
-import { createDefaultShip } from '../src/sim/defaultShip';
-import { runShip } from './harness';
-import { BROKEN_AT, CULTURE_START, DAY_SECONDS, MAINTAIN_AT } from '../src/sim/constants';
+import { CULTURE_START, DAY_SECONDS, MAINTAIN_AT } from '../src/sim/constants';
 
 const K = (i: number, j: number, d: number) => cellKey(i, j, d);
 
@@ -151,14 +149,4 @@ describe('saving condition and culture', () => {
     expect(fromOld.conditionOf(a)).toBe(1);
     expect(fromOld.cultureOf(a)).toBe(1);
   });
-});
-
-describe('the example ship over 30 game days', () => {
-  it('nobody dies, no machine is left broken, and the crew maintains and repairs', () => {
-    const s = createDefaultShip();
-    const stats = runShip({ ship: s });
-    expect(stats.deaths).toEqual([]);
-    expect(s.machineList().filter((m) => s.conditionOf(m.anchor) <= BROKEN_AT)).toEqual([]);
-    expect(stats.log.some((l) => /maintained|repaired/.test(l))).toBe(true);
-  }, 1_500_000);
 });

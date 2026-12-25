@@ -235,7 +235,7 @@ These hold for every SM6 spec.
   - Older saves must always load.
 - **Tests:**
   - One test file per new module in `tests/`, plus the acceptance checks each spec lists.
-  - A phase is done when `npm test` and `npm run build` pass and its acceptance checks pass.
+  - A phase is done when `npm test` and `npm run build` pass and its acceptance checks pass. `npm test` is the quick suite; `npm run test:long` runs once at the end of a phase that changes the simulation rules, after asking (see `CLAUDE.md`).
 - **Branches:** one branch per phase, named `sm6-p<number>-<short-name>`, for example `sm6-p2-hull`. Merged into `main` when tests and build pass.
 
 ## 10. Each spec's layout

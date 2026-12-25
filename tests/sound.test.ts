@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_PREFS, parsePrefs, SOUND_FILES, soundForLogEntry, soundsForNewEntries, type SoundName } from '../src/ui/sound';
+import { channelOf, DEFAULT_PREFS, parsePrefs, SOUND_FILES, soundForLogEntry, soundsForNewEntries, type SoundName } from '../src/ui/sound';
 import type { LogEntry } from '../src/sim/log';
 
 const entry = (id: number, cat: LogEntry['cat'], sev: LogEntry['sev'], title: string): LogEntry => ({
@@ -65,13 +65,25 @@ describe('sound preferences', () => {
     expect(parsePrefs(null)).toEqual(DEFAULT_PREFS);
   });
 
-  it('reads a saved mute and volume', () => {
-    expect(parsePrefs('{"muted":true,"volume":0.2}')).toEqual({ muted: true, volume: 0.2 });
+  it('reads a saved mute and the three levels', () => {
+    expect(parsePrefs('{"muted":true,"master":0.2,"sfx":0.4,"ui":0.9}')).toEqual({ muted: true, master: 0.2, sfx: 0.4, ui: 0.9 });
   });
 
-  it('clamps the volume and ignores broken data', () => {
-    expect(parsePrefs('{"volume":7}').volume).toBe(1);
-    expect(parsePrefs('{"volume":-1}').volume).toBe(0);
+  it('migrates the old single volume to the master level', () => {
+    expect(parsePrefs('{"muted":true,"volume":0.2}')).toEqual({ muted: true, master: 0.2, sfx: 1, ui: 1 });
+  });
+
+  it('sends interface sounds to the UI channel and the rest to effects', () => {
+    expect(channelOf('click')).toBe('ui');
+    expect(channelOf('tick')).toBe('ui');
+    expect(channelOf('error')).toBe('ui');
+    expect(channelOf('chime')).toBe('ui');
+    expect(channelOf('alarm')).toBe('sfx');
+  });
+
+  it('clamps the levels and ignores broken data', () => {
+    expect(parsePrefs('{"master":7}').master).toBe(1);
+    expect(parsePrefs('{"sfx":-1}').sfx).toBe(0);
     expect(parsePrefs('not json')).toEqual(DEFAULT_PREFS);
   });
 });

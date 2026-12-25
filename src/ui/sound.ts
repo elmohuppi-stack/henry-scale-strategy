@@ -89,17 +89,25 @@ export function soundsForNewEntries(log: readonly LogEntry[], lastId: number): {
   return { names, lastId: top };
 }
 
-export interface SoundPrefs { muted: boolean; volume: number }
+/** Three levels (M5, plan §5.5): master, sound effects and interface sounds, each 0 to 1, and a mute for everything */
+export interface SoundPrefs { master: number; sfx: number; ui: number; muted: boolean }
 export const SOUND_KEY = 'scale.sound';
-export const DEFAULT_PREFS: SoundPrefs = { muted: false, volume: 0.5 };
+export const DEFAULT_PREFS: SoundPrefs = { master: 0.5, sfx: 1, ui: 1, muted: false };
+/** Interface sounds: clicks, ticks, errors and the chime. Everything else is a sound effect (plan §5.5). */
+export const UI_SOUNDS: ReadonlySet<SoundName> = new Set<SoundName>(['click', 'tick', 'error', 'chime']);
+export function channelOf(name: SoundName): 'ui' | 'sfx' {
+  return UI_SOUNDS.has(name) ? 'ui' : 'sfx';
+}
 
 /** Reads the saved preferences. Anything missing or broken gives the defaults. */
 export function parsePrefs(raw: string | null): SoundPrefs {
   if (!raw) return { ...DEFAULT_PREFS };
   try {
-    const v = JSON.parse(raw) as Partial<SoundPrefs>;
-    const volume = typeof v.volume === 'number' && isFinite(v.volume) ? Math.min(1, Math.max(0, v.volume)) : DEFAULT_PREFS.volume;
-    return { muted: v.muted === true, volume };
+    const v = JSON.parse(raw) as Partial<SoundPrefs> & { volume?: unknown };
+    const level = (x: unknown, fallback: number): number => typeof x === 'number' && isFinite(x) ? Math.min(1, Math.max(0, x)) : fallback;
+    // Older prefs had one volume ("volume"): it becomes the master level (plan §5.5)
+    const master = level(v.master, level(v.volume, DEFAULT_PREFS.master));
+    return { master, sfx: level(v.sfx, DEFAULT_PREFS.sfx), ui: level(v.ui, DEFAULT_PREFS.ui), muted: v.muted === true };
   } catch {
     return { ...DEFAULT_PREFS };
   }
@@ -110,6 +118,8 @@ export function parsePrefs(raw: string | null): SoundPrefs {
 let prefs: SoundPrefs = { ...DEFAULT_PREFS };
 let ctx: AudioContext | null = null;
 let master: GainNode | null = null;
+let sfxGain: GainNode | null = null;
+let uiGain: GainNode | null = null;
 const buffers = new Map<SoundName, AudioBuffer>();
 const lastPlayed = new Map<SoundName, number>();
 let frameCount = 0;
@@ -126,7 +136,7 @@ export function soundPrefs(): SoundPrefs {
 
 export function setSoundPrefs(next: Partial<SoundPrefs>, storage?: Pick<Storage, 'setItem'>): void {
   prefs = { ...prefs, ...next };
-  if (master) master.gain.value = prefs.muted ? 0 : prefs.volume;
+  applyGains();
   try { storage?.setItem(SOUND_KEY, JSON.stringify(prefs)); } catch { /* full or blocked */ }
 }
 
@@ -137,9 +147,21 @@ export function unlockSound(): void {
   if (!AC) return;
   ctx = new AC();
   master = ctx.createGain();
-  master.gain.value = prefs.muted ? 0 : prefs.volume;
   master.connect(ctx.destination);
+  sfxGain = ctx.createGain();
+  sfxGain.connect(master);
+  uiGain = ctx.createGain();
+  uiGain.connect(master);
+  applyGains();
   for (const name of Object.keys(SOUND_FILES) as SoundName[]) void loadClip(name);
+}
+
+/** The levels as gains: the mute silences everything; the channels scale their own sounds. */
+function applyGains(): void {
+  if (!master) return;
+  master.gain.value = prefs.muted ? 0 : prefs.master;
+  if (sfxGain) sfxGain.gain.value = prefs.sfx;
+  if (uiGain) uiGain.gain.value = prefs.ui;
 }
 
 async function loadClip(name: SoundName): Promise<void> {
@@ -156,7 +178,7 @@ async function loadClip(name: SoundName): Promise<void> {
 
 /** Plays one sound now, unless it is muted, not loaded yet, or played too recently. */
 export function playSound(name: SoundName): void {
-  if (!ctx || !master || prefs.muted || ctx.state !== 'running') return;
+  if (!ctx || !master || !sfxGain || !uiGain || prefs.muted || ctx.state !== 'running') return;
   const buf = buffers.get(name);
   if (!buf) return;
   const now = performance.now();
@@ -170,7 +192,7 @@ export function playSound(name: SoundName): void {
   src.buffer = buf;
   const g = ctx.createGain();
   g.gain.value = GAIN[name] ?? DEFAULT_GAIN;
-  src.connect(g).connect(master);
+  src.connect(g).connect(channelOf(name) === 'ui' ? uiGain : sfxGain);
   src.start();
 }
 

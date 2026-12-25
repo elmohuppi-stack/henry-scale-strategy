@@ -1,6 +1,6 @@
 // Fire (SM6 phase 10): the unit checks of docs/SM6/p10-fire.md §9 that run in the simulation.
 import { describe, expect, it } from 'vitest';
-import { createDefaultShip } from '../src/sim/defaultShip';
+import { createDefaultShip } from './helpers/exampleShip';
 import { createSim, DT, stepSim, syncSim } from '../src/sim/world';
 import { seeded } from '../src/sim/rng';
 import { closedDoorSet } from '../src/sim/air';
