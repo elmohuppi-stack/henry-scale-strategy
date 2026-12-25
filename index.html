@@ -6,17 +6,19 @@
   <title>Scale · Indev 0.4</title>
   <link rel="stylesheet" href="/src/style.css">
 </head>
-<body>
+<body class="menu-open">
+  <canvas id="menu-bg"></canvas>
+  <div id="menu" class="menu-layer"></div>
   <canvas id="view"></canvas>
 
   <header class="panel" id="topbar">
+    <button id="menu-btn" title="Menu (Esc)">≡ Menu</button>
+    <span class="sep"></span>
     <strong>Scale</strong><span class="ver">Indev 0.4</span>
     <span class="sep"></span>
     <button id="undo" title="Undo (Ctrl/⌘+Z)">↶ Undo</button>
     <button id="redo" title="Redo (Ctrl/⌘+Shift+Z)">↷ Redo</button>
     <span class="sep"></span>
-    <button id="new" title="Empty ship">New</button>
-    <button id="example" title="Load example ship">Example ship</button>
     <button id="export" title="Save ship as JSON file">Export</button>
     <button id="import" title="Load ship from JSON file">Import</button>
     <input type="file" id="file" accept=".json,application/json" hidden>
@@ -65,6 +67,7 @@
   <div id="command-bar" class="panel" hidden></div>
   <footer class="panel" id="status"></footer>
 
+  <div id="ingame" class="ingame-layer" hidden></div>
   <div id="modal" class="modal-layer" hidden></div>
   <div id="hint" class="hint-layer" hidden></div>
   <div id="help" class="panel" hidden>

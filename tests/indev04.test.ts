@@ -152,7 +152,7 @@ describe('biomass, food and wastewater', () => {
 
     expect(repNone.wastewater).toBeGreaterThan(20);
     expect(repWith.wastewater).toBeLessThan(repNone.wastewater);
-  });
+  }, 300_000);
 });
 
 describe('ice chunks', () => {

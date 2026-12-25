@@ -183,3 +183,62 @@ body.log-open #log .lhead { border-bottom: 1px solid var(--line); }
 .hint-card p { font-size: 12px; margin: 6px 0 10px; color: var(--txt); }
 .hint-foot { display: flex; justify-content: space-between; gap: 8px; }
 .hint-foot button { font-size: 12px; }
+
+/* ---------- Main menu (M2, plan §6) ---------- */
+/* While the menu is open the game is held: its panels and canvas are hidden, and the menu shows over the background */
+body.menu-open #topbar, body.menu-open #tools, body.menu-open #info, body.menu-open #crew-panel, body.menu-open #resbar,
+body.menu-open #log, body.menu-open #alerts, body.menu-open #command-bar, body.menu-open #status, body.menu-open #view,
+body.menu-open #hint { display: none !important; }
+#menu-bg { position: absolute; inset: 0; width: 100%; height: 100%; display: none; filter: brightness(.5) saturate(.7) contrast(.95); }
+body.menu-open #menu-bg { display: block; }
+.menu-layer { position: absolute; inset: 0; display: none; pointer-events: none; }
+body.menu-open .menu-layer { display: block; }
+.menu-layer::before { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, rgba(5,7,11,.88) 0%, rgba(5,7,11,.55) 35%, rgba(5,7,11,.25) 60%, rgba(5,7,11,.45) 100%); }
+.menu-layer::after { content: ""; position: absolute; inset: 0; background: radial-gradient(ellipse at 55% 50%, transparent 55%, rgba(0,0,0,.6) 100%); }
+.menu-stack { position: absolute; left: max(48px, 9vw); top: 50%; transform: translateY(-50%); width: 320px; z-index: 1; pointer-events: none; }
+.menu-column { display: flex; flex-direction: column; gap: 4px; margin-top: 40px; pointer-events: auto; }
+.menu-title { font-size: clamp(48px, 7vh, 72px); font-weight: 300; letter-spacing: .35em; color: var(--txt); text-shadow: 0 0 24px rgba(79,209,255,.25); line-height: 1.1; }
+.menu-title::after { content: ""; display: block; width: 64px; height: 2px; background: var(--acc); margin-top: 16px; }
+.menu-btn { position: relative; width: 320px; min-height: 44px; display: flex; flex-direction: column; justify-content: center; align-items: flex-start; padding: 0 16px; border: 0; border-radius: 0; background: transparent; color: var(--txt); font: inherit; font-size: 18px; font-weight: 500; text-align: left; cursor: pointer; transition: background .12s; }
+.menu-btn .menu-label { transition: transform .12s; }
+.menu-btn::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: var(--acc); transition: width .12s; }
+.menu-btn:hover:not(:disabled), .menu-btn:focus-visible { background: rgba(255,255,255,.04); outline: none; }
+.menu-btn:hover:not(:disabled)::before, .menu-btn:focus-visible::before { width: 3px; }
+.menu-btn:hover:not(:disabled) .menu-label, .menu-btn:focus-visible .menu-label { transform: translateX(4px); }
+.menu-btn:disabled { opacity: .5; color: var(--dim); cursor: default; }
+.menu-btn .menu-sub { font-size: 12px; font-weight: 400; color: var(--dim); margin-top: 2px; }
+.menu-tag { position: absolute; right: 16px; bottom: 16px; font-size: 11px; color: var(--dim); font-variant-numeric: tabular-nums; z-index: 1; }
+@media (prefers-reduced-motion: reduce) { .menu-btn, .menu-btn::before, .menu-btn .menu-label { transition: none; } }
+
+/* New game: "Your own ship" sources (M3) */
+.own-src { margin: 6px 0 10px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.own-src button.on { background: #e8eef4; color: #0b1015; border-color: #e8eef4; }
+.own-src .own-file { width: 100%; display: flex; gap: 8px; align-items: center; font-size: 12px; color: var(--dim); }
+
+/* Settings and Credits (M5) */
+.setting { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin: 8px 0; }
+.setting-ctl { display: flex; align-items: center; gap: 8px; }
+.setting-ctl output { min-width: 48px; text-align: right; color: var(--dim); font-variant-numeric: tabular-nums; }
+table.credits { width: 100%; border-collapse: collapse; font-size: 12px; }
+table.credits th, table.credits td { text-align: left; padding: 4px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+table.credits th { color: var(--dim); font-weight: 600; }
+
+/* In-game menu (M6, plan §5.6) */
+.ingame-layer { position: absolute; inset: 0; z-index: 18; display: flex; align-items: center; justify-content: center; }
+.ingame-layer[hidden] { display: none !important; }
+body.ingame-menu #view, body.ingame-menu .panel { filter: brightness(.5); }
+body.ingame-menu .ingame-card { filter: none; }
+.ingame-card { width: 280px; padding: 16px; }
+.ingame-list { display: flex; flex-direction: column; gap: 6px; }
+.ingame-btn { text-align: left; padding: 8px 12px; font-size: 14px; }
+
+/* Save slots (M4) */
+.slot-list { display: flex; flex-direction: column; gap: 6px; margin: 8px 0; }
+.slot-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 6px; }
+.slot-row.auto { border-color: rgba(79,209,255,.35); }
+.slot-row.deleting { border-color: #ff6b6b; }
+.slot-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.slot-btns { display: flex; gap: 6px; flex-shrink: 0; align-items: center; }
+.slot-detail { font-size: 12px; }
+.slot-ship { font-size: 13px; }
+.slots .warn { font-size: 12px; }
