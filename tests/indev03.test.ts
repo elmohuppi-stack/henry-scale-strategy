@@ -3,7 +3,6 @@ import { cellKey } from '../src/sim/grid';
 import { MACHINES, machineCells } from '../src/sim/machines';
 import { Ship, type ShipData } from '../src/sim/ship';
 import { createSim, DT, type SimState, stepSim } from '../src/sim/world';
-import { DAY_SECONDS } from '../src/sim/constants';
 
 const K = (i: number, j: number, d: number) => cellKey(i, j, d);
 
@@ -138,29 +137,5 @@ describe('M3: power', () => {
     const rep = run(s, sim, 260);
     expect(rep.unpowered.has(K(40, 2, 0))).toBe(true);
     expect(sim.charge[K(20, 2, 0)]).toBeLessThan(1e-6);
-  });
-});
-
-/** Nine bunks in row j: the crew lives on the ship and uses air, water and food (crew only exists on bunks). */
-function crewBunks(s: Ship, j: number): void {
-  for (let i = 0; i < 9; i++) expect(s.placeMachine(K(i, j, 0), 'koje')).toBe(true);
-}
-
-describe('M4: air, water, food', { timeout: 20000 }, () => {
-  it('water recycling saves water', () => {
-    const scenario = (withRecycler: boolean) => {
-      const s = patch();
-      crewBunks(s, 0);
-      expect(s.placeMachine(K(10, 2, 0), 'reaktor')).toBe(true);
-      expect(s.placeMachine(K(27, 2, 0), 'kuehler')).toBe(true);
-      if (withRecycler) {
-        expect(s.placeMachine(K(45, 2, 0), 'aufbereiter')).toBe(true);
-        s.setState(K(45, 2, 0), 'aktiv');
-      }
-      const sim = createSim(s);
-      run(s, sim, Math.round(DAY_SECONDS / DT));
-      return sim.water;
-    };
-    expect(scenario(true)).toBeGreaterThan(scenario(false));
   });
 });

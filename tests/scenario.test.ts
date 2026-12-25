@@ -1,6 +1,6 @@
 // Scenario (SM6 phase 11, spec §9 checks 1–4): the win at day 31, the loss with no crew, the tie, old saves, and the example ship.
 import { describe, expect, it } from 'vitest';
-import { createDefaultShip } from '../src/sim/defaultShip';
+import { createDefaultShip } from './helpers/exampleShip';
 import { DAY_SECONDS } from '../src/sim/constants';
 import { createSim, DT, stepSim, syncSim } from '../src/sim/world';
 import { seeded } from '../src/sim/rng';

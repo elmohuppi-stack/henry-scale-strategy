@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { cellKey } from '../src/sim/grid';
-import { createDefaultShip } from '../src/sim/defaultShip';
+import { createDefaultShip } from './helpers/exampleShip';
 import { Ship } from '../src/sim/ship';
 import { CREW_SIZE, decayName, decayStage, isAlive } from '../src/sim/crew';
 import { DAY_SECONDS, O2_PER_PERSON_DAY, RESP_QUOTIENT } from '../src/sim/constants';

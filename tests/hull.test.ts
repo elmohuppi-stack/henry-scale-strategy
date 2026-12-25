@@ -4,7 +4,7 @@ import { Ship } from '../src/sim/ship';
 import { createSim, DT, stepSim, syncSim, type SimState } from '../src/sim/world';
 import { orderWork } from '../src/sim/orders';
 import { VACUUM_KPA } from '../src/sim/constants';
-import { createDefaultShip } from '../src/sim/defaultShip';
+import { createDefaultShip } from './helpers/exampleShip';
 
 const K = (i: number, j: number, d: number) => cellKey(i, j, d);
 

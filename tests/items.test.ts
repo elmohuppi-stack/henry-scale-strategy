@@ -1,7 +1,7 @@
 // Equipment framework (docs/Equipment_framework_plan.md §10, acceptance checks 1–9).
 import { describe, expect, it } from 'vitest';
 import { PARTS } from '../src/sim/body';
-import { createDefaultShip } from '../src/sim/defaultShip';
+import { createDefaultShip } from './helpers/exampleShip';
 import { createSim, DT, stepSim, syncSim, type SimState } from '../src/sim/world';
 import { seeded } from '../src/sim/rng';
 import { condition } from '../src/sim/crew';
