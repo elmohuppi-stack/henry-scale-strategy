@@ -26,6 +26,14 @@ import { condition, isAlive, isSuited, type CrewMember } from './sim/crew';
 import { EVENT_IDS, EVENT_NAMES, type EventId, fireEvent, freshDirector } from './sim/events';
 import { freshScenario, GOAL_DAYS } from './sim/scenario';
 import { seeded } from './sim/rng';
+import { restoreSim, resumeRng } from './sim/snapshot';
+import { APP_VERSION } from './version';
+import { autosaveDue, bootFrom, writeAutosave } from './save/autosave';
+import { makeBackdrop } from './menu/backdrop';
+import { openSlotScreen } from './menu/loadGame';
+import { listSlots, newestSlot, openManualStore, type ManualStore, type SlotRecord } from './save/slots';
+import { makeSaveFile, type SaveMeta } from './save/saveFile';
+import { renderMainMenu, savedAgo, type ContinueLine } from './menu/mainMenu';
 import { openNewGame, type NewGameChoice } from './ui/newGame';
 import { summaryHtml } from './ui/summary';
 import { Hints, type HintId } from './ui/hints';
@@ -37,6 +45,9 @@ import { crewPoint, extrapolate } from './view/glide';
 import { applyOrder, ORDER_NAMES, orderId, orderProblem, type Order, type OrderMode, type OrderWhat } from './sim/orders';
 import { ACTIONS, actionForKey, assignKey, clashOf, defaultKeyMap, keyLabel, loadKeyMap, normaliseKey, saveKeyMap, type KeyMap } from './ui/keybindings';
 import { tr, LANG, setLang, translateStatic } from './ui/i18n';
+import { openSettings } from './menu/settings';
+import { openCredits } from './menu/credits';
+import { renderIngameMenu } from './menu/ingameMenu';
 import { trSim } from './ui/simText';
 import './style.css';
 
@@ -78,7 +89,6 @@ const VIEWS: { id: ViewMode; name: string }[] = [
   { id: 'probleme', name: 'Problems' },
 ];
 const SPEEDS = [1, 3, 9, 15];
-const STORAGE_KEY = 'raumschiff-dreieck:schiff';
 const NO_SET = new Set<string>();
 
 /** Options that each shape shows in the panel */
@@ -97,8 +107,17 @@ const OPT_FIELDS: Partial<Record<ShapeKind, OptField[]>> = {
 };
 
 // ---------- State ----------
-let ship: Ship = loadStored() ?? createDefaultShip();
-let sim: SimState = createSim(ship);
+/** A fresh random seed for a game that has none (the saved position is used when there is one) */
+const newSeed = (): number => Math.floor(Math.random() * 4294967296);
+const booted = bootFrom(localStorage);
+let ship: Ship = booted.ship;
+let shipName: string = booted.shipName;
+let sim: SimState = createSim(ship, resumeRng(booted.snap, newSeed()));
+if (booted.snap) restoreSim(ship, sim, booted.snap);
+/** Autosave bookkeeping (M1): when the last one was written, and the state it held */
+let lastAutosaveAt = -Infinity;
+let savedTime = sim.time;
+let savedDay = Math.floor(sim.time / DAY_SECONDS);
 let seenDanger = new WeakSet<LogEntry>(sim.log);
 let alertCards: LogEntry[] = [];
 let trendHist: TrendSample[] = [];
@@ -203,14 +222,23 @@ renderer.onAsset = () => { dirty = true; };
 const $ = (id: string) => document.getElementById(id)!;
 
 // ---------- Storage ----------
-function loadStored(): Ship | null {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    return raw ? Ship.fromJSON(JSON.parse(raw)) : null;
-  } catch { return null; }
+/** Writes the run to the autosave now (forced: a build change, a menu visit, a hidden tab) or when it is due (M1). */
+function autosave(forced: boolean): void {
+  if (menuOpen) return; // the held game on the main menu is not written over the saved one
+  const now = Date.now();
+  const day = Math.floor(sim.time / DAY_SECONDS);
+  const due = autosaveDue({
+    now, lastAt: lastAutosaveAt, forced, unpaused: !paused,
+    dayChanged: day !== savedDay, changedWhilePaused: sim.time !== savedTime,
+  });
+  if (!due) return;
+  if (!writeAutosave(localStorage, makeSaveFile(ship, sim, shipName, APP_VERSION, now))) return;
+  lastAutosaveAt = now;
+  savedTime = sim.time;
+  savedDay = day;
 }
 function store(): void {
-  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(ship.toJSON())); } catch { /* full or blocked */ }
+  autosave(true);
 }
 function commit(before: ShipData): void {
   undoStack.push(before);
@@ -220,10 +248,11 @@ function commit(before: ShipData): void {
   refreshUi();
 }
 /** Replaces the whole ship (New, Example, Import): the simulation restarts. */
-function replaceShip(next: Ship): void {
+function replaceShip(next: Ship, name = 'Imported ship'): void {
   commit(ship.toJSON());
   ship = next;
-  sim = createSim(ship);
+  shipName = name;
+  sim = createSim(ship, seeded(newSeed()));
   resetAlerts();
   reportRev = -1;
   selectedCell = null;
@@ -885,6 +914,8 @@ let keyMap: KeyMap = loadKeyMap(localStorage);
 /** Action waiting for a new key in the Controls window, or null */
 let rebinding: string | null = null;
 window.addEventListener('keydown', (e) => {
+  if (menuOpen) return; // the main menu takes its own keys
+  if (inGameMenuOpen) { if (e.key === 'Escape' && !e.defaultPrevented) { e.preventDefault(); resumeGame(); } return; }
   const target = e.target as HTMLElement;
   if (target.tagName === 'INPUT' || target.tagName === 'SELECT') return;
   const mod = e.metaKey || e.ctrlKey;
@@ -892,7 +923,16 @@ window.addEventListener('keydown', (e) => {
   if (mod && e.key.toLowerCase() === 'y') { e.preventDefault(); redo(); return; }
   if (mod) return;
   if (rebinding !== null) { e.preventDefault(); finishRebind(e.key); return; }
-  if (e.key === 'Escape') { relocating = null; stroke = null; selectedCell = null; selectedCrew = null; $('help').hidden = true; refreshUi(); return; }
+  if (e.key === 'Escape') {
+    // Esc cancels what is active first; the in-game menu opens only when there was nothing to cancel (plan §5.6)
+    if (e.defaultPrevented) return; // a dialog already took it
+    const busy = relocating !== null || stroke !== null || selectedCell !== null || selectedCrew !== null || tool !== 'select' || !$('help').hidden;
+    relocating = null; stroke = null; selectedCell = null; selectedCrew = null; $('help').hidden = true;
+    if (tool !== 'select') setTool('select');
+    refreshUi();
+    if (!busy) openIngameMenu();
+    return;
+  }
   const id = actionForKey(keyMap, e.key);
   if (id === undefined) return;
   if (id === 'pause') e.preventDefault();
@@ -1107,12 +1147,20 @@ function copyWithoutCrew(s: Ship): Ship {
   return c;
 }
 
+/** The ship of a file picked in New Game: a ship JSON or a save file. Falls back to the example ship if it cannot be read. */
+function shipFromFile(data: ShipData): Ship {
+  try { return Ship.fromJSON(data); } catch { return createDefaultShip(); }
+}
+
 /**
  * Starts a new game (SM6 phase 11, spec §4.1): builds the ship, a new crew on the seed, and the director and scenario.
  * Undo and redo are cleared: the new game cannot be undone into the old one.
  */
 function startNewGame(c: NewGameChoice): void {
-  ship = c.ship === 'example' ? createDefaultShip() : c.ship === 'current' ? copyWithoutCrew(ship) : new Ship();
+  if (c.ship === 'example') { ship = createDefaultShip(); shipName = 'Example ship'; }
+  else if (c.ship === 'empty') { ship = new Ship(); shipName = 'Empty ship'; }
+  else if (c.fileShip) { ship = shipFromFile(c.fileShip); shipName = 'Imported ship'; }
+  else { ship = copyWithoutCrew(ship); shipName = 'Your own ship'; }
   const rng = seeded(c.seed);
   sim = createSim(ship, rng); // creates the new crew on the bunks
   const roster = ship.crewState!;
@@ -1135,9 +1183,12 @@ function startNewGame(c: NewGameChoice): void {
   lastReport = previewReport(); // the panels show the new ship at once, not the old game until the first step
   refreshUi();
   centerShip();
+  startGame();
 }
 
-$('new').onclick = () => openNewGame($('modal'), ship.floor.size > 0, startNewGame, () => {});
+document.addEventListener('visibilitychange', () => { if (document.hidden) autosave(true); });
+window.addEventListener('pagehide', () => autosave(true));
+
 
 /** Shows the summary once a run has a result (SM6 phase 11). A won run that continued is not shown again. */
 function checkResult(): void {
@@ -1220,7 +1271,7 @@ function goalProgress(): number | undefined {
   if (!s || s.mode !== 'survive') return undefined;
   return Math.min(1, sim.time / DAY_SECONDS / s.goalDays);
 }
-$('example').onclick = () => { replaceShip(createDefaultShip()); centerShip(); };
+$('menu-btn').onclick = () => openIngameMenu();
 $('export').onclick = () => {
   const blob = new Blob([JSON.stringify(ship.toJSON(), null, 1)], { type: 'application/json' });
   const a = document.createElement('a');
@@ -1315,12 +1366,12 @@ let soundLastId: number | null = null;
 function refreshSoundControls(): void {
   const p = soundPrefs();
   $('sound-btn').textContent = `${tr('Sound')}: ${tr(p.muted ? 'off' : 'on')}`;
-  ($('sound-vol') as HTMLInputElement).value = String(Math.round(p.volume * 100));
+  ($('sound-vol') as HTMLInputElement).value = String(Math.round(p.master * 100));
 }
 initSound(localStorage);
 refreshSoundControls();
 $('sound-btn').onclick = () => { setSoundPrefs({ muted: !soundPrefs().muted }, localStorage); refreshSoundControls(); };
-$('sound-vol').oninput = (e) => { setSoundPrefs({ volume: Number((e.target as HTMLInputElement).value) / 100 }, localStorage); };
+$('sound-vol').oninput = (e) => { setSoundPrefs({ master: Number((e.target as HTMLInputElement).value) / 100 }, localStorage); };
 window.addEventListener('pointerdown', () => unlockSound());
 window.addEventListener('keydown', () => unlockSound());
 document.addEventListener('click', (e) => {
@@ -1906,12 +1957,13 @@ let lastRev = -1;
 function frame(): void {
   const now = performance.now();
   hintChecks(now);
+  autosave(false);
   // Sound: the first frame only notes the log's end, so a loaded game does not replay its history
   if (soundLastId === null) soundLastId = sim.log.length ? sim.log[sim.log.length - 1].id : 0;
   else soundLastId = playLogSounds(sim.log, soundLastId);
   const elapsed = Math.min(0.25, (now - lastTick) / 1000);
   lastTick = now;
-  if (!paused) {
+  if (!paused && !menuOpen) {
     simAcc += elapsed * SPEEDS[speedIdx];
     let steps = 0;
     while (simAcc >= DT && steps < 500) {
@@ -1960,7 +2012,7 @@ function frame(): void {
       updateStatus(); // the status line shows the zoom, which has changed
     }
   }
-  if (dirty) {
+  if (dirty && !menuOpen) {
     renderer.draw(ship, cam, overlay());
     dirty = false;
   }
@@ -1975,6 +2027,166 @@ window.addEventListener('resize', onResize);
 onResize();
 centerShip();
 refreshUi();
+// ---------- Main menu (M2, plan §5.2): the game is held until the player starts or continues ----------
+const PLAY_PARAM = new URLSearchParams(location.search).has('play'); // development: skip the menu
+let menuOpen = !PLAY_PARAM;
+const backdrop = makeBackdrop($('menu-bg') as HTMLCanvasElement, window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+
+let manualStore: ManualStore | null = null;
+openManualStore().then((s) => { manualStore = s; }); // the manual slots (IndexedDB); null if the browser refuses
+
+/** The newest save of any slot (plan §5.4: Continue uses it, not only the autosave) */
+async function newestRecord(): Promise<{ id: string; rec: SlotRecord } | null> {
+  const { rows } = await listSlots(localStorage, manualStore);
+  return newestSlot(rows);
+}
+
+/** The line under Continue: "Day 12 · Normal · saved 3 min ago" (plan §6.1) */
+function continueLine(m: SaveMeta | null): ContinueLine | null {
+  if (!m) return null;
+  if (m.savedAt === 0) return { text: tr('Older save: the run clock restarts') };
+  const mode = m.mode === 'survive' && m.difficulty ? m.difficulty[0].toUpperCase() + m.difficulty.slice(1) : tr('Free build');
+  const end = m.result === 'won' ? ' · ' + tr('won') : m.result === 'lost' ? ' · ' + tr('lost') : '';
+  return { text: `${tr('Day {n}', { n: m.day })} · ${mode} · ${savedAgo(m.savedAt, Date.now())}${end}` };
+}
+
+async function renderMenuScreen(): Promise<void> {
+  const newest = await newestRecord();
+  renderMainMenu($('menu'), { continueLine: continueLine(newest?.rec.meta ?? null) }, {
+    onContinue: () => { void continueNewest(); },
+    onNewGame: () => openNewGame($('modal'), ship.floor.size > 0, startNewGame, () => {}),
+    onLoadGame: () => { void openLoad(); },
+    onSettings: openSettingsScreen,
+    onCredits: () => openCredits($('modal')),
+  }, import.meta.env.DEV);
+}
+
+/** Shows the main menu over the held game (no steps, no drawing). */
+function showMainMenu(): void {
+  closeIngameMenu();
+  menuOpen = true;
+  paused = true;
+  document.body.classList.add('menu-open');
+  renderMenuScreen();
+  backdrop.start();
+}
+
+/** Settings from the menu (also used in the game later): the levels, auto-pause, language, keys */
+function openSettingsScreen(): void {
+  openSettings({
+    root: $('modal'),
+    prefs: soundPrefs,
+    setPrefs: (p) => setSoundPrefs(p, localStorage),
+    autopause: () => autopause,
+    setAutopause: (on) => { autopause = on; localStorage.setItem(AUTOPAUSE_KEY, on ? '1' : '0'); },
+    lang: LANG,
+    setLang: (lang) => { autosave(true); setLang(lang); location.reload(); }, // the game is saved first, then the page reloads
+    onEditKeys: () => { if (!$('help').hidden) return; toggleHelp(); },
+    onClose: () => {},
+  });
+}
+
+/** Continue: the newest save is loaded (the autosave is the game already on screen) */
+async function continueNewest(): Promise<void> {
+  const newest = await newestRecord();
+  if (!newest || newest.id === 'autosave') return startGame();
+  loadRecord(newest.rec);
+}
+
+/** Load Game from the menu: the slot screen in the modal layer */
+async function openLoad(): Promise<void> {
+  await openSlotScreen({
+    root: $('modal'), storage: localStorage, manual: manualStore, mode: 'load',
+    onLoad: (rec) => loadRecord(rec), makeFile: () => makeSaveFile(ship, sim, shipName, APP_VERSION),
+    onChanged: () => { if (menuOpen) void renderMenuScreen(); }, onClose: () => {},
+  });
+}
+
+/** Starts a game from a save record: its ship, its run and its random position (plan §5.1 restoring) */
+function loadRecord(rec: SlotRecord): void {
+  let next: Ship;
+  try { next = Ship.fromJSON(rec.file.ship); } catch { return; }
+  ship = next;
+  shipName = rec.file.meta.shipName;
+  sim = createSim(ship, resumeRng(rec.file.sim, newSeed()));
+  if (rec.file.sim) restoreSim(ship, sim, rec.file.sim);
+  undoStack.length = 0;
+  redoStack.length = 0;
+  resetAlerts();
+  reportRev = -1;
+  selectedCell = null;
+  summaryShown = false;
+  savedTime = sim.time;
+  savedDay = Math.floor(sim.time / DAY_SECONDS);
+  lastAutosaveAt = -Infinity;
+  lastReport = previewReport();
+  if (menuOpen) startGame();
+  else { closeIngameMenu(); paused = true; speedIdx = 0; dirty = true; refreshUi(); centerShip(); }
+}
+
+/** The in-game menu (M6): paused and dimmed, with the speed kept for Resume */
+let inGameMenuOpen = false;
+let speedBeforeMenu = 0;
+let pausedBeforeMenu = true;
+
+function openIngameMenu(): void {
+  if (menuOpen || inGameMenuOpen) return;
+  inGameMenuOpen = true;
+  speedBeforeMenu = speedIdx;
+  pausedBeforeMenu = paused;
+  paused = true;
+  document.body.classList.add('ingame-menu');
+  renderIngameMenu($('ingame'), {
+    onResume: resumeGame,
+    onSave: () => { void openSlotScreen({
+      root: $('modal'), storage: localStorage, manual: manualStore, mode: 'save',
+      onLoad: () => {}, makeFile: () => makeSaveFile(ship, sim, shipName, APP_VERSION),
+      onChanged: () => {}, onClose: () => {},
+    }); },
+    onLoad: () => { void openSlotScreen({
+      root: $('modal'), storage: localStorage, manual: manualStore, mode: 'load',
+      onLoad: (rec) => loadRecord(rec), makeFile: () => makeSaveFile(ship, sim, shipName, APP_VERSION),
+      onChanged: () => {}, onClose: () => {},
+    }); },
+    onSettings: openSettingsScreen,
+    onMainMenu: () => { autosave(true); closeIngameMenu(); showMainMenu(); },
+  });
+  $('ingame').hidden = false;
+}
+
+/** Resume: the card closes and the speed that was set comes back */
+function resumeGame(): void {
+  if (!inGameMenuOpen) return;
+  closeIngameMenu();
+  speedIdx = speedBeforeMenu;
+  paused = pausedBeforeMenu;
+  dirty = true;
+  refreshUi();
+}
+
+function closeIngameMenu(): void {
+  inGameMenuOpen = false;
+  document.body.classList.remove('ingame-menu');
+  $('ingame').hidden = true;
+  $('ingame').innerHTML = '';
+}
+
+/** Starts or continues the game shown on the menu: paused at 1×, the ship centred (plan §5.2). */
+function startGame(): void {
+  if (!menuOpen) return;
+  menuOpen = false;
+  backdrop.dispose();
+  document.body.classList.remove('menu-open');
+  paused = true;
+  speedIdx = 0;
+  dirty = true;
+  onResize();
+  centerShip();
+  refreshUi();
+}
+
+if (PLAY_PARAM) { document.body.classList.remove('menu-open'); menuOpen = false; }
+else showMainMenu();
 requestAnimationFrame(frame);
 
 // Set the debug tools once every declaration above has run

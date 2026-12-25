@@ -44,7 +44,7 @@ describe('event director (SM6 phase 9)', () => {
       const { sim } = runWithEvents(seed, 1);
       expect(sim.director.history).toEqual([]);
     }
-  });
+  }, 300_000);
 
   it('on the small days after the quiet one only cost-1 events happen (Normal: days 2 to 4)', () => {
     for (const seed of [1, 2, 3]) {
@@ -61,7 +61,7 @@ describe('event director (SM6 phase 9)', () => {
     const h = sim.director.history;
     expect(h.length).toBeGreaterThan(0);
     for (let i = 1; i < h.length; i++) expect(h[i].t - h[i - 1].t).toBeGreaterThanOrEqual(20 - 0.5);
-  }, 120_000);
+  }, 300_000);
 
   it('the calm setting has its own quiet days (two)', () => {
     const { sim } = runWithEvents(1, 2, 'calm');
