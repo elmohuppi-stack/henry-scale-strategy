@@ -8,6 +8,7 @@ import { type Corpse, type CrewMember, newMember, sickbayCells, stepCrew, type C
 import { stepContamination } from '../src/sim/contam';
 import { DAY_SECONDS } from '../src/sim/constants';
 import { DT } from '../src/sim/world';
+import { wallRing } from './helpers/walls';
 
 const K = (i: number, j: number, d: number) => cellKey(i, j, d);
 
@@ -162,6 +163,19 @@ describe('jobs (M5b)', () => {
     expect(world.jobs.length).toBe(1);
     expect(world.notes.some((n) => n.includes('waits'))).toBe(true);
     expect(crew[0].carrying?.kind).toBe('machine');
+  });
+});
+
+describe('breach repair jobs (triangle-tiles §3.6)', () => {
+  it('each breached wall square gets its own repair job, and a repeat call adds none', () => {
+    const s = room(3, 1);
+    wallRing(s, 3, 1);
+    const world = worldOf(s, [], { jobs: [] });
+    world.breaches = [s.breachCandidates()[0], s.breachCandidates()[1]];
+    addRepairJobs(s, world, world.jobs);
+    addRepairJobs(s, world, world.jobs);
+    const targets = world.jobs.filter((j) => j.kind === 'repair').map((j) => j.target);
+    expect(targets.sort()).toEqual([...world.breaches].sort());
   });
 });
 

@@ -81,6 +81,8 @@ export interface Job {
   cell: string;
   /** Stage 1 triangle (drop-off) for carrying jobs; null otherwise */
   to: string | null;
+  /** A breach repair: the wall square it seals (the job's cell is the square the crew stands on) */
+  target?: string;
   /** Machine type and facing for build and relocate jobs */
   machine?: string;
   facing?: number;
@@ -164,8 +166,8 @@ export function addRepairJobs(ship: Ship, world: JobWorld, jobs: Job[]): void {
   const open = new Set(jobs.filter((j) => j.kind === 'repair').map((j) => j.cell));
   for (const k of ship.brokenCables) if (!open.has(k)) { addJob(jobs, { kind: 'repair', cell: k, to: null }); open.add(k); }
   for (const sq of world.breaches) {
-    const k = breachCell(ship, ship.breachSide(sq));
-    if (!open.has(k)) { addJob(jobs, { kind: 'repair', cell: k, to: null }); open.add(k); }
+    if (jobs.some((j) => j.kind === 'repair' && j.target === sq)) continue;
+    addJob(jobs, { kind: 'repair', cell: breachCell(ship, ship.breachSide(sq)), to: null, target: sq });
   }
 }
 
@@ -315,11 +317,12 @@ export function finishStage(ship: Ship, roster: CrewRoster, world: JobWorld, c: 
         world.seenCut = (world.seenCut ?? []).filter((k) => k !== job.cell);
         (world.finished ??= []).push({ title: 'Cable repaired', text: `${c.name} repaired a cable in the ${where}.` });
       }
-      for (const e of world.breaches.filter((x) => breachCell(ship, ship.breachSide(x)) === job.cell)) {
+      const sealed = job.target !== undefined ? world.breaches.filter((x) => x === job.target) : [];
+      for (const e of sealed) {
         world.seenBreaches = (world.seenBreaches ?? []).filter((x) => x !== e);
         (world.finished ??= []).push({ title: 'Breach sealed', text: `${c.name} sealed the breach in the ${where}.` });
       }
-      world.breaches = world.breaches.filter((e) => breachCell(ship, ship.breachSide(e)) !== job.cell);
+      world.breaches = world.breaches.filter((e) => !sealed.includes(e));
       return remove();
     }
     case 'relocate': {

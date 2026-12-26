@@ -9,7 +9,7 @@
 //  - Room type = type of the most common machine in the room ("Empty" if there is none).
 //  - Cables (power) and pipes (oxygen) lie on floor triangles.
 
-import { cellKey, diagonalStrip, edgeCells, edgeKey, isCenter, neighbor, parseCell, parseEdge, parseSquare, squareAnchor, subTiles, touching, EDGE_INDICES } from './grid';
+import { cellKey, diagonalStrip, edgeCells, edgeKey, isCenter, leakPoints, neighbor, parseCell, parseEdge, parseSquare, squareAnchor, subTiles, touching, EDGE_INDICES } from './grid';
 import { roomsOnly, tileLayout } from './tiles';
 import { MACHINES, machineCells, type MachineState } from './machines';
 import { migrateConditions, newMember, type CrewRoster, type CrewMember, type Corpse } from './crew';
@@ -801,6 +801,35 @@ export class Ship {
   }
 
   /** Every leak point of the ship (lattice coordinates), for the red dots in the air and problem views (triangle-tiles §5). */
+  /**
+   * Leak points as they would be if the triangles `changed` became wall (or, with remove, became space), without
+   * changing the ship (plan §5, live leak dots while dragging). Only the squares around the changes are checked; leak
+   * points elsewhere stay as they are on the ship.
+   */
+  leakPreview(changed: string[], remove: boolean): [number, number][] {
+    const set = new Set(changed);
+    const isFloor = (k: string) => (remove ? this.floor.has(k) : this.floor.has(k) && !set.has(k));
+    const isWall = (k: string) => (remove ? this.wallTiles.has(k) && !set.has(k) : this.wallTiles.has(k) || set.has(k));
+    if (!changed.length) return this.leakPointList();
+    let i0 = Infinity, j0 = Infinity, i1 = -Infinity, j1 = -Infinity;
+    for (const k of changed) {
+      const [i, j] = parseCell(k);
+      i0 = Math.min(i0, i); j0 = Math.min(j0, j); i1 = Math.max(i1, i); j1 = Math.max(j1, j);
+    }
+    const pad = 2;
+    i0 -= pad; j0 -= pad; i1 += pad; j1 += pad;
+    const area: string[] = [];
+    for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) for (const t of subTiles(i, j)) area.push(cellKey(...t));
+    // Lattice points are doubled: a point at world (x, y) has lattice (2x, 2y)
+    const inBox = (X: number, Y: number) => X / 2 >= i0 && X / 2 <= i1 + 1 && Y / 2 >= j0 && Y / 2 <= j1 + 1;
+    const out: [number, number][] = this.leakPointList().filter(([X, Y]) => !inBox(X, Y));
+    for (const pk of leakPoints(isFloor, isWall, area).keys()) {
+      const [X, Y] = pk.split(',').map(Number);
+      out.push([X, Y]);
+    }
+    return out;
+  }
+
   leakPointList(): [number, number][] {
     return [...this.enclosureLayout([]).leaks.keys()].map((pk) => pk.split(',').map(Number) as [number, number]);
   }

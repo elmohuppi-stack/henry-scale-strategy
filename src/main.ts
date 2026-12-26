@@ -398,6 +398,11 @@ function applyWalls(edges: string[], remove: boolean): void {
     for (const k of wallTrianglesOf(e)) construct('decon', 'wall', k);
   }
 }
+/** Leak points the wall change would leave, drawn while the stroke is dragged (plan §5). The ship is not changed. */
+function previewLeakDots(edges: string[], remove: boolean): [number, number][] {
+  return ship.leakPreview(edges.flatMap((e) => wallTrianglesOf(e)), remove);
+}
+
 /** Lines and areas: walls use the edges (or the outline of an area), other tools use the triangles. */
 function applyTarget(t: ToolId, target: ShapeTarget, remove: boolean): void {
   const edges = target.edges ?? boundaryEdges(target.cells ?? []);
@@ -468,9 +473,8 @@ function queueBreachRepair(sq: string): void {
   const before = ship.toJSON();
   const roster = ship.crewState;
   if (!roster) { flashMsg('No crew on this ship to seal the breach.'); return; }
-  const k = breachCell(ship, ship.breachSide(sq));
-  if (roster.jobs.some((j) => j.kind === 'repair' && j.cell === k)) { flashMsg('A repair is already queued here.'); return; }
-  addJob(roster.jobs, { kind: 'repair', cell: k, to: null });
+  if (roster.jobs.some((j) => j.kind === 'repair' && j.target === sq)) { flashMsg('A repair is already queued here.'); return; }
+  addJob(roster.jobs, { kind: 'repair', cell: breachCell(ship, ship.breachSide(sq)), to: null, target: sq });
   flashMsg(roster.crew.some(isAlive) ? 'Repair queued for the crew.' : 'Repair queued: nobody on board yet.');
   commit(before);
 }
@@ -878,8 +882,10 @@ canvas.addEventListener('pointerdown', (e) => {
   else if (tool === 'door') {
     if (!diagonalDoorAt(p)) {
       const sq = ship.doorSquareFor(nearestEdge(p[0], p[1]), false);
-      if (sq) construct('build', 'door', sq);
-      else flashMsg('A door needs a room on each side of its square, with no machine in it.');
+      const problem = sq ? orderProblem(ship, { mode: 'build', what: 'door', key: sq }) : null;
+      if (!sq) flashMsg('A door needs a room on each side of its square, with no machine in it.');
+      else if (problem) flashMsg(problem);
+      else construct('build', 'door', sq);
     }
   } else if (tool === 'door-remove') {
     const [sq] = ship.doorSquaresOn(nearestEdge(p[0], p[1]));
@@ -1952,6 +1958,10 @@ function overlay(): Overlay {
   if (stroke) {
     const tg = currentTarget();
     const mode = stroke.remove ? 'remove' : 'add';
+    if (isWallTool()) {
+      const es = tg?.edges ?? (stroke.shape === 'free' ? [...stroke.edges] : tg?.cells ? boundaryEdges(tg.cells) : []);
+      if (es.length) ov.leakDots = previewLeakDots(es, stroke.remove);
+    }
     if (tg?.cells && isWallTool()) { ov.edgePreview = boundaryEdges(tg.cells); ov.edgeMode = stroke.remove ? 'remove' : 'wall'; }
     else if (tg?.cells) { ov.brushCells = tg.cells; ov.brushMode = mode; }
     else if (tg?.edges) { ov.edgePreview = tg.edges; ov.edgeMode = stroke.remove ? 'remove' : 'wall'; }
