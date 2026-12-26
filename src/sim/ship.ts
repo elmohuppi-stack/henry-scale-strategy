@@ -10,7 +10,7 @@
 //  - Room type = type of the most common machine in the room ("Empty" if there is none).
 //  - Cables (power) and pipes (oxygen) lie on floor triangles.
 
-import { cellEdges, cellKey, edgeCells, edgeKey, isCenter, neighbor, parseCell, parseEdge, squareAnchor, squareKey, subTiles, EDGE_INDICES } from './grid';
+import { cellEdges, cellKey, edgeCells, edgeKey, isCenter, neighbor, parseCell, parseEdge, squareAnchor, subTiles, EDGE_INDICES } from './grid';
 import { MACHINES, machineCells, type MachineState } from './machines';
 import { migrateConditions, newMember, type CrewRoster, type CrewMember, type Corpse } from './crew';
 import type { LogEntry } from './log';
@@ -325,7 +325,7 @@ export class Ship {
 
   setWall(edge: string, on: boolean): boolean {
     if (on) {
-      if (!this.isInterior(edge) || !this.isSideEdge(edge) || this.walls.has(edge) || this.sharesMachine(edge)) return false;
+      if (!this.isInterior(edge) || this.walls.has(edge) || this.sharesMachine(edge)) return false;
       this.walls.add(edge);
       this.doors.delete(edge);
       this.airlockDoors.delete(edge);
@@ -336,7 +336,7 @@ export class Ship {
 
   setDoor(edge: string, on: boolean): boolean {
     if (on) {
-      if (!this.isInterior(edge) || !this.isSideEdge(edge) || this.doors.has(edge) || this.sharesMachine(edge)) return false;
+      if (!this.isInterior(edge) || this.doors.has(edge) || this.sharesMachine(edge)) return false;
       this.doors.add(edge);
       this.walls.delete(edge);
       this.airlockDoors.delete(edge);
@@ -467,34 +467,27 @@ export class Ship {
   private computeAll(): Derived {
     const byCell = new Map<string, number>();
     const rooms: Room[] = [];
-    // Rooms are sets of connected squares (step 2 of the square-grid overhaul). A square's four triangles
-    // always share one room; walls and doors sit on the square sides, so the flood fill crosses only sides.
+    // Rooms are sets of connected triangles. Walls and doors sit on any triangle edge, so a diagonal wall
+    // inside a square can split that square between two rooms.
     for (const start of [...this.floor].sort()) {
       if (byCell.has(start)) continue;
       const id = rooms.length;
       const cells: string[] = [];
       const doors = new Set<string>();
-      const [si, sj] = parseCell(start);
-      const stack: [number, number][] = [[si, sj]];
-      const seenSq = new Set<string>([squareKey(si, sj)]);
+      const stack = [start];
+      byCell.set(start, id);
       while (stack.length) {
-        const [i, j] = stack.pop()!;
-        for (const sub of subTiles(i, j)) {
-          if (!this.floor.has(cellKey(...sub))) continue;
-          const k = cellKey(...sub);
-          byCell.set(k, id);
-          cells.push(k);
-        }
-        for (const d of [0, 1, 2, 3]) {
-          if (!this.floor.has(cellKey(i, j, d))) continue;
-          const ek = edgeKey(i, j, d, 2);
-          const [ni, nj, nd] = neighbor(i, j, d, 2);
-          const n = cellKey(ni, nj, nd);
+        const k = stack.pop()!;
+        cells.push(k);
+        const [i, j, d] = parseCell(k);
+        for (const e of EDGE_INDICES) {
+          const n = cellKey(...neighbor(i, j, d, e));
           if (!this.floor.has(n)) continue;
+          const ek = edgeKey(i, j, d, e);
           if (this.doors.has(ek) || this.airlockDoors.has(ek)) { doors.add(ek); continue; }
-          if (this.walls.has(ek) || seenSq.has(squareKey(ni, nj))) continue;
-          seenSq.add(squareKey(ni, nj));
-          stack.push([ni, nj]);
+          if (this.walls.has(ek) || byCell.has(n)) continue;
+          byCell.set(n, id);
+          stack.push(n);
         }
       }
       rooms.push({ id, cells, doors: [...doors], anchor: start, machines: [], type: 'Empty', open: [] });
@@ -599,8 +592,8 @@ export class Ship {
     const ship = new Ship();
     for (const k of d.floor ?? []) ship.floor.add(String(k));
     for (const k of d.hull ?? []) if (ship.edgeKind(String(k)) === 'hull') ship.hull.add(String(k));
-    for (const k of d.walls ?? []) if (ship.isInterior(String(k)) && ship.isSideEdge(String(k))) ship.walls.add(String(k));
-    for (const k of d.doors ?? []) if (ship.isInterior(String(k)) && ship.isSideEdge(String(k))) ship.doors.add(String(k));
+    for (const k of d.walls ?? []) if (ship.isInterior(String(k))) ship.walls.add(String(k));
+    for (const k of d.doors ?? []) if (ship.isInterior(String(k))) ship.doors.add(String(k));
     for (const k of d.airlockDoors ?? []) if ((ship.isInterior(String(k)) && ship.isSideEdge(String(k))) || ship.hull.has(String(k))) ship.airlockDoors.add(String(k));
     for (const k of d.sealedRooms ?? []) ship.sealedRooms.add(String(k));
     for (const k of d.ventOpen ?? []) ship.ventOpen.add(String(k));
