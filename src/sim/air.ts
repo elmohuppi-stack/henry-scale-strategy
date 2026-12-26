@@ -147,8 +147,12 @@ function terminalsOn(machines: MachineInst[], net: Map<string, number>, powered:
  * takes over the gas of the triangles it now holds: the sum of their old levels. New triangles start at standard.
  */
 export function syncGas(ship: Ship, sim: AirState): void {
-  const oldSize = new Map<string, number>();
-  for (const a of Object.values(sim.roomOf)) oldSize.set(a, (oldSize.get(a) ?? 0) + 1);
+  // Each old room's gas is shared among the cells of it that are still floor (a wall that splits a room keeps its gas)
+  const survivors = new Map<string, number>();
+  for (const room of ship.rooms()) for (const k of room.cells) {
+    const old = sim.roomOf[k];
+    if (old !== undefined) survivors.set(old, (survivors.get(old) ?? 0) + 1);
+  }
   const o2: Record<string, number> = {};
   const co2: Record<string, number> = {};
   const roomOf: Record<string, string> = {};
@@ -158,7 +162,7 @@ export function syncGas(ship: Ship, sim: AirState): void {
       roomOf[k] = room.anchor;
       const old = sim.roomOf[k];
       if (old === undefined) { sumO2 += O2_STANDARD; sumCo2 += CO2_STANDARD; continue; }
-      const n = oldSize.get(old) ?? 1;
+      const n = survivors.get(old) ?? 1;
       sumO2 += (sim.o2[old] ?? 0) / n;
       sumCo2 += (sim.co2[old] ?? 0) / n;
     }

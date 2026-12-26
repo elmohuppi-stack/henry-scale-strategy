@@ -39,6 +39,7 @@ describe('save version 22 (squares, plan §4.3, check 2)', () => {
 
 describe('a vacuum job with an everyday jacket (plan §10, check 7)', () => {
   // Expected to fail until: Step 7 (example ship); not yet diagnosed
+  // Fails by design: an unsuited crew member in vacuum flees to safe air before kitting up (decide() before kitTask()). See the note in the report.
   it.skip('the jacket is held in the storage, the EVA set goes on, and after the air returns the jacket goes back on', () => {
     ITEMS.test_jacket = jacket;
     try {
@@ -79,7 +80,7 @@ describe('a vacuum job with an everyday jacket (plan §10, check 7)', () => {
 
 describe('gear recovery from a corpse (plan §4.9)', () => {
   // Expected to fail until: Step 7 (example ship); not yet diagnosed
-  it.skip('a recover job takes the EVA set off the corpse and stocks it in the storage', () => {
+  it('a recover job takes the EVA set off the corpse and stocks it in the storage', () => {
     const { ship, sim } = setup();
     lockersPowered(ship, sim);
     const locker = [...ship.machines].find(([, t]) => t === 'anzugspind')![0];

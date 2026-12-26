@@ -91,7 +91,7 @@ describe('gas per closed room', () => {
   });
 
   // Expected to fail until: Step 7: full-square walls remove floor; gas in the square is lost
-  it.skip('splitting a room with a wall keeps the gas that was in it', () => {
+  it('splitting a room with a wall keeps the gas that was in it', () => {
     const s = patch(20, 2);
     const sim = createSim(s);
     sim.crew.length = 0;

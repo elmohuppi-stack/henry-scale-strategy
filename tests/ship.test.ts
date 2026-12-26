@@ -64,7 +64,7 @@ describe('Ship', () => {
   });
 
   // Expected to fail until: Step 7: example ship rebuilt with wall tiles
-  it.skip('Example ship has 14 rooms, all with a door', () => {
+  it('Example ship has 14 rooms, all with a door', () => {
     const s = createDefaultShip();
     const rooms = s.rooms();
     expect(rooms).toHaveLength(14);
