@@ -29,10 +29,11 @@ describe('Ship', () => {
     expect(s.setDoor(edgeKey(0, 0, 0, 2), true)).toBe(true);
     expect(s.walls.size).toBe(0);
     expect(s.edgeKind(edgeKey(0, 0, 0, 2))).toBe('door');
-    // Half-diagonals inside a square are never walls or doors (step 2)
+    // Diagonal walls and doors inside a square (through the sub-tiles) are allowed
     s.setFloor(cellKey(0, 0, 1), true);
-    expect(s.setWall(edgeKey(0, 0, 0, 1), true)).toBe(false);
-    expect(s.setDoor(edgeKey(0, 0, 0, 1), true)).toBe(false);
+    expect(s.setWall(edgeKey(0, 0, 0, 1), true)).toBe(true);
+    expect(s.setDoor(edgeKey(0, 0, 0, 1), true)).toBe(true);
+    expect(s.edgeKind(edgeKey(0, 0, 0, 1))).toBe('door');
   });
 
   it('splits rooms with walls and doors', () => {
