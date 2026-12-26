@@ -215,7 +215,7 @@ export class Renderer {
     const px = 1 / s; // one screen pixel width in world units
 
     // 2. Hull shadow outside the hull
-    const hullEdges = [...ship.hull];
+    const hullEdges = [...ship.outlines().hull];
     const hullChains = chainEdges(hullEdges);
     this.strokeChains(hullChains, '#05070a', 0.9, 0.5);
 
@@ -367,9 +367,9 @@ export class Renderer {
       ctx.closePath();
       ctx.fill();
     }
-    this.strokeChains(chainEdges(ship.walls), '#1d2126', 0.22, 0.2);
-    this.strokeChains(chainEdges(ship.walls), '#737c85', 0.13, 0);
-    for (const d of ship.doors) this.door(d, '#e0b13a');
+    this.strokeChains(chainEdges(ship.outlines().walls), '#1d2126', 0.22, 0.2);
+    this.strokeChains(chainEdges(ship.outlines().walls), '#737c85', 0.13, 0);
+    for (const d of ship.outlines().doors) this.door(d, '#e0b13a');
     // Sealed doors: a red bar across each door, drawn over the door itself (SM6 phase 10 / 12 fix: step 6b was under the doors)
     if (ov.sealedDoors.length) this.strokeEdges(ov.sealedDoors, '#ff7b7b', px * 2.4);
     this.strokeChains(hullChains, '#14181d', 0.36 + px * 2, 0);

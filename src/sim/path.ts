@@ -76,7 +76,7 @@ export function canStep(ship: Ship, a0: string, b0: string, edge: string, w: Wal
   const a = squareAnchor(a0), b = squareAnchor(b0);
   const [bi, bj] = parseCell(b);
   if (!ship.hasSquare(bi, bj)) return false;
-  if (ship.walls.has(edge)) return false;
+  if (ship.wallOnEdge(edge)) return false;
   if (w.held?.has(edge)) return false;
   const occupant = w.occ.get(b);
   // Inside a machine footprint (a bunk covers the whole square) the crew may walk out through it

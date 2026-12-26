@@ -402,8 +402,8 @@ function topology(ship: Ship): Topology {
       const nk = cellKey(...neighbor(i, j, d, e));
       if (!ship.floor.has(nk) || nk < k) continue;
       const ek = edgeKey(i, j, d, e);
-      if (ship.walls.has(ek)) continue;
-      pairs.push([k, nk, ek, ship.doors.has(ek)]);
+      if (ship.wallOnEdge(ek)) continue;
+      pairs.push([k, nk, ek, ship.doorOnEdge(ek) !== null]);
     }
   }
   // A door group is crossed along its line (triangle-tiles §3.5): from the room on one end, through the door squares,

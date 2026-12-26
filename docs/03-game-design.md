@@ -8,7 +8,7 @@ First draft. Numbers are starting values for trying things out, not final.
 - **Square grid:** each square is split into **four right isosceles triangles** by its two diagonals.
 - **One triangle = one floor cell.** Side of a square ≈ 1.4 m. Four triangles make one square.
 - **Grid lines** run horizontally, vertically and on both diagonals (0°, 45°, 90°, 135°). Every wall is a **straight line** in one of these directions.
-- **Walls and doors lie on triangle edges** (square sides or half-diagonals). The hull consists of all edges between the ship and space.
+- **Walls are wall tiles (triangles), doors are whole squares.** A wall between two rooms is the edge between floor and a wall tile. The hull is the set of edges between a wall tile and space. Door squares are walkable and belong to no room; an airlock is a door group with space on one side.
 - **Room shapes:** rectangles and any unions of squares. Rooms are made of whole squares, so walls stay on the square grid.
 - **Size:** the example ship is about 66 squares wide and 24 high, with roughly 976 squares, i.e. about 3,900 triangles (floor cells). A room has 40–500 triangles.
 

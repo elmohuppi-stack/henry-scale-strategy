@@ -107,7 +107,13 @@ export interface MachineInst {
 
 import { loadDirector, type DirectorState } from './events';
 
-export type EdgeKind = 'empty' | 'hull' | 'open' | 'wall' | 'door' | 'airlock';
+
+export interface Outlines {
+  walls: Set<string>;
+  doors: Set<string>;
+  airlockDoors: Set<string>;
+  hull: Set<string>;
+}
 
 interface Derived {
   rooms: Room[];
@@ -116,11 +122,6 @@ interface Derived {
   list: MachineInst[];
   /** Outer edges without plating, all rooms */
   open: string[];
-  /** Read-only edge views (compatibility layer) */
-  walls: Set<string>;
-  doors: Set<string>;
-  airlockDoors: Set<string>;
-  hull: Set<string>;
 }
 
 /** A door: its squares (crew walk through them) and whether it is an airlock. */
@@ -178,6 +179,70 @@ export class Ship {
     return (this.cache ??= this.computeAll());
   }
 
+  /** A wall tile on one side of this side edge and floor on the other. */
+  wallOnEdge(edge: string): boolean {
+    const [a, b] = edgeCells(edge);
+    const ka = cellKey(...a), kb = cellKey(...b);
+    return (this.wallTiles.has(ka) && this.floor.has(kb)) || (this.wallTiles.has(kb) && this.floor.has(ka));
+  }
+
+  /** The door group on this side edge (a door square on one side; floor, or space for an airlock, on the other), or null. */
+  doorOnEdge(edge: string): DoorGroup | null {
+    const [a, b] = edgeCells(edge);
+    const doorTris = this.doorTriangles();
+    for (const [inside, outside] of [[a, b], [b, a]] as const) {
+      const ki = cellKey(...inside), ko = cellKey(...outside);
+      if (!doorTris.has(ki) || doorTris.has(ko)) continue;
+      const group = this.doorGroups.get(`${inside[0]},${inside[1]}`);
+      if (group && (this.floor.has(ko) || group.airlock)) return group;
+    }
+    return null;
+  }
+
+  private outlineCache: { rev: number; value: Outlines } | null = null;
+  /**
+   * The outlines of the tiles, for drawing and for the few places that list edges: walls (floor against a wall tile),
+   * doors and airlock doors (a door square against floor, or against space for an airlock), and the hull (wall tiles
+   * against space). Built from the tiles and cached per revision; nothing here is stored.
+   */
+  outlines(): Outlines {
+    if (this.outlineCache?.rev === this.revision) return this.outlineCache.value;
+    const walls = new Set<string>(), doors = new Set<string>(), airlockDoors = new Set<string>(), hull = new Set<string>();
+    const doorTris = this.doorTriangles();
+    for (const k of this.floor) {
+      const [i, j, d] = parseCell(k);
+      for (const e of EDGE_INDICES) {
+        if (this.wallTiles.has(cellKey(...neighbor(i, j, d, e)))) walls.add(edgeKey(i, j, d, e));
+      }
+    }
+    for (const group of this.doorGroups.values()) {
+      for (const s of group.squares) {
+        const [i, j] = parseSquare(s);
+        for (let d = 0; d < 4; d++) {
+          const ek = edgeKey(i, j, d, 2);
+          const n = cellKey(...neighbor(i, j, d, 2));
+          if (doorTris.has(n)) continue;
+          if (this.floor.has(n)) {
+            doors.add(ek);
+            if (group.airlock) airlockDoors.add(ek);
+          } else if (group.airlock) {
+            airlockDoors.add(ek);
+          }
+        }
+      }
+    }
+    for (const k of this.wallTiles) {
+      const [i, j, d] = parseCell(k);
+      for (const e of EDGE_INDICES) {
+        const n = cellKey(...neighbor(i, j, d, e));
+        if (!this.floor.has(n) && !this.wallTiles.has(n)) hull.add(edgeKey(i, j, d, e));
+      }
+    }
+    const value: Outlines = { walls, doors, airlockDoors, hull };
+    this.outlineCache = { rev: this.revision, value };
+    return value;
+  }
+
   /** Room of each floor triangle, from the rooms alone: the placement checks use it without the leak points. */
   roomOfCells(): Map<string, number> {
     if (this.roomCache?.rev === this.revision) return this.roomCache.byCell;
@@ -232,11 +297,6 @@ export class Ship {
     return this.derive().open;
   }
 
-  /** Read-only edge views derived from the tiles (temporary compatibility layer; removed in step 7). */
-  get walls(): ReadonlySet<string> { return this.derive().walls; }
-  get doors(): ReadonlySet<string> { return this.derive().doors; }
-  get airlockDoors(): ReadonlySet<string> { return this.derive().airlockDoors; }
-  get hull(): ReadonlySet<string> { return this.derive().hull; }
 
   /**
    * A door group (triangle-tiles §3.5): squares in one straight line, crossed along that line. Each square must be
@@ -377,29 +437,6 @@ export class Ship {
     else map.set(anchor, x);
   }
 
-  edgeKind(edge: string): EdgeKind {
-    const [a, b] = edgeCells(edge);
-    const ka = cellKey(...a), kb = cellKey(...b);
-    const fa = this.floor.has(ka), fb = this.floor.has(kb);
-    const wa = this.wallTiles.has(ka), wb = this.wallTiles.has(kb);
-    if (fa && fb) {
-      if (this.airlockDoors.has(edge)) return 'airlock';
-      if (this.doors.has(edge)) return 'door';
-      return 'open';
-    }
-    if ((fa && wb) || (fb && wa)) return 'wall';
-    if (wa && wb) return 'empty';
-    if (fa || fb || wa || wb) return 'hull';
-    return 'empty';
-  }
-
-  private sharesMachine(edge: string): boolean {
-    if (!this.machines.size) return false; // no derived data needed while the ship has no machines
-    const [a, b] = edgeCells(edge);
-    const occ = this.occupancy();
-    const x = occ.get(cellKey(...a));
-    return x !== undefined && x === occ.get(cellKey(...b));
-  }
 
   /** Add or remove one floor triangle. Adding one takes it off the wall tiles; removing one also removes its machine, cables, pipes and any door on its square. */
   setFloor(cell: string, on: boolean): boolean {
@@ -443,10 +480,7 @@ export class Ship {
     const [a, b] = edgeCells(edge);
     return [`${a[0]},${a[1]}`, `${b[0]},${b[1]}`];
   }
-  private squareFloor(square: string): boolean {
-    const [i, j] = parseSquare(square);
-    return this.hasSquare(i, j);
-  }
+
   private plainFloor(i: number, j: number): boolean {
     return this.hasSquare(i, j) && !this.doorGroups.has(`${i},${j}`);
   }
@@ -454,18 +488,8 @@ export class Ship {
     for (let d = 0; d < 4; d++) if (!this.wallTiles.has(cellKey(i, j, d))) return false;
     return true;
   }
-  private squareHasMachine(i: number, j: number): boolean {
-    if (!this.machines.size) return false;
-    const occ = this.occupancy();
-    return subTiles(i, j).some((k) => occ.has(cellKey(...k)));
-  }
 
-  /** Whether an airlock may stand on this edge: a square side next to floor, with no machine on it. */
-  airlockAllowed(edge: string): boolean {
-    if (!this.isSideEdge(edge) || this.airlockDoors.has(edge) || this.sharesMachine(edge)) return false;
-    const [sa, sb] = this.sidesOf(edge);
-    return this.squareFloor(sa) || this.squareFloor(sb);
-  }
+
 
   /** Seals or unseals the doors of a room (SM6 phase 10). */
   setSealed(anchor: string, on: boolean): boolean {
@@ -483,42 +507,6 @@ export class Ship {
     return true;
   }
 
-  /**
-   * A wall (compatibility shim). Interior edges only: floor on both sides. A square side wall takes the whole square on
-   * one side (the side without a door or machine); a diagonal inside one square takes one of its triangles.
-   * Off: the wall square on either side is opened back to floor.
-   */
-  setWall(edge: string, on: boolean): boolean {
-    const [ca, cb] = edgeCells(edge);
-    const ka = cellKey(...ca), kb = cellKey(...cb);
-    if (on) {
-      if (!this.floor.has(ka) || !this.floor.has(kb) || this.sharesMachine(edge)) return false;
-      if (!this.isSideEdge(edge)) {
-        for (const k of [ka, kb]) {
-          const [i, j] = parseCell(k);
-          if (this.doorGroups.has(`${i},${j}`) || this.squareHasMachine(i, j)) continue;
-          this.wallify(k);
-          return true;
-        }
-        return false;
-      }
-      for (const k of [ka, kb]) {
-        const [i, j] = parseCell(k);
-        if (this.doorGroups.has(`${i},${j}`) || this.squareHasMachine(i, j)) continue;
-        for (let d = 0; d < 4; d++) this.wallify(cellKey(i, j, d));
-        return true;
-      }
-      return false;
-    }
-    for (const s of this.sidesOf(edge)) {
-      const [i, j] = parseSquare(s);
-      if (!this.fullWall(i, j)) continue;
-      for (let d = 0; d < 4; d++) { this.wallTiles.delete(cellKey(i, j, d)); this.floor.add(cellKey(i, j, d)); }
-      this.touch();
-      return true;
-    }
-    return false;
-  }
 
   /** Sets or clears one wall tile (a triangle that is not floor). Cables and pipes on it go. */
   setWallTile(k: string, on: boolean): boolean {
@@ -662,7 +650,7 @@ export class Ship {
     const byCell = layout.roomOf;
     const rooms: Room[] = layout.rooms.map((cells, id) => ({ id, cells, doors: [], anchor: cells[0], machines: [], type: 'Empty', open: [], leaks: 0 }));
     for (const rid of layout.leaks.values()) rooms[rid].leaks++;
-    const walls = new Set<string>(), doors = new Set<string>(), airlockDoors = new Set<string>(), hull = new Set<string>();
+    const airlockDoors = new Set<string>();
     // Door edges: a side between a door square and floor (inside a room) or space (an airlock to space)
     for (const group of groups) {
       for (const s of group.squares) {
@@ -672,7 +660,6 @@ export class Ship {
           const n = cellKey(...neighbor(i, j, d, 2));
           if (doorTris.has(n)) continue;
           if (this.floor.has(n)) {
-            doors.add(ek);
             if (group.airlock) airlockDoors.add(ek);
             const rid = byCell.get(n);
             if (rid !== undefined) rooms[rid].doors.push(ek);
@@ -690,19 +677,11 @@ export class Ship {
         const n = cellKey(...neighbor(i, j, d, e));
         if (this.floor.has(n)) continue;
         const ek = edgeKey(i, j, d, e);
-        if (this.wallTiles.has(n)) { walls.add(ek); continue; }
+        if (this.wallTiles.has(n)) continue;
         if (airlockDoors.has(ek)) continue;
         openAll.push(ek);
         const rid = byCell.get(k);
         if (rid !== undefined) rooms[rid].open.push(ek);
-      }
-    }
-    // The hull: wall tiles facing space
-    for (const k of this.wallTiles) {
-      const [i, j, d] = parseCell(k);
-      for (const e of EDGE_INDICES) {
-        const n = cellKey(...neighbor(i, j, d, e));
-        if (!this.floor.has(n) && !this.wallTiles.has(n)) hull.add(edgeKey(i, j, d, e));
       }
     }
     const occ = new Map<string, string>();
@@ -729,7 +708,7 @@ export class Ship {
       let best = 0;
       for (const [name, n] of counts) if (n > best) { best = n; room.type = name; }
     }
-    return { rooms, byCell, occ, list, open: openAll, walls, doors, airlockDoors, hull };
+    return { rooms, byCell, occ, list, open: openAll };
   }
 
   /** Whether a triangle stands against the outer hull: a wall tile beside it touches space. */

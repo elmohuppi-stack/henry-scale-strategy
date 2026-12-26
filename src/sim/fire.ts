@@ -154,7 +154,7 @@ export function fireStep(ship: Ship, sim: SimState, dt: number, closed: Set<stri
         onEdge.add(nk);
         if (!ship.floor.has(nk)) continue;
         const ed = edgeKey(i, j, d, e);
-        if (ship.walls.has(ed) || closed.has(ed)) continue;
+        if (ship.wallOnEdge(ed) || closed.has(ed)) continue;
         if (sim.rng() < FIRE_SPREAD_PER_S * I * dt) spread.set(nk, Math.max(spread.get(nk) ?? 0, FIRE_SPREAD_I));
       }
       for (const nk of touching(k)) {

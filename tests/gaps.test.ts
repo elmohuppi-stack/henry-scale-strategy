@@ -6,6 +6,7 @@ import { injure } from '../src/sim/body';
 import { isAlive } from '../src/sim/crew';
 import { stepEdges, type Walkable } from '../src/sim/path';
 import { EVA_O2 } from '../src/sim/constants';
+import { parseCell } from '../src/sim/grid';
 import { wearEva, torsoAir } from './helpers/eva';
 import { applyOrder } from '../src/sim/orders';
 
@@ -84,16 +85,18 @@ describe('smaller SM6 gaps (phases 1 to 9)', () => {
     expect(best).toBeGreaterThan(EVA_O2 * 0.5);
   });
 
-  // Expected to fail until: Step 3 follow-up: airlocks on door groups
-  it.skip('an airlock door order replaces a wall, and taking it down restores the wall (SM6 phase 7)', () => {
+  it('an airlock door order makes an airlock door on a wall square, and taking it down leaves open floor (SM6 phase 7)', () => {
     const { ship } = setup();
-    const edge = [...ship.walls].find((e) => ship.airlockAllowed(e));
-    expect(edge).toBeDefined();
-    expect(applyOrder(ship, { mode: 'build', what: 'airlockDoor', key: edge! })).toBe(true);
-    expect(ship.walls.has(edge!)).toBe(false);
-    expect(ship.airlockDoors.has(edge!)).toBe(true);
-    expect(applyOrder(ship, { mode: 'decon', what: 'airlockDoor', key: edge! })).toBe(true);
-    expect(ship.airlockDoors.has(edge!)).toBe(false);
-    expect(ship.walls.has(edge!)).toBe(true);
+    const tri = [...ship.wallTiles].find((t) => {
+      const [i, j] = parseCell(t);
+      return ship.canDoorSquare(`${i},${j}`, true);
+    });
+    expect(tri).toBeDefined();
+    const [i, j] = parseCell(tri!);
+    const sq = `${i},${j}`;
+    expect(applyOrder(ship, { mode: 'build', what: 'airlockDoor', key: sq })).toBe(true);
+    expect(ship.doorAt(sq)?.airlock).toBe(true);
+    expect(applyOrder(ship, { mode: 'decon', what: 'airlockDoor', key: sq })).toBe(true);
+    expect(ship.doorAt(sq)).toBeUndefined();
   });
 });

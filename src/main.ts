@@ -1759,8 +1759,8 @@ function renderInfo(): void {
     <tr><td>${tr('Cable triangles')}</td><td>${ship.cables.size}${ship.brokenCables.size ? ` (${ship.brokenCables.size} ${tr('cut')})` : ''}</td></tr>
     <tr><td>${tr('O2 pipe triangles')}</td><td>${ship.pipes.size}</td></tr>
     <tr><td>${tr('CO2 pipe triangles')}</td><td>${ship.co2Pipes.size}</td></tr>
-    <tr><td>${tr('Wall edges')}</td><td>${ship.walls.size}</td></tr>
-    <tr><td>${tr('Doors')}</td><td>${ship.doors.size}</td></tr>
+    <tr><td>${tr('Wall edges')}</td><td>${ship.outlines().walls.size}</td></tr>
+    <tr><td>${tr('Doors')}</td><td>${ship.outlines().doors.size}</td></tr>
     <tr><td>${tr('Open edges')}</td><td>${ship.openEdges().length}</td></tr>
     <tr><td>${tr('Breaches')}</td><td>${breaches}</td></tr></table>`;
   if (rooms.length > 1 && noDoor.length) html += `<div class="warn">⚠ ${noDoor.length} ${tr('room(s) without a door')}</div>`;
@@ -1922,7 +1922,7 @@ function overlay(): Overlay {
     breaches: sim.breaches.flatMap((sq) => ship.breachEdges(sq)),
     unstable: sim.director.active.flatMap((a) => (a.id === 'reactor' && sim.director.clock < a.until ? [{ anchor: a.anchor, factor: a.factor }] : [])),
     bursts: burstList(),
-    airlockDoors: [...ship.airlockDoors],
+    airlockDoors: [...ship.outlines().airlockDoors],
     worn: ship.machineList().filter((m) => ship.conditionOf(m.anchor) < MAINTAIN_AT).map((m) => m.anchor),
     looks: machineLooks(),
     maintaining: sim.jobs.filter((j) => j.kind === 'maintain').map((j) => j.cell),
@@ -1952,7 +1952,8 @@ function overlay(): Overlay {
   if (stroke) {
     const tg = currentTarget();
     const mode = stroke.remove ? 'remove' : 'add';
-    if (tg?.cells) { ov.brushCells = tg.cells; ov.brushMode = mode; }
+    if (tg?.cells && isWallTool()) { ov.edgePreview = boundaryEdges(tg.cells); ov.edgeMode = stroke.remove ? 'remove' : 'wall'; }
+    else if (tg?.cells) { ov.brushCells = tg.cells; ov.brushMode = mode; }
     else if (tg?.edges) { ov.edgePreview = tg.edges; ov.edgeMode = stroke.remove ? 'remove' : 'wall'; }
     else if (stroke.shape === 'free') { ov.edgePreview = [...stroke.edges]; ov.edgeMode = stroke.remove ? 'remove' : 'wall'; }
     else if (stroke.shape === 'brush') { ov.brushCells = brushCells(mouse, brushSize); ov.brushMode = mode; }
@@ -1973,6 +1974,7 @@ function overlay(): Overlay {
     ov.edgePreview = [nearestEdge(mouse[0], mouse[1])];
   } else if (isCellTool()) {
     if (shape === 'brush') ov.brushCells = brushCells(mouse, brushSize);
+    else if (SHAPES[shape].fixed && isWallTool()) ov.edgePreview = boundaryEdges(shapeTarget(shape, mouse, mouse, opts).cells ?? []);
     else if (SHAPES[shape].fixed) ov.brushCells = shapeTarget(shape, mouse, mouse, opts).cells ?? [];
     else if (SHAPES[shape].lines) ov.brushCells = edgesToCells([nearestEdge(mouse[0], mouse[1])]);
   } else if (isWallTool()) {

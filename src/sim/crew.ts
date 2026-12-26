@@ -291,7 +291,7 @@ export function stepCrew(ship: Ship, sim: CrewWorld, dt: number, closedDoors: Se
   const unsafe = unsafeCells(ship, sim);
   const walk: Walkable = {
     closedDoors, occ: ship.derive().occ, unsafe, gulps, held: heldAirlockDoors(ship, sim), avoid: avoidSet(sim),
-    airlock: ship.airlockDoors, passAirlock: true, onAirlock: (edge) => requestAirlock(ship, sim, edge),
+    airlock: ship.outlines().airlockDoors, passAirlock: true, onAirlock: (edge) => requestAirlock(ship, sim, edge),
   };
   const sick = sickbayCells(ship, sim.powered);
   storageStep(ship, sim, dt);

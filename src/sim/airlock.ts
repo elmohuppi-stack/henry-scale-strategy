@@ -47,7 +47,7 @@ export function freshAirlock(): AirlockState {
 export function airlockRooms(ship: Ship): AirlockRoom[] {
   // Each airlock door belongs to the room of its floor triangle (an outer door has only one side)
   const byRoom = new Map<string, { room: Room; doors: string[] }>();
-  for (const e of ship.airlockDoors) {
+  for (const e of ship.outlines().airlockDoors) {
     for (const t of edgeCells(e)) {
       const room = ship.roomAt(cellKey(...t));
       if (!room) continue;

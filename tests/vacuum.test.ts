@@ -35,7 +35,7 @@ function pair(ship: Ship): [string, string, string] {
     for (const [ni, nj] of squareNeighbors(i, j)) {
       const b = cellKey(ni, nj, 0);
       const edge = edgeKey(i, j, 0, 2);
-      if (ship.floor.has(b) && !ship.walls.has(edge)) return [a, b, edge];
+      if (ship.floor.has(b) && !ship.wallOnEdge(edge)) return [a, b, edge];
     }
   }
   throw new Error('no adjacent pair');

@@ -218,7 +218,7 @@ export function closedDoorSet(doorRooms: [string, string, string][], sim: AirSta
   const rooms = roomsByAnchor(ship);
   const closed = new Set<string>();
   for (const [edge, a, b] of doorRooms) {
-    if (ship.airlockDoors.has(edge)) {
+    if (ship.doorOnEdge(edge)?.airlock) {
       // Airlock doors are shut by their cycle, not by the pressure difference
       if (!sim.airlockOpen?.has(edge)) closed.add(edge);
       continue;

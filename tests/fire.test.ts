@@ -71,7 +71,7 @@ describe('fire (SM6 phase 10)', () => {
     expect(ship.sealedRooms.has(room.anchor)).toBe(true);
     // Every door of the room is closed while it is sealed
     const doorRooms: [string, string, string][] = [];
-    for (const e of ship.doors) {
+    for (const e of ship.outlines().doors) {
       const [p, q] = edgeCells(e);
       const a = ship.roomAt(cellKey(...p))?.anchor, b = ship.roomAt(cellKey(...q))?.anchor;
       if (a && b) doorRooms.push([e, a, b]);
