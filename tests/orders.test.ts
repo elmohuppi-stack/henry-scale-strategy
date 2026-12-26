@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cellKey, EDGE_INDICES, edgeKey, neighbor, parseCell } from '../src/sim/grid';
+import { cellKey } from '../src/sim/grid';
 import { Ship } from '../src/sim/ship';
 import { emptyAir } from '../src/sim/air';
 import { keepAir } from './helpers/air';
@@ -34,27 +34,13 @@ function runCrew(s: Ship, w: CrewWorld, seconds: number): void {
   }
 }
 
-/** The edge between two neighboring triangles. */
-function edgeBetween(a: string, b: string): string {
-  const [i, j, d] = parseCell(a);
-  for (const e of EDGE_INDICES) if (cellKey(...neighbor(i, j, d, e)) === b) return edgeKey(i, j, d, e);
-  throw new Error('not neighbors');
-}
-
 describe('planned construction (M5.5)', () => {
-  // Expected to fail until: Step 4: orders per triangle
-  it.skip('applyOrder builds and takes down floor, and a wall decon takes its door with it', () => {
+  it('applyOrder builds and takes down floor', () => {
     const s = ship([[0, 0]]);
     expect(applyOrder(s, { mode: 'build', what: 'floor', key: K(3, 0, 0) })).toBe(true);
     expect(s.floor.has(K(3, 0, 0))).toBe(true);
     expect(applyOrder(s, { mode: 'decon', what: 'floor', key: K(3, 0, 0) })).toBe(true);
     expect(s.floor.has(K(3, 0, 0))).toBe(false);
-
-    const edge = edgeBetween(K(0, 0, 1), K(0, 0, 2));
-    s.setWall(edge, true);
-    s.setDoor(edge, true);
-    applyOrder(s, { mode: 'decon', what: 'wall', key: edge });
-    expect(s.walls.has(edge) || s.doors.has(edge)).toBe(false);
   });
 
   it('a planned floor triangle is not walkable until it is built', () => {

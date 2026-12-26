@@ -95,7 +95,7 @@ export function buildFloorImage(ship: Ship, ppu: number): FloorImage | null {
   }
   // Wall and hull shadows fall on the floor
   shadeEdges(g, ship.walls, 0.3);
-  shadeEdges(g, ship.hullEdges(), 0.4);
+  shadeEdges(g, [...ship.hull], 0.4);
   return { canvas, x0, y0, ppu };
 }
 

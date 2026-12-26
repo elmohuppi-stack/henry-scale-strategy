@@ -5,9 +5,6 @@ import { createSim, DT, syncSim, type SimState } from '../src/sim/world';
 import { airlockRooms, airlockStep, requestAirlock, spacePump } from '../src/sim/airlock';
 import { seeded } from '../src/sim/rng';
 
-/** The four triangles of square (i, 0). */
-const square = (i: number): string[] => [0, 1, 2, 3].map((d) => cellKey(i, 0, d));
-
 /** The edge between two neighboring triangles of set a and set b. */
 function sharedEdge(a: string[], b: string[]): string {
   for (const k of a) {
@@ -19,33 +16,40 @@ function sharedEdge(a: string[], b: string[]): string {
   throw new Error('squares do not touch');
 }
 
-/** An outer edge of a square (no floor on the other side). */
-function outerEdge(s: Ship, a: string[]): string {
-  for (const k of a) {
-    const [i, j, d] = parseCell(k);
-    for (const e of EDGE_INDICES) {
-      if (!s.floor.has(cellKey(...neighbor(i, j, d, e)))) return edgeKey(i, j, d, e);
-    }
-  }
-  throw new Error('no outer edge');
-}
+/** The four triangles of square (i, j). */
+const sq = (i: number, j = 0): string[] => [0, 1, 2, 3].map((d) => cellKey(i, j, d));
 
-/** Corridor (S0), airlock with two airlock doors and a pressure pump (S1), vacuum room (S2). */
+/**
+ * Corridor (square 0), airlock door (1), airlock room with a pressure pump (2), airlock door (3), vacuum room (4),
+ * all in one row. Walls go round the row. With a door to space, square 3 is a wall and the airlock room gets an
+ * outer door on its top side (2,1), which is a door group with space beyond it.
+ */
 function build(withSpace = false) {
   const s = new Ship();
-  const S0 = square(0), S1 = square(1), S2 = square(2);
+  const S0 = sq(0), D01 = sq(1), S1 = sq(2), D12 = sq(3), S2 = sq(4);
+  // Walls round the row: the rows above and below it, and the two ends
+  for (let i = -1; i <= 5; i++) for (const j of [-1, 1]) for (const k of sq(i, j)) s.setWallTile(k, true);
+  for (const i of [-1, 5]) for (const k of sq(i, 0)) s.setWallTile(k, true);
   for (const k of [...S0, ...S1, ...S2]) s.setFloor(k, true);
-  const e01 = sharedEdge(S0, S1);
-  const e12 = sharedEdge(S1, S2);
-  s.setAirlockDoor(e01, true);
-  // A room with three airlock doors is not an airlock: with a door to space the far side is a wall
-  if (withSpace) s.setWall(e12, true);
-  else s.setAirlockDoor(e12, true);
+  if (withSpace) for (const k of D12) s.setWallTile(k, true);
+  else for (const k of D12) s.setFloor(k, true);
+  for (const k of D01) s.setFloor(k, true);
+  if (!s.setDoorGroup(['1,0'], true)) throw new Error('airlock test: door 1,0');
+  let e12: string | null = null;
+  if (!withSpace) {
+    if (!s.setDoorGroup(['3,0'], true)) throw new Error('airlock test: door 3,0');
+    e12 = sharedEdge(S1, D12);
+  }
+  const e01 = sharedEdge(S1, D01);
   s.placeMachine(S1[1], 'schleuse', 0);
   const pump = [...s.machines].find(([, t]) => t === 'schleuse')![0];
-  const eOut = withSpace ? outerEdge(s, S1) : null;
-  if (eOut) s.setAirlockDoor(eOut, true);
-  return { s, S0, S1, S2, e01, e12, pump, eOut };
+  let eOut: string | null = null;
+  if (withSpace) {
+    for (const k of sq(2, 1)) s.setFloor(k, true);
+    if (!s.setDoorGroup(['2,1'], true)) throw new Error('airlock test: outer door 2,1');
+    eOut = sharedEdge(S1, sq(2, 1));
+  }
+  return { s, S0, S1, S2, e01, e12: e12 as string, pump, eOut };
 }
 
 /** A simulation with no crew, the tanks empty and the rooms at the given O2 pressure (kPa), no CO2. */
@@ -154,7 +158,7 @@ describe('airlock cycle (SM6 phase 7)', () => {
     expect(sim.airlockOpen.size).toBe(0);
   });
 
-  it('a corpse in an airlock goes out through the hull door, which is plated again afterwards', () => {
+  it('a corpse in an airlock goes out through the hull door, which is shut again afterwards', () => {
     const { s, S1, eOut, pump } = build(true);
     if (!eOut) throw new Error('no outer door');
     const sim = simAt(s, (k) => (S1.includes(k) ? 21 : 0));
@@ -163,12 +167,12 @@ describe('airlock cycle (SM6 phase 7)', () => {
     let opened = false;
     for (let n = 0; n < 600; n++) {
       airlockStep(s, sim, DT);
-      if (sim.airlockOpen.has(eOut)) { opened = true; expect(s.hull.has(eOut)).toBe(false); }
+      if (sim.airlockOpen.has(eOut)) opened = true;
       if (opened && sim.airlocks[s.roomAt(S1[0])!.anchor].phase === 'idle') break;
     }
     expect(opened).toBe(true);
     expect(sim.corpses.length).toBe(0);
     expect(sim.stats.jettisoned).toBe(1);
-    expect(s.hull.has(eOut)).toBe(true);
+    expect(sim.airlockOpen.has(eOut)).toBe(false);
   });
 });

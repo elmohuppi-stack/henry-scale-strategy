@@ -3,6 +3,7 @@ import { cellKey } from '../src/sim/grid';
 import { Ship } from '../src/sim/ship';
 import { addJob } from '../src/sim/jobs';
 import { createSim, DT, stepSim } from '../src/sim/world';
+import { wallRing } from './helpers/walls';
 
 const K = (i: number, j: number, d: number) => cellKey(i, j, d);
 
@@ -18,6 +19,7 @@ function lcg(seed: number): () => number {
 function room(): Ship {
   const s = new Ship();
   for (let i = 0; i < 3; i++) for (let d = 0; d < 4; d++) s.setFloor(K(i, 0, d), true);
+  wallRing(s, 3, 1);
   expect(s.placeMachine(K(0, 0, 0), 'koje')).toBe(true);
   return s;
 }

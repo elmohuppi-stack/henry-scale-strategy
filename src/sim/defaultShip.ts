@@ -1,7 +1,7 @@
 // Example ship: rectangular rooms on the square grid.
 // Room polygons use whole-square coordinates (x, y), converted to lattice points (2x, 2y).
 
-import { cellKey, centroid, EDGE_INDICES, edgeCells, edgeKey, edgeWorld, type Lattice, neighbor, parseCell, type Pt, squaresInPolygon } from './grid';
+import { cellKey, centroid, EDGE_INDICES, type EdgeIndex, type Lattice, neighbor, parseCell, squaresInPolygon } from './grid';
 import { machineCells, MACHINES } from './machines';
 import { CO2_NET_TYPES, O2_NET_TYPES } from './air';
 import { Ship } from './ship';
@@ -19,13 +19,13 @@ export const DEFAULT_LAYOUT: Record<string, Lattice[]> = {
   c: poly([[0, 10], [56, 10], [56, 12], [0, 12]]),
   E: poly([[0, 12], [10, 12], [10, 22], [2, 22], [0, 20]]),
   R: poly([[10, 12], [22, 12], [22, 20], [20, 22], [12, 22], [10, 20]]),
-  Y: poly([[22, 12], [28, 12], [28, 20], [22, 20]]),
-  A: poly([[28, 12], [40, 12], [40, 20], [38, 22], [30, 22], [28, 20]]),
+  Y: poly([[22, 12], [30, 12], [30, 24], [22, 24]]),
+  A: poly([[30, 12], [40, 12], [40, 20], [38, 22], [30, 22]]),
   Q: poly([[40, 12], [46, 12], [46, 20], [40, 20]]),
   S: poly([[46, 12], [56, 12], [56, 18], [54, 20], [46, 20]]),
   W: poly([[12, 4], [20, 4], [20, 10], [10, 10], [10, 6]]),
   // The hangar, with the hangar airlock (K) cut out of its outer corner (SM6 phase 11)
-  H: poly([[23, 2], [28, 2], [28, 10], [20, 10], [20, 5], [23, 5]]),
+  H: poly([[23, 0], [28, 0], [28, 10], [20, 10], [20, 5], [23, 5]]),
   K: poly([[20, 2], [23, 2], [23, 5], [20, 5]]),
   F: poly([[28, 4], [38, 4], [40, 6], [40, 10], [28, 10]]),
   M: poly([[40, 4], [46, 4], [46, 8], [44, 10], [40, 10]]),
@@ -57,49 +57,119 @@ const ROOM_MACHINES: [string, string, number][] = [
   ['Y', 'terminal', 1],
 ];
 
-export function createDefaultShip(): Ship {
-  const label = new Map<string, string>();
-  // Rooms are whole squares (overhaul step 5 prerequisite): every triangle of a square carries its room's name
-  for (const [name, poly] of Object.entries(DEFAULT_LAYOUT)) {
-    for (const [i, j] of squaresInPolygon(poly)) {
-      for (let d = 0; d < 4; d++) {
-        const k = cellKey(i, j, d);
-        if (!label.has(k)) label.set(k, name);
-      }
-    }
-  }
-  const ship = new Ship();
-  for (const k of label.keys()) ship.setFloor(k, true);
+const NEAR4: [number, number][] = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+const NEAR8: [number, number][] = [...NEAR4, [1, 1], [1, -1], [-1, 1], [-1, -1]];
 
-  // Walls between different rooms, doors to the corridor
-  const toCorridor = new Map<string, { edge: string; x: number }[]>();
-  for (const [k, name] of label) {
-    const [i, j, d] = parseCell(k);
-    for (const e of EDGE_INDICES) {
-      const other = label.get(cellKey(...neighbor(i, j, d, e)));
-      if (!other || other === name) continue;
-      const edge = edgeKey(i, j, d, e);
-      ship.setWall(edge, true);
-      if (other === 'c') {
-        const [a, b] = edgeWorld(edge);
-        const list = toCorridor.get(name) ?? [];
-        list.push({ edge, x: (a[0] + b[0]) / 2 + (a[1] + b[1]) * 0.001 });
-        toCorridor.set(name, list);
-      }
+/** The four triangles of a square. */
+function squareTris(sq: string): string[] {
+  const [i, j] = sq.split(',').map(Number);
+  return [0, 1, 2, 3].map((d) => cellKey(i, j, d));
+}
+
+/** Centre of a square, for sorting. */
+function sqCentre(sq: string): [number, number] {
+  const [i, j] = sq.split(',').map(Number);
+  return [i + 0.5, j + 0.5];
+}
+
+/**
+ * The example ship on triangle tiles (triangle-tiles §3, step 7). Rooms are whole squares. Walls are wall tiles:
+ * a gap of wall squares between rooms (the lower-ranked room gives up its border squares), and the hull, which is
+ * every empty square next to the floor. Doors are door groups opened in the wall.
+ */
+export function createDefaultShip(): Ship {
+  const roomOf = new Map<string, string>(); // square 'i,j' -> room name
+  for (const [name, poly] of Object.entries(DEFAULT_LAYOUT)) {
+    for (const [i, j] of squaresInPolygon(poly)) if (!roomOf.has(`${i},${j}`)) roomOf.set(`${i},${j}`, name);
+  }
+  // Which room gives up its border squares: the corridor wins every boundary, then the airlock room, then the rest.
+  // One of two rooms of the same rank gives up its border: no floor of one room touches floor of the other through a corner.
+  const rank = (name: string): number => (name === 'c' ? 0 : name === 'K' ? 1 : 2);
+  const removed = new Set<string>();
+  for (const [sq, name] of roomOf) {
+    const [i, j] = sq.split(',').map(Number);
+    for (const [di, dj] of NEAR8) {
+      const n = `${i + di},${j + dj}`;
+      const other = roomOf.get(n);
+      if (other === undefined || other === name) continue;
+      if (rank(name) > rank(other)) removed.add(sq);
+      else if (rank(name) < rank(other)) removed.add(n);
+      else if (name < other) removed.add(n); // same rank: the room whose name comes first keeps its border
+      else removed.add(sq);
     }
   }
-  for (const [name, list] of toCorridor) {
-    list.sort((p, q) => p.x - q.x);
-    const big = [...label.values()].filter((n) => n === name).length > 150;
-    const picks = big ? [Math.floor(list.length * 0.3), Math.floor(list.length * 0.7)] : [list.length >> 1];
-    for (const i of picks) ship.setDoor(list[i].edge, true);
+  const floorSq = new Set([...roomOf.keys()].filter((q) => !removed.has(q)));
+  // The hull: every empty square next to the floor is wall
+  const wallSq = new Set<string>(removed);
+  for (const sq of floorSq) {
+    const [i, j] = sq.split(',').map(Number);
+    for (const [di, dj] of NEAR8) {
+      const n = `${i + di},${j + dj}`;
+      if (!roomOf.has(n)) wallSq.add(n);
+    }
   }
+
+  const ship = new Ship();
+  for (const sq of floorSq) for (const k of squareTris(sq)) ship.setFloor(k, true);
+  for (const sq of wallSq) for (const k of squareTris(sq)) ship.setWallTile(k, true);
+  // Floor triangles by room (door squares and the hull have no room label)
+  const label = new Map<string, string>();
+  for (const sq of floorSq) for (const k of squareTris(sq)) label.set(k, roomOf.get(sq)!);
+
+  // Doors: a wall square of one room, next to the floor of the other room, with floor of its own room behind it
+  const pairs = new Map<string, { s: string; a: string }[]>();
+  for (const sq of removed) {
+    const [i, j] = sq.split(',').map(Number);
+    const name = roomOf.get(sq)!;
+    for (const [di, dj] of NEAR4) {
+      const a = `${i + di},${j + dj}`;
+      if (!floorSq.has(a)) continue;
+      const behind = `${i - di},${j - dj}`;
+      if (!floorSq.has(behind) || roomOf.get(behind) !== name) continue;
+      const key = `${roomOf.get(a)}|${name}`;
+      pairs.set(key, [...(pairs.get(key) ?? []), { s: sq, a }]);
+    }
+  }
+  const doorSquares = new Set<string>(); // squares of doors, and the squares next to them
+  const addDoor = (sq: string, airlock: boolean): void => {
+    for (const k of squareTris(sq)) ship.setFloor(k, true);
+    if (!ship.setDoorGroup([sq], airlock)) throw new Error(`example ship: no door at ${sq}`);
+    doorSquares.add(sq);
+  };
+  let innerDoor = '';
+  for (const [key, list] of pairs) {
+    const [winner, loser] = key.split('|');
+    list.sort((p, q) => { const [px, py] = sqCentre(p.s), [qx, qy] = sqCentre(q.s); return px - qx || py - qy; });
+    const loserSize = [...floorSq].filter((q) => roomOf.get(q) === loser).length;
+    const big = loserSize > 37;
+    const picks = winner === 'c' && big ? [Math.floor(list.length * 0.3), Math.floor(list.length * 0.7)] : [list.length >> 1];
+    for (const idx of new Set(picks)) {
+      const pick = list[idx];
+      if (!pick) continue;
+      // The hangar airlock's inner door (K to H) is an airlock door (SM6 phase 11)
+      const airlockDoor = key === 'K|H';
+      addDoor(pick.s, airlockDoor);
+      if (airlockDoor) innerDoor = pick.s;
+    }
+  }
+  // The outer airlock door: on the hull of K, on its lowest edge
+  const kHull: string[] = [];
+  for (const sq of floorSq) {
+    if (roomOf.get(sq) !== 'K') continue;
+    const [i, j] = sq.split(',').map(Number);
+    for (const [di, dj] of NEAR4) {
+      const n = `${i + di},${j + dj}`;
+      if (!roomOf.has(n)) kHull.push(n);
+    }
+  }
+  kHull.sort((p, q) => { const [px, py] = sqCentre(p), [qx, qy] = sqCentre(q); return py - qy || px - qx; });
+  const outerDoor = kHull[0];
+  for (const k of squareTris(outerDoor)) ship.setWallTile(k, false);
+  addDoor(outerDoor, true);
+  const airlock = { inner: innerDoor, outer: outerDoor };
 
   // Machines: per room, cells sorted by distance from the room center, until the count is reached
-  const airlock = hangarAirlock(ship, label);
-  // Squares touching an airlock door stay free: a machine there would block the way through the door
-  const doorSquares = new Set<string>();
-  for (const e of [airlock.inner, airlock.outer]) for (const c of edgeCells(e)) doorSquares.add(squareKey(cellKey(...c)));
+  // Squares touching a door stay free: a machine there would block the way through the door
   for (const [name, type, count] of ROOM_MACHINES) {
     const cells = [...label].filter(([, n]) => n === name).map(([k]) => k);
     let sx = 0, sy = 0;
@@ -163,23 +233,28 @@ export function createDefaultShip(): Ship {
  */
 /** Every machine with a footprint can be reached, so a later placement cannot wall in an earlier bed. */
 function allReachable(ship: Ship): boolean {
-  for (const m of ship.machineList()) {
-    if (MACHINES[m.type]?.footprint && !machineReachable(ship, m.type, m.anchor)) return false;
+  for (const [anchor, type] of ship.machines) {
+    if (MACHINES[type]?.footprint && !machineReachable(ship, type, anchor)) return false;
   }
   return true;
+}
+
+/** A wall tile stands on the other side of this side of a floor triangle. */
+function wallBetween(ship: Ship, i: number, j: number, d: number, e: EdgeIndex): boolean {
+  return ship.wallTiles.has(cellKey(...neighbor(i, j, d, e)));
 }
 
 /** A machine can be reached: some triangle of its footprint has an open side to a free triangle outside the footprint. */
 function machineReachable(ship: Ship, type: string, anchor: string): boolean {
   const cells = machineCells(type, anchor);
   const own = new Set(cells);
-  const occ = ship.derive().occ;
+  const occ = ship.occupancy();
   for (const c of cells) {
     const [i, j, d] = parseCell(c);
     for (const e of EDGE_INDICES) {
       const n = cellKey(...neighbor(i, j, d, e));
       if (own.has(n) || !ship.floor.has(n) || occ.has(n)) continue;
-      if (ship.walls.has(edgeKey(i, j, d, e))) continue;
+      if (wallBetween(ship, i, j, d, e)) continue;
       return true;
     }
   }
@@ -187,21 +262,27 @@ function machineReachable(ship: Ship, type: string, anchor: string): boolean {
 }
 
 function roomStaysOpen(ship: Ship, label: Map<string, string>, name: string): boolean {
-  const occ = ship.derive().occ;
+  const occ = ship.occupancy();
   const free = new Set<string>();
   for (const [k, n] of label) if (n === name && ship.floor.has(k) && !occ.has(k)) free.add(k);
   if (free.size === 0) return true;
-  const doorCells = [...ship.doors].flatMap((e) => edgeCells(e).map((c) => cellKey(...c)))
-    .filter((k) => label.get(k) === name);
-  const entries = doorCells.filter((k) => free.has(k));
-  if (doorCells.length && entries.length === 0) return false;
+  // The free squares of this room that touch one of its doors
+  const entries = [...free].filter((k) => {
+    const [i, j] = parseCell(k);
+    return NEAR4.some(([di, dj]) => ship.doorGroups.has(`${i + di},${j + dj}`));
+  });
+  const doorsHere = [...ship.doorGroups.keys()].some((sq) => {
+    const [i, j] = sq.split(',').map(Number);
+    return NEAR4.some(([di, dj]) => label.get(cellKey(i + di, j + dj, 0)) === name || label.get(cellKey(i + di, j + dj, 1)) === name || label.get(cellKey(i + di, j + dj, 2)) === name || label.get(cellKey(i + di, j + dj, 3)) === name);
+  });
+  if (doorsHere && entries.length === 0) return false;
   const start = entries[0] ?? free.values().next().value as string;
   const seen = new Set<string>([start]);
   const queue = [start];
   for (let h = 0; h < queue.length; h++) {
     const [i, j, d] = parseCell(queue[h]);
     for (const e of EDGE_INDICES) {
-      if (ship.walls.has(edgeKey(i, j, d, e))) continue;
+      if (wallBetween(ship, i, j, d, e)) continue;
       const n = cellKey(...neighbor(i, j, d, e));
       if (!free.has(n) || seen.has(n)) continue;
       seen.add(n);
@@ -216,56 +297,22 @@ function squareKey(cell: string): string {
   return `${i},${j}`;
 }
 
-/** Midpoint of an edge in world coordinates. */
-function edgeMid(edge: string): Pt {
-  const [a, b] = edgeWorld(edge);
-  return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
-}
-
-/**
- * The hangar airlock (SM6 phase 11): an inner door between the airlock room K and the hangar H, and an outer door on
- * the hull of K. Each is the middle edge of its kind.
- */
-function hangarAirlock(ship: Ship, label: Map<string, string>): { inner: string; outer: string } {
-  const kCells = [...label].filter(([, n]) => n === 'K').map(([k]) => k);
-  const inner: string[] = [];
-  const outer: string[] = [];
-  for (const k of kCells) {
-    const [i, j, d] = parseCell(k);
-    for (const e of EDGE_INDICES) {
-      const edge = edgeKey(i, j, d, e);
-      const other = label.get(cellKey(...neighbor(i, j, d, e)));
-      if (other === 'H') inner.push(edge);
-      else if (!other) outer.push(edge);
-    }
-  }
-  const pick = (list: string[]): string => {
-    const sorted = [...list].sort((p, q) => edgeMid(p)[0] - edgeMid(q)[0] || edgeMid(p)[1] - edgeMid(q)[1]);
-    return sorted[sorted.length >> 1];
-  };
-  const innerEdge = pick(inner);
-  // The outer door goes on the top edge of the airlock (lowest y), where the hull is
-  const top = Math.min(...outer.map((e) => edgeMid(e)[1]));
-  const outerEdge = pick(outer.filter((e) => Math.abs(edgeMid(e)[1] - top) < 1e-6));
-  if (!ship.setAirlockDoor(innerEdge, true) || !ship.setAirlockDoor(outerEdge, true)) throw new Error('hangar airlock: no door');
-  return { inner: innerEdge, outer: outerEdge };
-}
-
 /** Places the hangar suit locker on a hangar square two steps from the inner airlock door (not in front of it). */
-function placeLocker(ship: Ship, label: Map<string, string>, innerEdge: string, doorSquares: Set<string>): void {
-  const p = edgeCells(innerEdge).find((c) => label.get(cellKey(...c)) === 'H')!;
-  const door = cellKey(...p);
-  const near = new Set<string>(doorSquares);
-  const [i, j, d] = parseCell(door);
-  for (const e of EDGE_INDICES) near.add(squareKey(cellKey(...neighbor(i, j, d, e))));
-  const [dx, dy] = centroid(...parseCell(door));
-  const cells = [...label].filter(([, n]) => n === 'H').map(([k]) => k).filter((k) => !near.has(squareKey(k)));
+function placeLocker(ship: Ship, label: Map<string, string>, innerDoor: string, doorSquares: Set<string>): void {
+  const [dx, dy] = squareCentre(innerDoor);
+  const cells = [...label].filter(([, n]) => n === 'H').map(([k]) => k).filter((k) => !doorSquares.has(squareKey(k)));
   cells.sort((a, b) => {
     const [ax, ay] = centroid(...parseCell(a));
     const [bx, by] = centroid(...parseCell(b));
     return Math.hypot(ax - dx, ay - dy) - Math.hypot(bx - dx, by - dy);
   });
   for (const k of cells) if (ship.placeMachine(k, 'anzugspind')) return;
+}
+
+/** Centre of a door square, in world coordinates. */
+function squareCentre(sq: string): [number, number] {
+  const [i, j] = sq.split(',').map(Number);
+  return [i + 0.5, j + 0.5];
 }
 
 /** Places an emergency vent on the square of a room nearest its center that stands against the outer hull. */
@@ -292,13 +339,10 @@ function placeNearCenter(ship: Ship, label: Map<string, string>, name: string, t
   for (const { k } of sorted) if (!nextToDoor(ship, k) && ship.placeMachine(k, type)) break;
 }
 
-/** True when a square has an edge with a door: a machine there would block the way through the door for cables and pipes. */
+/** True when a square is next to a door square: a machine there would block the way through the door for cables and pipes. */
 function nextToDoor(ship: Ship, cell: string): boolean {
   const [i, j] = parseCell(cell);
-  for (let d = 0; d < 4; d++) {
-    for (const e of EDGE_INDICES) if (ship.doors.has(edgeKey(i, j, d, e))) return true;
-  }
-  return false;
+  return NEAR4.some(([di, dj]) => ship.doorGroups.has(`${i + di},${j + dj}`)) || ship.doorGroups.has(`${i},${j}`);
 }
 
 /**
@@ -310,7 +354,7 @@ const MAX_BYPASS = 14;
 function addPowerRings(ship: Ship, reactorAnchor: string): number {
   let laid = 0;
   const skipped = new Set<string>();
-  const occ = ship.derive().occ; // machine footprints only: cables do not change it
+  const occ = ship.occupancy(); // machine footprints only: cables do not change it
   for (let round = 0; round < 60; round++) {
     const machineCellsAll = new Set<string>();
     for (const [a, t] of ship.machines) for (const k of machineCells(t, a)) machineCellsAll.add(k);
@@ -376,7 +420,7 @@ function addPowerRings(ship: Ship, reactorAnchor: string): number {
       const [i, j, d] = parseCell(k);
       for (const e of EDGE_INDICES) {
         const n = cellKey(...neighbor(i, j, d, e));
-        if (free(n) && !prev.has(n) && !ship.walls.has(edgeKey(i, j, d, e))) { prev.set(n, null); q.push(n); }
+        if (free(n) && !prev.has(n) && !wallBetween(ship, i, j, d, e)) { prev.set(n, null); q.push(n); }
       }
     }
     let goal: string | null = null;
@@ -388,7 +432,7 @@ function addPowerRings(ship: Ship, reactorAnchor: string): number {
       if (isFar.has(c)) { goal = c; break; }
       const [i, j, d] = parseCell(c);
       for (const e of EDGE_INDICES) {
-        if (ship.walls.has(edgeKey(i, j, d, e))) continue;
+        if (wallBetween(ship, i, j, d, e)) continue;
         const n = cellKey(...neighbor(i, j, d, e));
         if (prev.has(n) || !free(n)) continue;
         prev.set(n, c); depth.set(n, depth.get(c)! + 1); q.push(n);
@@ -416,7 +460,7 @@ function conducts(layer: Layer, type: string): boolean {
  * cables shares no cable with it.
  */
 function routeLayer(ship: Ship, layer: Layer, startAnchor: string, avoid: Set<string>): void {
-  const occ = ship.derive().occ;
+  const occ = ship.occupancy();
   const net = new Set<string>(machineCells(ship.machines.get(startAnchor)!, startAnchor));
   const pending = new Map<string, string[]>();
   for (const [a, t] of ship.machines) {
@@ -450,7 +494,7 @@ function routeLayer(ship: Ship, layer: Layer, startAnchor: string, avoid: Set<st
       const k = queue[h];
       const [i, j, d] = parseCell(k);
       for (const e of EDGE_INDICES) {
-        if (ship.walls.has(edgeKey(i, j, d, e))) continue;
+        if (wallBetween(ship, i, j, d, e)) continue;
         const n = cellKey(...neighbor(i, j, d, e));
         if (dist.has(n) || !free(n)) continue;
         dist.set(n, dist.get(k)! + 1);

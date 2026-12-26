@@ -10,7 +10,7 @@ import {
   AIRLOCK_PUMP_TIMEOUT_S, AIRLOCK_SPACE_KPA, TANK_CAPACITY,
 } from './constants';
 import { levelOf, type AirState, type Gas } from './air';
-import { cellKey, edgeCells } from './grid';
+import { cellKey, edgeCells, neighbor } from './grid';
 import { writeLog } from './log';
 import type { Room, Ship } from './ship';
 import type { SimState } from './world';
@@ -67,13 +67,27 @@ export function airlockRooms(ship: Ship): AirlockRoom[] {
   return out;
 }
 
-/** The room on the far side of a door, or null when the door opens to space (it is on the hull). */
+/**
+ * The room on the far side of a door, or null when the door opens to space (it is on the hull).
+ * A door edge may face a door group: then the far side is found by walking through the door squares along
+ * their line (as the room pairing does), so the room beyond the door group is the one returned.
+ */
 export function beyond(ship: Ship, room: Room, edge: string): Room | null {
-  for (const t of edgeCells(edge)) {
-    const k = cellKey(...t);
-    if (ship.floor.has(k) && !room.cells.includes(k)) return ship.roomAt(k) ?? null;
+  const [a, b] = edgeCells(edge);
+  const outside = room.cells.includes(cellKey(...a)) ? b : a;
+  const ko = cellKey(...outside);
+  if (!ship.floor.has(ko) || room.cells.includes(ko)) return null;
+  const [oi, oj, dOut] = outside;
+  if (!ship.doorGroups.has(`${oi},${oj}`)) return ship.roomAt(ko) ?? null;
+  // Through the door group: step away from the room, square by square, while the squares are door squares
+  const away = (dOut + 2) % 4;
+  let cur: [number, number] = [oi, oj];
+  for (;;) {
+    const [ni, nj, dn] = neighbor(cur[0], cur[1], away, 2);
+    if (ship.doorGroups.has(`${ni},${nj}`)) { cur = [ni, nj]; continue; }
+    const far = cellKey(ni, nj, dn);
+    return ship.floor.has(far) ? ship.roomAt(far) ?? null : null;
   }
-  return null;
 }
 
 /** The airlock room that a pressure pump would jettison into: one with a door to space. Null if none. */
@@ -248,7 +262,6 @@ export function airlockStep(ship: Ship, sim: SimState, dt: number): void {
       const toSpace = targetKpa(ship, sim, ar, st.side) === 0 && beyond(ship, ar.room, edge) === null;
       if (toSpace) {
         // The hull door is open: the room is open to space through it (the leak of SM6 phase 2)
-        ship.setPlate(edge, false);
         // Removed in place: the corpse list is shared with the saved roster
         for (let i = sim.corpses.length - 1; i >= 0; i--) {
           const k = sim.corpses[i];
@@ -269,18 +282,10 @@ export function airlockStep(ship: Ship, sim: SimState, dt: number): void {
     if (st.phase === 'closing' && st.side) {
       st.timer += dt;
       if (st.timer >= AIRLOCK_CLOSE_S) {
-        const edge = sideEdge(ar, st.side);
-        if (beyond(ship, ar.room, edge) === null) ship.setPlate(edge, true);
         st.phase = 'idle';
         st.side = null;
         st.timer = 0;
       }
-    }
-
-    // Hull doors that are shut are plated (a save may have left one open)
-    for (const e of ar.doors) {
-      const busy = st.side !== null && (st.phase === 'open' || st.phase === 'closing') && sideEdge(ar, st.side) === e;
-      if (!busy && beyond(ship, ar.room, e) === null) ship.setPlate(e, true);
     }
 
     // Safety check: never two doors of one airlock open at once. Close both if it ever happens.

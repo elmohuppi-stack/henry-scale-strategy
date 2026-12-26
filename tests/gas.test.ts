@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cellKey, EDGE_INDICES, edgeKey, neighbor, parseCell } from '../src/sim/grid';
+import { cellKey } from '../src/sim/grid';
 import { Ship } from '../src/sim/ship';
 import { breachRandom, createSim, DT, stepSim, syncSim, type SimState } from '../src/sim/world';
 import { emptyAir, levelOf, syncGas } from '../src/sim/air';
@@ -33,24 +33,14 @@ function patch(cols = 60, rows = 3): Ship {
 
 /** Power for everything on the strip: a reactor and its cooling loop. */
 function power(s: Ship): void {
-  expect(s.placeMachine(K(10, 1, 0), 'reaktor')).toBe(true);
-  expect(s.placeMachine(K(14, 1, 0), 'kuehler')).toBe(true);
+  expect(s.placeMachine(K(9, 1, 0), 'reaktor')).toBe(true);
+  expect(s.placeMachine(K(13, 1, 0), 'kuehler')).toBe(true);
 }
 
-/** Walls off every edge between column `col - 1` and column `col`, with one door at `doorRow`. */
+/** Walls off column `col` (whole squares, rows 0 to 2), with one door square at `doorRow` (triangle-tiles §3.5). */
 function wallColumn(s: Ship, col: number, doorRow: number): void {
-  let first = true;
-  for (const k of [...s.floor]) {
-    const [i, j, d] = parseCell(k);
-    if (i !== col - 1) continue;
-    for (const e of EDGE_INDICES) {
-      const n = cellKey(...neighbor(i, j, d, e));
-      if (!s.floor.has(n) || parseCell(n)[0] !== col) continue;
-      const ek = edgeKey(i, j, d, e);
-      s.setWall(ek, true);
-      if (first && j === doorRow) { s.setDoor(ek, true); first = false; }
-    }
-  }
+  for (let j = 0; j < 3; j++) for (let d = 0; d < 4; d++) s.setWallTile(K(col, j, d), true);
+  expect(s.placeDoor(`${col},${doorRow}`, false)).toBe(true);
 }
 
 function run(s: Ship, sim: SimState, steps: number) {

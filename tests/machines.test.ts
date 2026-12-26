@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cellKey, edgeKey, EDGE_INDICES, neighbor, parseCell } from '../src/sim/grid';
+import { cellKey, parseCell } from '../src/sim/grid';
 import { MACHINES, machineCells } from '../src/sim/machines';
 import { createDefaultShip } from './helpers/exampleShip';
 import { Ship } from '../src/sim/ship';
@@ -31,21 +31,13 @@ describe('Machines', () => {
     expect(s.machineProblem(cellKey(100, 100, 0), 'koje')).toMatch(/floor/);
   });
 
-  it('blocks walls and doors between triangles of one machine', () => {
+  it('blocks doors on a square with a machine in it', () => {
     const s = block();
     s.placeMachine(A, 'koje');
-    const cells = new Set(machineCells('koje', A));
-    let found: string | null = null;
-    for (const k of cells) {
-      const [i, j, d] = parseCell(k);
-      for (const e of EDGE_INDICES) {
-        if (cells.has(cellKey(...neighbor(i, j, d, e)))) { found = edgeKey(i, j, d, e); break; }
-      }
-      if (found) break;
-    }
-    expect(found).not.toBeNull();
-    expect(s.setWall(found!, true)).toBe(false);
-    expect(s.setDoor(found!, true)).toBe(false);
+    const [i, j] = parseCell([...machineCells('koje', A)][0]);
+    const sq = `${i},${j}`;
+    expect(s.canDoorSquare(sq, false)).toBe(false);
+    expect(s.canDoorSquare(sq, true)).toBe(false);
   });
 
   it('determines the room type from the machine', () => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cellKey, cellsInPolygon, edgeKey, straightLine } from '../src/sim/grid';
+import { cellKey, cellsInPolygon, straightLine } from '../src/sim/grid';
 import { createDefaultShip } from './helpers/exampleShip';
 import { Ship } from '../src/sim/ship';
 
@@ -11,40 +11,20 @@ function block(): Ship {
 }
 
 describe('Ship', () => {
-  it('detects the hull automatically', () => {
+  it('a lone floor triangle is open to space: its outer sides leak', () => {
     const s = new Ship();
     s.setFloor(cellKey(0, 0, 0), true);
-    expect(s.hullEdges()).toHaveLength(3);
-    s.setFloor(cellKey(0, 0, 1), true);
-    expect(s.hullEdges()).toHaveLength(4);
-    expect(s.edgeKind(edgeKey(0, 0, 0, 1))).toBe('open');
-  });
-
-  // Expected to fail until: Not yet: diagonal doors as door groups (plan §3.5)
-  it.skip('allows walls and doors only on interior square sides', () => {
-    const s = new Ship();
-    s.setFloor(cellKey(0, 0, 0), true);
-    expect(s.setWall(edgeKey(0, 0, 0, 2), true)).toBe(false);
-    s.setFloor(cellKey(0, -1, 2), true);
-    expect(s.setWall(edgeKey(0, 0, 0, 2), true)).toBe(true);
-    expect(s.setDoor(edgeKey(0, 0, 0, 2), true)).toBe(true);
-    expect(s.walls.size).toBe(0);
-    expect(s.edgeKind(edgeKey(0, 0, 0, 2))).toBe('door');
-    // Diagonal walls and doors inside a square (through the sub-tiles) are allowed
-    s.setFloor(cellKey(0, 0, 1), true);
-    expect(s.setWall(edgeKey(0, 0, 0, 1), true)).toBe(true);
-    expect(s.setDoor(edgeKey(0, 0, 0, 1), true)).toBe(true);
-    expect(s.edgeKind(edgeKey(0, 0, 0, 1))).toBe('door');
+    expect(s.leakPointList().length).toBeGreaterThan(0);
+    expect(s.openEdges().length).toBeGreaterThan(0);
   });
 
   it('splits rooms with walls and doors', () => {
     const s = block();
     expect(s.rooms()).toHaveLength(1);
-    // Vertical wall along x = 3: the right side of squares (2, 0) and (2, 1)
-    const cut = [edgeKey(2, 0, 1, 2), edgeKey(2, 1, 1, 2)];
-    for (const e of cut) s.setWall(e, true);
+    // A wall column along x = 2 (squares (2, 0) and (2, 1)), with one door square
+    for (const j of [0, 1]) for (let d = 0; d < 4; d++) s.setWallTile(cellKey(2, j, d), true);
     expect(s.rooms()).toHaveLength(2);
-    s.setDoor(cut[0], true);
+    expect(s.placeDoor('2,0', false)).toBe(true);
     expect(s.rooms()).toHaveLength(2);
     expect(s.rooms().every((r) => r.doors.length === 1)).toBe(true);
   });
@@ -52,10 +32,9 @@ describe('Ship', () => {
   it('wall tiles stay when the floor next to them is removed', () => {
     const s = new Ship();
     s.setFloor(cellKey(0, 0, 1), true);
-    s.setFloor(cellKey(1, 0, 3), true);
-    s.setWall(edgeKey(0, 0, 1, 2), true);
+    s.setWallTile(cellKey(1, 0, 3), true);
     const before = s.wallTiles.size;
-    s.setFloor(cellKey(1, 0, 3), false);
+    s.setFloor(cellKey(0, 0, 1), false);
     expect(s.wallTiles.size).toBe(before);
   });
 

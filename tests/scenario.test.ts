@@ -8,7 +8,7 @@ import { freshDirector } from '../src/sim/events';
 import { freshScenario, GOAL_DAYS, loadScenario } from '../src/sim/scenario';
 import { Ship } from '../src/sim/ship';
 import { airlockRooms } from '../src/sim/airlock';
-import { cellKey, EDGE_INDICES, edgeCells, edgeKey, parseCell } from '../src/sim/grid';
+import { cellKey } from '../src/sim/grid';
 import { machineCells } from '../src/sim/machines';
 
 /** A new survive (or build) game on the example ship, with the crew on `seed`. */
@@ -96,10 +96,7 @@ describe('example ship with the full kit (SM6 phase 11)', () => {
     const vent = [...ship.machines].find(([, t]) => t === 'notventil');
     expect(vent).toBeDefined();
     // Its footprint stands against the outer hull (the placement rule); its own cell is occupied by itself
-    const touchesHull = machineCells('notventil', vent![0]).some((k) => {
-      const [i, j, d] = parseCell(k);
-      return EDGE_INDICES.some((e) => ship.edgeKind(edgeKey(i, j, d, e)) === 'hull');
-    });
+    const touchesHull = machineCells('notventil', vent![0]).some((k) => ship.touchesHull(k));
     expect(touchesHull).toBe(true);
     expect(ship.roomAt(vent![0])?.type).toBe('Laboratory');
   });
@@ -107,16 +104,32 @@ describe('example ship with the full kit (SM6 phase 11)', () => {
   it('every room has a door, and every room can be reached from the corridor through doors', () => {
     const ship = createDefaultShip();
     const rooms = ship.rooms();
-    expect(rooms.every((r) => r.doors.length > 0)).toBe(true);
-    // Room graph: two rooms are neighbours when a door (a door or an airlock door) lies between them
+    // Every room touches a door group (a door or an airlock door)
     const roomOfDoorSide = (k: string) => ship.roomAt(k)?.anchor;
+    const doorRooms = new Set<string>();
+    for (const g of ship.doorGroups.values()) {
+      for (const sq of g.squares) {
+        const [i, j] = sq.split(',').map(Number);
+        for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          const r = roomOfDoorSide(cellKey(i + di, j + dj, 0));
+          if (r) doorRooms.add(r);
+        }
+      }
+    }
+    expect(rooms.every((r) => doorRooms.has(r.anchor))).toBe(true);
+    // Room graph: a door group joins every room that touches one of its squares
     const graph = new Map<string, Set<string>>();
     for (const r of rooms) graph.set(r.anchor, new Set());
-    for (const e of [...ship.doors, ...ship.airlockDoors]) {
-      const [p, q] = edgeCells(e);
-      const a = roomOfDoorSide(cellKey(...p));
-      const b = roomOfDoorSide(cellKey(...q));
-      if (a && b && a !== b) { graph.get(a)!.add(b); graph.get(b)!.add(a); }
+    for (const g of ship.doorGroups.values()) {
+      const touching = new Set<string>();
+      for (const sq of g.squares) {
+        const [i, j] = sq.split(',').map(Number);
+        for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          const r = roomOfDoorSide(cellKey(i + di, j + dj, 0));
+          if (r) touching.add(r);
+        }
+      }
+      for (const a of touching) for (const b of touching) if (a !== b) graph.get(a)!.add(b);
     }
     const start = ship.roomAt([...ship.floor][0]!)!.anchor;
     const seen = new Set([start]);

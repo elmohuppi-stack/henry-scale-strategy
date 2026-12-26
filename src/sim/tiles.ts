@@ -14,7 +14,8 @@ export interface TileLayout {
 }
 
 /** Rooms and leak points of a layout. A triangle is floor, wall, or space (in neither set). */
-export function tileLayout(floor: ReadonlySet<string>, walls: ReadonlySet<string>): TileLayout {
+/** The rooms only: connected floor triangles, not through walls. Cheaper than tileLayout (no leak points). */
+export function roomsOnly(floor: ReadonlySet<string>, walls: ReadonlySet<string>): { rooms: string[][]; roomOf: Map<string, number> } {
   const rooms: string[][] = [];
   const roomOf = new Map<string, number>();
   for (const start of [...floor].sort()) {
@@ -34,6 +35,11 @@ export function tileLayout(floor: ReadonlySet<string>, walls: ReadonlySet<string
     }
     rooms.push(room.sort());
   }
+  return { rooms, roomOf };
+}
+
+export function tileLayout(floor: ReadonlySet<string>, walls: ReadonlySet<string>): TileLayout {
+  const { rooms, roomOf } = roomsOnly(floor, walls);
   const leaks = new Map<string, number>();
   for (const [point, tri] of leakPoints((k) => floor.has(k), (k) => walls.has(k), floor)) {
     leaks.set(point, roomOf.get(tri)!);

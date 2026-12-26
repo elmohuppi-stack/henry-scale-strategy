@@ -215,7 +215,7 @@ export class Renderer {
     const px = 1 / s; // one screen pixel width in world units
 
     // 2. Hull shadow outside the hull
-    const hullEdges = ship.platedEdges();
+    const hullEdges = [...ship.hull];
     const hullChains = chainEdges(hullEdges);
     this.strokeChains(hullChains, '#05070a', 0.9, 0.5);
 
@@ -997,10 +997,10 @@ export class Renderer {
           ctx.moveTo(p[0][0], p[0][1]);
           for (let n = 1; n < p.length; n++) ctx.lineTo(p[n][0], p[n][1]);
           ctx.closePath();
-        } else if (o.what === 'door' || o.what === 'hull') {
-          const [a, b] = edgeWorld(o.key);
-          ctx.moveTo(a[0], a[1]);
-          ctx.lineTo(b[0], b[1]);
+        } else if (o.what === 'door') {
+          // A door order is a square: outline it
+          const [i, j] = o.key.split(',').map(Number);
+          ctx.rect(i, j, 1, 1);
         } else if (o.what === 'cable' || o.what === 'pipe' || o.what === 'co2pipe') {
           const [x, y] = centroid(...parseCell(o.key));
           ctx.moveTo(x + 0.12, y);

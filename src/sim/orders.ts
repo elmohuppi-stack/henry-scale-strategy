@@ -4,21 +4,21 @@
 // Triangle tiles (step 4): floor and wall orders are per triangle, each a quarter of the old square work. A stand
 // is a walkable square (all four triangles floor) whose 3 × 3 neighbourhood holds the target.
 
-import { cellKey, EDGE_INDICES, edgeCells, neighbor, parseCell, squareAnchor, subTiles } from './grid';
+import { cellKey, EDGE_INDICES, neighbor, parseCell, squareAnchor, subTiles } from './grid';
 import type { Ship } from './ship';
 
-export type OrderWhat = 'floor' | 'wall' | 'door' | 'cable' | 'pipe' | 'co2pipe' | 'machine' | 'hull' | 'airlockDoor';
+export type OrderWhat = 'floor' | 'wall' | 'door' | 'cable' | 'pipe' | 'co2pipe' | 'machine' | 'airlockDoor';
 /** build = make it, decon = take it down */
 export type OrderMode = 'build' | 'decon';
 /** key: a square's anchor for floor, a triangle for cable and pipe; an edge for wall and door; the anchor triangle for a machine */
 export interface Order { mode: OrderMode; what: OrderWhat; key: string }
 
 /** Work in real seconds at construction level 0 */
-export const ORDER_WORK_S: Record<OrderWhat, number> = { floor: 0.25, wall: 0.25, door: 2, cable: 1, pipe: 1, co2pipe: 1, machine: 3, hull: 2, airlockDoor: 2 };
+export const ORDER_WORK_S: Record<OrderWhat, number> = { floor: 0.25, wall: 0.25, door: 2, cable: 1, pipe: 1, co2pipe: 1, machine: 3, airlockDoor: 2 };
 /** Extra work per outer edge that a floor order plates (or unplates) (SM6 phase 2) */
 export const HULL_WORK_S = 1;
-export const ORDER_NAMES: Record<OrderWhat, string> = { floor: 'floor', wall: 'wall', door: 'door', cable: 'cable', pipe: 'O2 pipe', co2pipe: 'CO2 pipe', machine: 'machine', hull: 'hull plating', airlockDoor: 'airlock door' };
-export const ORDER_WHATS: OrderWhat[] = ['floor', 'wall', 'door', 'cable', 'pipe', 'co2pipe', 'machine', 'hull', 'airlockDoor'];
+export const ORDER_NAMES: Record<OrderWhat, string> = { floor: 'floor', wall: 'wall', door: 'door', cable: 'cable', pipe: 'O2 pipe', co2pipe: 'CO2 pipe', machine: 'machine', airlockDoor: 'airlock door' };
+export const ORDER_WHATS: OrderWhat[] = ['floor', 'wall', 'door', 'cable', 'pipe', 'co2pipe', 'machine', 'airlockDoor'];
 const ORDER_MODES: OrderMode[] = ['build', 'decon'];
 
 /** The key an order is stored under: a floor or wall order is its triangle, the others their edge, cell or anchor. */
@@ -35,13 +35,12 @@ export function isBuilt(ship: Ship, o: Order): boolean {
   switch (o.what) {
     case 'floor': return ship.floor.has(o.key);
     case 'wall': return ship.wallTiles.has(o.key);
-    case 'door': return ship.doors.has(o.key);
+    case 'door': return ship.doorAt(o.key) !== undefined;
     case 'cable': return ship.cables.has(o.key);
     case 'pipe': return ship.pipes.has(o.key);
     case 'co2pipe': return ship.co2Pipes.has(o.key);
     case 'machine': return ship.machines.has(o.key);
-    case 'hull': return ship.hull.has(o.key);
-    case 'airlockDoor': return ship.airlockDoors.has(o.key);
+    case 'airlockDoor': return ship.doorAt(o.key)?.airlock === true;
   }
 }
 
@@ -72,12 +71,12 @@ function standOf(ship: Ship, o: Order): string | null {
     }
     return null;
   }
-  if (o.what === 'door' || o.what === 'hull' || o.what === 'airlockDoor') {
-    const [a, b] = edgeCells(o.key);
-    const ka = cellKey(...a);
-    const kb = cellKey(...b);
-    if (ship.floor.has(ka)) return ka;
-    if (ship.floor.has(kb)) return kb;
+  if (o.what === 'door' || o.what === 'airlockDoor') {
+    // A door is worked from a walkable square next to its square (a door square is itself walkable, so it counts)
+    const [i, j] = o.key.split(',').map(Number);
+    for (const [di, dj] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      if (ship.hasSquare(i + di, j + dj)) return cellKey(i + di, j + dj, 0);
+    }
     return null;
   }
   const [i, j] = parseCell(o.key);
@@ -96,13 +95,13 @@ export function orderProblem(ship: Ship, o: Order): string | null {
   const built = isBuilt(ship, o);
   if (o.mode === 'build' && built) return `The ${ORDER_NAMES[o.what]} is already there.`;
   if (o.mode === 'decon' && !built) return `There is no ${ORDER_NAMES[o.what]} to take down.`;
-  if (o.mode === 'build' && o.what === 'hull' && ship.edgeKind(o.key) !== 'hull') return 'Plating goes on the outer hull only.';
   if (o.mode === 'build' && (o.what === 'floor' || o.what === 'wall')) {
     const [i, j] = parseCell(o.key);
     const occ = ship.derive().occ;
     if (subTiles(i, j).some((k) => occ.has(cellKey(...k)))) return 'Clear the square first.';
   }
-  if (o.mode === 'build' && o.what === 'airlockDoor' && !ship.airlockAllowed(o.key)) return 'An airlock door needs an interior edge or a plated hull edge, with no machine on it.';
+  if (o.mode === 'build' && o.what === 'airlockDoor' && !ship.canDoorSquare(o.key, true)) return 'An airlock door needs a room on one side and open space or a room on the other, with no machine in its square.';
+  if (o.mode === 'build' && o.what === 'door' && !ship.canDoorSquare(o.key, false)) return 'A door needs a room on each side of its square, with no machine in it.';
   // Cables and pipes need floor, built or planned. Walls and doors wait for a built side (see orderStand).
   if (o.mode === 'build' && (o.what === 'cable' || o.what === 'pipe' || o.what === 'co2pipe')) {
     const floorHere = ship.floor.has(o.key) || floorPlanned(ship, o.key);
@@ -117,13 +116,12 @@ export function applyOrder(ship: Ship, o: Order): boolean {
   switch (o.what) {
     case 'floor': return ship.setFloor(o.key, on);
     case 'wall': return ship.setWallTile(o.key, on);
-    case 'door': return ship.setDoor(o.key, on);
+    case 'door': return on ? ship.placeDoor(o.key, false) : ship.removeDoor(o.key);
     case 'cable': return ship.setCable(o.key, on);
     case 'pipe': return ship.setPipe(o.key, on);
     case 'co2pipe': return ship.setCo2Pipe(o.key, on);
     case 'machine': return on ? false : ship.removeMachineAt(o.key); // machines are built from the build queue
-    case 'hull': return ship.setPlate(o.key, on);
-    case 'airlockDoor': return ship.setAirlockDoor(o.key, on);
+    case 'airlockDoor': return on ? ship.placeDoor(o.key, true) : ship.removeDoor(o.key);
   }
 }
 

@@ -60,7 +60,7 @@ describe('ship log in the simulation', () => {
     const ship = createDefaultShip();
     const sim = createSim(ship, seeded(4));
     sim.crew.length = 0;
-    const edge = ship.hullEdges()[0];
+    const edge = ship.breachCandidates()[0];
     sim.breaches = [edge];
     stepSim(ship, sim, DT);
     const opened = sim.log.filter((e) => e.title === 'Hull breach');
@@ -76,7 +76,7 @@ describe('ship log in the simulation', () => {
     const ship = createDefaultShip();
     const sim = createSim(ship, seeded(5));
     sim.crew.length = 0;
-    sim.breaches = [ship.hullEdges()[0]];
+    sim.breaches = [ship.breachCandidates()[0]];
     stepSim(ship, sim, DT);
     const before = JSON.stringify(sim.log);
     const loaded = Ship.fromJSON(JSON.parse(JSON.stringify(ship.toJSON())));

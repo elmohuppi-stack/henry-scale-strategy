@@ -52,21 +52,19 @@ import { trSim } from './ui/simText';
 import './style.css';
 
 type ToolId =
-  | 'select' | 'floor' | 'floor-remove' | 'wall' | 'wall-remove' | 'door' | 'door-remove' | 'hull' | 'hull-remove'
+  | 'select' | 'floor' | 'floor-remove' | 'wall' | 'wall-remove' | 'door' | 'door-remove'
   | 'machine' | 'machine-remove' | 'cable' | 'pipe' | 'co2pipe' | 'cut' | 'repair' | 'grab' | 'airlock' | 'cancel';
 interface Tool { id: ToolId; name: string; color: string; hint: string }
 
 const TOOLS: Tool[] = [
   { id: 'select', name: 'Select', color: '#4fd1ff', hint: 'Click a room to show its data.' },
-  { id: 'floor', name: 'Place floor', color: '#5fe08a', hint: 'Paint floor with the shape below. Shift removes. The crew plates the hull as it builds.' },
+  { id: 'floor', name: 'Place floor', color: '#5fe08a', hint: 'Paint floor with the shape below. Shift removes. The crew builds it.' },
   { id: 'floor-remove', name: 'Remove floor', color: '#ff5d5d', hint: 'Removes floor with the shape below, together with walls, doors, machines, cables and pipes on it.' },
   { id: 'wall', name: 'Draw wall', color: '#a0dcff', hint: 'Walls on edges between two floor cells. Lines or outlines of the shape below. Shift removes.' },
   { id: 'wall-remove', name: 'Remove wall', color: '#ff8a6d', hint: 'Removes walls and doors on the edges of the shape below.' },
   { id: 'door', name: 'Place door', color: '#e0b13a', hint: 'Click an interior edge to place a door (replaces the wall).' },
   { id: 'door-remove', name: 'Remove door', color: '#ff8a6d', hint: 'Click a door to remove it. An open edge remains.' },
   { id: 'airlock', name: 'Place airlock door', color: '#f0a04b', hint: 'Click an interior edge or a plated hull edge to make an airlock door. Click again to remove it. An airlock needs two airlock doors and a pressure pump in its room.' },
-  { id: 'hull', name: 'Plate hull', color: '#a8b1ba', hint: 'Plate open edges of the outer hull. The crew does the work.' },
-  { id: 'hull-remove', name: 'Remove hull plating', color: '#ff5d5d', hint: 'Open edges of the outer hull to space. The room behind them loses its air.' },
   { id: 'machine', name: 'Place machine', color: '#ffb86b', hint: 'Click to queue the machine selected below: the crew builds it. Green = fits, red = not possible.' },
   { id: 'machine-remove', name: 'Remove machine', color: '#ff8a6d', hint: 'Click to remove the machine under the pointer (or a planned build on that square).' },
   { id: 'cable', name: 'Lay cable', color: '#ffd24d', hint: 'Cables carry power. A cut cable carries nothing. Shift removes.' },
@@ -79,7 +77,7 @@ const TOOLS: Tool[] = [
 ];
 /** Tools that paint triangles (floor, cables, pipes, cut, repair) and tools that paint walls */
 const CELL_TOOLS: ToolId[] = ['floor', 'floor-remove', 'cable', 'pipe', 'co2pipe', 'cut', 'repair'];
-const WALL_TOOLS: ToolId[] = ['wall', 'wall-remove', 'hull', 'hull-remove'];
+const WALL_TOOLS: ToolId[] = ['wall', 'wall-remove'];
 const VIEWS: { id: ViewMode; name: string }[] = [
   { id: 'normal', name: 'Normal' },
   { id: 'energie', name: 'Power' },
@@ -353,19 +351,6 @@ function applyCells(t: ToolId, cells: string[], remove: boolean): void {
     }
   }
 }
-/** Plating on outer edges (SM6 phase 2). Edges that cannot take the change (not outer, already so) are skipped. */
-function applyHull(edges: string[], remove: boolean): void {
-  let openRoom: string | null = null;
-  for (const e of edges) {
-    if (!remove) { construct('build', 'hull', e); continue; }
-    if (ship.edgeKind(e) !== 'hull' || !ship.hull.has(e)) continue;
-    const [p, q] = edgeCells(e);
-    const room = ship.roomAt(cellKey(...(ship.floor.has(cellKey(...p)) ? p : q)));
-    if (room && ((sim.o2[room.anchor] ?? 0) + (sim.co2[room.anchor] ?? 0)) / room.cells.length > VACUUM_KPA) openRoom ??= room.type;
-    construct('decon', 'hull', e);
-  }
-  if (openRoom) flashMsg(tr('Removing plating opens the {room} to space.', { room: tr(openRoom) }));
-}
 /**
  * The triangles a wall on this edge takes: the whole square on the side without a door (the full-square rule of
  * triangle-tiles, until the wall tool paints per triangle in step 6).
@@ -409,15 +394,14 @@ function diagonalDoorAt(p: Pt): boolean {
 function applyWalls(edges: string[], remove: boolean): void {
   for (const e of edges) {
     if (!remove) { for (const k of wallTrianglesOf(e)) construct('build', 'wall', k); continue; }
-    construct('decon', 'door', e); // a door goes with its wall
+    for (const s of ship.doorSquaresOn(e)) construct('decon', 'door', s); // a door goes with its wall
     for (const k of wallTrianglesOf(e)) construct('decon', 'wall', k);
   }
 }
 /** Lines and areas: walls use the edges (or the outline of an area), other tools use the triangles. */
 function applyTarget(t: ToolId, target: ShapeTarget, remove: boolean): void {
   const edges = target.edges ?? boundaryEdges(target.cells ?? []);
-  if (t === 'hull' || t === 'hull-remove') applyHull(edges, remove);
-  else if (WALL_TOOLS.includes(t)) applyWalls(edges, remove);
+  if (WALL_TOOLS.includes(t)) applyWalls(edges, remove);
   else applyCells(t, target.cells ?? edgesToCells(target.edges ?? []), remove);
 }
 function paintAt(p: Pt, remove: boolean): void {
@@ -838,12 +822,13 @@ canvas.addEventListener('pointerdown', (e) => {
   if (tool === 'airlock') {
     // An airlock door is a crew order (SM6 phase 7); with no crew left it is made at once by construct
     const edge = nearestEdge(p[0], p[1]);
-    const on = !ship.airlockDoors.has(edge);
-    if (on && !ship.airlockAllowed(edge)) flashMsg('An airlock door needs an interior edge or a plated hull edge, with no machine on it.');
+    const made = ship.doorSquaresOn(edge).find((s) => ship.doorAt(s)?.airlock);
+    const sq = made ?? ship.doorSquareFor(edge, true);
+    if (!sq) flashMsg('An airlock door needs a room on one side and open space or a room on the other, with no machine in its square.');
     else {
       const before = ship.toJSON();
       const rev = ship.revision;
-      construct(on ? 'build' : 'decon', 'airlockDoor', edge);
+      construct(made ? 'decon' : 'build', 'airlockDoor', sq);
       if (ship.revision !== rev) commit(before);
     }
     dirty = true;
@@ -877,7 +862,7 @@ canvas.addEventListener('pointerdown', (e) => {
     const sq = nearestBreach(p);
     if (sq) { queueBreachRepair(sq); return; }
   }
-  const remove = tool === 'floor-remove' || tool === 'wall-remove' || tool === 'hull-remove' || tool === 'repair' || e.shiftKey;
+  const remove = tool === 'floor-remove' || tool === 'wall-remove' || tool === 'repair' || e.shiftKey;
   stroke = {
     tool,
     shape: isShapeTool() ? shape : null,
@@ -890,8 +875,16 @@ canvas.addEventListener('pointerdown', (e) => {
     edges: new Set(),
   };
   if (tool === 'cancel') cancelPlansAt(p);
-  else if (tool === 'door') { if (!diagonalDoorAt(p)) construct('build', 'door', nearestEdge(p[0], p[1])); }
-  else if (tool === 'door-remove') construct('decon', 'door', nearestEdge(p[0], p[1]));
+  else if (tool === 'door') {
+    if (!diagonalDoorAt(p)) {
+      const sq = ship.doorSquareFor(nearestEdge(p[0], p[1]), false);
+      if (sq) construct('build', 'door', sq);
+      else flashMsg('A door needs a room on each side of its square, with no machine in it.');
+    }
+  } else if (tool === 'door-remove') {
+    const [sq] = ship.doorSquaresOn(nearestEdge(p[0], p[1]));
+    if (sq) construct('decon', 'door', sq);
+  }
   else if (isCellTool() && shape === 'brush') paintAt(p, remove);
   else if (isWallTool() && shape === 'free') stroke.edges.add(nearestEdge(p[0], p[1]));
   dirty = true;
@@ -921,12 +914,8 @@ function endPointer(): void {
   const st = stroke;
   stroke = null;
   if (st.shape === 'free') {
-    // A hull tool drawn as a line plates or strips hull edges, not walls (SM6 phase 2)
-    if (st.tool === 'hull' || st.tool === 'hull-remove') applyHull([...st.edges], st.remove);
-    else {
-      const dg = isWallTool() ? diagonalDragStrip(st.start, st.cur) : null;
-      if (dg) applyDiagonalWalls(dg, st.remove); else applyWalls([...st.edges], st.remove);
-    }
+    const dg = isWallTool() ? diagonalDragStrip(st.start, st.cur) : null;
+    if (dg) applyDiagonalWalls(dg, st.remove); else applyWalls([...st.edges], st.remove);
   } else if (st.shape && st.shape !== 'brush') {
     let target = shapeTarget(st.shape, st.start, st.cur, opts);
     // A single click on a line places one edge
@@ -1112,7 +1101,7 @@ function toggleHelp(): void { $('help').hidden = !$('help').hidden; }
 
 renderKeySettings();
 const TOOL_GROUPS: [string, ToolId[]][] = [
-  ['Structure', ['floor', 'floor-remove', 'wall', 'wall-remove', 'door', 'door-remove', 'airlock', 'hull', 'hull-remove']],
+  ['Structure', ['floor', 'floor-remove', 'wall', 'wall-remove', 'door', 'door-remove', 'airlock']],
   ['Machines', ['machine', 'machine-remove']],
   ['Networks', ['cable', 'pipe', 'co2pipe']],
   ['Tools', ['select', 'repair', 'grab', 'cut']],
@@ -1772,7 +1761,7 @@ function renderInfo(): void {
     <tr><td>${tr('CO2 pipe triangles')}</td><td>${ship.co2Pipes.size}</td></tr>
     <tr><td>${tr('Wall edges')}</td><td>${ship.walls.size}</td></tr>
     <tr><td>${tr('Doors')}</td><td>${ship.doors.size}</td></tr>
-    <tr><td>${tr('Hull edges')}</td><td>${ship.platedEdges().length} ${tr('plated')}, ${ship.openEdges().length} ${tr('open')}</td></tr>
+    <tr><td>${tr('Open edges')}</td><td>${ship.openEdges().length}</td></tr>
     <tr><td>${tr('Breaches')}</td><td>${breaches}</td></tr></table>`;
   if (rooms.length > 1 && noDoor.length) html += `<div class="warn">⚠ ${noDoor.length} ${tr('room(s) without a door')}</div>`;
   else if (rooms.length) html += `<div class="ok">✓ ${tr('All rooms reachable through doors')}</div>`;
