@@ -119,6 +119,8 @@ export interface SimState {
   airlocks: Record<string, AirlockState>;
   /** Airlock doors open now (SM6 phase 7); not saved */
   airlockOpen: Set<string>;
+  /** Door edges closed at the last air step (not saved: for drawing the doors open or shut) */
+  closedEdges?: string[];
   /** Electrolysers running now, by anchor (SM6 phase 8); not saved */
   electroOn: Record<string, boolean>;
   /** Electrolysers that the tanks and water ask to run, by anchor (SM6 phase 8); not saved */
@@ -608,6 +610,7 @@ export function stepSim(ship: Ship, sim: SimState, dt = DT): Report {
   stepWear(ship, powered, dt);
   directorStep(ship, sim, dt);
   const closedDoors = air.closedDoors;
+  sim.closedEdges = air.closedEdges;
   // Algae tanks: their water and biomass follow how fully they ran (CO2 available in their room)
   for (const f of air.algae.values()) {
     sim.biomass += (ALGAE_BIOMASS_PER_DAY * dt * f) / DAY_SECONDS;

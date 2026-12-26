@@ -1935,6 +1935,7 @@ function overlay(): Overlay {
     fire: sim.fire,
     scorch: sim.scorch,
     sealedDoors: ship.rooms().filter((r) => ship.sealedRooms.has(r.anchor)).flatMap((r) => r.doors),
+    closedDoors: sim.closedEdges ?? [],
     ventOpen: [...ship.ventOpen],
     orders: [...ship.orders.values()],
     ghosts: ghostList(),

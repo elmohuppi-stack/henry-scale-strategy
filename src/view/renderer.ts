@@ -116,6 +116,8 @@ export interface Overlay {
   fire: Record<string, number>;
   scorch: Record<string, number>;
   sealedDoors: string[];
+  /** Door edges that are closed (the rest are open) */
+  closedDoors: string[];
   ventOpen: string[];
   /** Planned construction (M5.5): dashed outlines until the crew has done them */
   orders: Order[];
@@ -369,7 +371,8 @@ export class Renderer {
     }
     this.strokeChains(chainEdges(ship.outlines().walls), '#1d2126', 0.22, 0.2);
     this.strokeChains(chainEdges(ship.outlines().walls), '#737c85', 0.13, 0);
-    for (const d of ship.outlines().doors) this.door(d, '#e0b13a');
+    const shut = new Set(ov.closedDoors);
+    for (const d of ship.outlines().doors) this.door(d, '#e0b13a', !shut.has(d));
     // Sealed doors: a red bar across each door, drawn over the door itself (SM6 phase 10 / 12 fix: step 6b was under the doors)
     if (ov.sealedDoors.length) this.strokeEdges(ov.sealedDoors, '#ff7b7b', px * 2.4);
     this.strokeChains(hullChains, '#14181d', 0.36 + px * 2, 0);
@@ -1122,21 +1125,41 @@ export class Renderer {
     ctx.stroke();
   }
 
-  private door(edge: string, color: string): void {
+  /**
+   * A door across its square side. Shut: the leaf fills the gap. Open: the leaf is slid back to both ends and a dashed
+   * walkway crosses the gap, along the way crew pass through it.
+   */
+  private door(edge: string, color: string, open: boolean): void {
     const { ctx } = this;
     const [a, b] = edgeWorld(edge);
     const mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2, dx = b[0] - a[0], dy = b[1] - a[1];
-    const seg = (f: number, col: string, w: number) => {
+    const seg = (f0: number, f1: number, col: string, w: number) => {
       ctx.beginPath();
-      ctx.moveTo(mx - dx * f, my - dy * f);
-      ctx.lineTo(mx + dx * f, my + dy * f);
+      ctx.moveTo(mx + dx * f0, my + dy * f0);
+      ctx.lineTo(mx + dx * f1, my + dy * f1);
       ctx.strokeStyle = col;
       ctx.lineWidth = w;
       ctx.stroke();
     };
-    seg(0.5, '#1d2126', 0.26);
-    seg(0.38, color, 0.15);
-    seg(0.04, '#1d2126', 0.17);
+    if (!open) {
+      seg(-0.5, 0.5, '#1d2126', 0.26);
+      seg(-0.38, 0.38, color, 0.15);
+      seg(-0.04, 0.04, '#1d2126', 0.17);
+      return;
+    }
+    seg(-0.5, -0.34, '#1d2126', 0.26);
+    seg(0.34, 0.5, '#1d2126', 0.26);
+    seg(-0.38, -0.34, color, 0.15);
+    seg(0.34, 0.38, color, 0.15);
+    // The walkway: the passage through the gap, perpendicular to the wall
+    ctx.beginPath();
+    ctx.setLineDash([0.08, 0.08]);
+    ctx.moveTo(mx - dy * 0.5, my + dx * 0.5);
+    ctx.lineTo(mx + dy * 0.5, my - dx * 0.5);
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 0.05;
+    ctx.stroke();
+    ctx.setLineDash([]);
   }
 
   private outlineRoom(room: Room, color: string, width: number): void {

@@ -236,6 +236,8 @@ export function closedDoorSet(doorRooms: [string, string, string][], sim: AirSta
 
 export interface AirStep {
   closedDoors: number;
+  /** The door edges that are closed this step (pressure or sealed), for drawing */
+  closedEdges: string[];
   /** Algae tanks: the share of their full rate that they ran at this step (0–1), by anchor */
   algae: Map<string, number>;
   avgO2: number;
@@ -383,6 +385,7 @@ export function stepAir(
   }
   return {
     closedDoors: closed.size,
+    closedEdges: [...closed],
     exposed: [...exposure.keys()],
     vacuum,
     algae,
