@@ -10,7 +10,7 @@
 //  - Room type = type of the most common machine in the room ("Empty" if there is none).
 //  - Cables (power) and pipes (oxygen) lie on floor triangles.
 
-import { cellEdges, cellKey, edgeCells, edgeKey, neighbor, parseCell, squareAnchor, EDGE_INDICES } from './grid';
+import { cellEdges, cellKey, edgeCells, edgeKey, isCenter, neighbor, parseCell, parseEdge, squareAnchor, squareKey, subTiles, EDGE_INDICES } from './grid';
 import { MACHINES, machineCells, type MachineState } from './machines';
 import { migrateConditions, newMember, type CrewRoster, type CrewMember, type Corpse } from './crew';
 import type { LogEntry } from './log';
@@ -18,17 +18,14 @@ import type { Job } from './jobs';
 import { type Order, orderId, readOrder } from './orders';
 
 import { loadScenario } from './scenario';
-import { EVA_SET, equip, ITEMS, type Item } from './items';
-import { EVA_O2, DAY_SECONDS, O2_PER_PERSON_DAY } from './constants';
+import type { Item } from './items';
 
 export const SHIP_FORMAT = 'raumschiff-dreieck';
 /** Version 7 adds the crew and corpses. Version 8 adds jobs, contamination, crew skills, genes and traits. Version 9 adds planned construction (orders). Version 10 adds the CO2 pipes. Version 11 adds the log. Version 12 adds the hull plating. Version 13 adds machine condition and culture. Version 14 adds injury causes. */
-export const SHIP_VERSION = 21;
-/**
- * Older saves that still load. Version 5 had vents: each one becomes an oxygen outlet on load.
- * Versions 4 to 6 have no crew: a new crew is spawned on the bunks.
- */
-const LOADABLE_VERSIONS = [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21];
+/** Version 22: squares. Floors, rooms and machines are on whole squares; walls and doors only on square sides. Older saves are refused. */
+export const SHIP_VERSION = 22;
+/** Only the current version loads: triangle-based saves (21 and older) are refused. */
+const LOADABLE_VERSIONS = [SHIP_VERSION];
 
 /** Machine in the save format: [anchor, type, facing 0–7, state] */
 export type MachineRecord = [string, string, number, MachineState];
@@ -175,6 +172,12 @@ export class Ship {
     return this.floor.has(cellKey(...a)) && this.floor.has(cellKey(...b));
   }
 
+  /** A square side (both ends are corners). Half-diagonals run from a corner to a centre (overhaul step 2). */
+  isSideEdge(edge: string): boolean {
+    const [p, q] = parseEdge(edge);
+    return !isCenter(p) && !isCenter(q);
+  }
+
   /** Plates (on) or unplates (off) one outer edge. Only outer edges can be plated. */
   setPlate(edge: string, on: boolean): boolean {
     if (on) {
@@ -252,6 +255,22 @@ export class Ship {
     return true;
   }
 
+  /** Whether the square (i, j) is floor: all four of its triangles are. */
+  hasSquare(i: number, j: number): boolean {
+    for (let d = 0; d < 4; d++) if (!this.floor.has(cellKey(i, j, d))) return false;
+    return true;
+  }
+
+  /**
+   * Adds or removes a whole square (its four triangles together), the unit of the square grid (overhaul step 1).
+   * Removing it removes its machine, cables, pipes and walls as setFloor does per triangle.
+   */
+  setSquare(i: number, j: number, on: boolean): boolean {
+    let changed = false;
+    for (const k of subTiles(i, j)) if (this.setFloor(cellKey(...k), on)) changed = true;
+    return changed;
+  }
+
   /** Plating follows the floor: an edge is plated when floor lies on exactly one side of it (new outer edges are plated, edges that became interior lose it). */
   private updateHull(cell: string): void {
     const [i, j, d] = parseCell(cell);
@@ -261,10 +280,10 @@ export class Ship {
     }
   }
 
-  /** Whether an airlock door may be made on this edge: an interior edge with no machine on it, or a plated outer edge (SM6 phase 7). */
+  /** Whether an airlock door may be made on this edge: an interior square side with no machine on it, or a plated outer edge (SM6 phase 7). */
   airlockAllowed(edge: string): boolean {
     if (this.airlockDoors.has(edge)) return false;
-    if (this.isInterior(edge)) return !this.sharesMachine(edge);
+    if (this.isInterior(edge)) return this.isSideEdge(edge) && !this.sharesMachine(edge);
     return this.edgeKind(edge) === 'hull' && this.hull.has(edge);
   }
 
@@ -306,7 +325,7 @@ export class Ship {
 
   setWall(edge: string, on: boolean): boolean {
     if (on) {
-      if (!this.isInterior(edge) || this.walls.has(edge) || this.sharesMachine(edge)) return false;
+      if (!this.isInterior(edge) || !this.isSideEdge(edge) || this.walls.has(edge) || this.sharesMachine(edge)) return false;
       this.walls.add(edge);
       this.doors.delete(edge);
       this.airlockDoors.delete(edge);
@@ -317,7 +336,7 @@ export class Ship {
 
   setDoor(edge: string, on: boolean): boolean {
     if (on) {
-      if (!this.isInterior(edge) || this.doors.has(edge) || this.sharesMachine(edge)) return false;
+      if (!this.isInterior(edge) || !this.isSideEdge(edge) || this.doors.has(edge) || this.sharesMachine(edge)) return false;
       this.doors.add(edge);
       this.walls.delete(edge);
       this.airlockDoors.delete(edge);
@@ -448,25 +467,34 @@ export class Ship {
   private computeAll(): Derived {
     const byCell = new Map<string, number>();
     const rooms: Room[] = [];
+    // Rooms are sets of connected squares (step 2 of the square-grid overhaul). A square's four triangles
+    // always share one room; walls and doors sit on the square sides, so the flood fill crosses only sides.
     for (const start of [...this.floor].sort()) {
       if (byCell.has(start)) continue;
       const id = rooms.length;
       const cells: string[] = [];
       const doors = new Set<string>();
-      const stack = [start];
-      byCell.set(start, id);
+      const [si, sj] = parseCell(start);
+      const stack: [number, number][] = [[si, sj]];
+      const seenSq = new Set<string>([squareKey(si, sj)]);
       while (stack.length) {
-        const k = stack.pop()!;
-        cells.push(k);
-        const [i, j, d] = parseCell(k);
-        for (const e of EDGE_INDICES) {
-          const n = cellKey(...neighbor(i, j, d, e));
+        const [i, j] = stack.pop()!;
+        for (const sub of subTiles(i, j)) {
+          if (!this.floor.has(cellKey(...sub))) continue;
+          const k = cellKey(...sub);
+          byCell.set(k, id);
+          cells.push(k);
+        }
+        for (const d of [0, 1, 2, 3]) {
+          if (!this.floor.has(cellKey(i, j, d))) continue;
+          const ek = edgeKey(i, j, d, 2);
+          const [ni, nj, nd] = neighbor(i, j, d, 2);
+          const n = cellKey(ni, nj, nd);
           if (!this.floor.has(n)) continue;
-          const ek = edgeKey(i, j, d, e);
           if (this.doors.has(ek) || this.airlockDoors.has(ek)) { doors.add(ek); continue; }
-          if (this.walls.has(ek) || byCell.has(n)) continue;
-          byCell.set(n, id);
-          stack.push(n);
+          if (this.walls.has(ek) || seenSq.has(squareKey(ni, nj))) continue;
+          seenSq.add(squareKey(ni, nj));
+          stack.push([ni, nj]);
         }
       }
       rooms.push({ id, cells, doors: [...doors], anchor: start, machines: [], type: 'Empty', open: [] });
@@ -570,15 +598,10 @@ export class Ship {
     }
     const ship = new Ship();
     for (const k of d.floor ?? []) ship.floor.add(String(k));
-    // Version 12 stores the plating. Older saves load fully plated (every outer edge).
-    if ((version as number) >= 12) {
-      for (const k of d.hull ?? []) if (ship.edgeKind(String(k)) === 'hull') ship.hull.add(String(k));
-    } else {
-      for (const e of ship.hullEdges()) ship.hull.add(e);
-    }
-    for (const k of d.walls ?? []) if (ship.isInterior(String(k))) ship.walls.add(String(k));
-    for (const k of d.doors ?? []) if (ship.isInterior(String(k))) ship.doors.add(String(k));
-    for (const k of d.airlockDoors ?? []) if (ship.isInterior(String(k)) || ship.hull.has(String(k))) ship.airlockDoors.add(String(k));
+    for (const k of d.hull ?? []) if (ship.edgeKind(String(k)) === 'hull') ship.hull.add(String(k));
+    for (const k of d.walls ?? []) if (ship.isInterior(String(k)) && ship.isSideEdge(String(k))) ship.walls.add(String(k));
+    for (const k of d.doors ?? []) if (ship.isInterior(String(k)) && ship.isSideEdge(String(k))) ship.doors.add(String(k));
+    for (const k of d.airlockDoors ?? []) if ((ship.isInterior(String(k)) && ship.isSideEdge(String(k))) || ship.hull.has(String(k))) ship.airlockDoors.add(String(k));
     for (const k of d.sealedRooms ?? []) ship.sealedRooms.add(String(k));
     for (const k of d.ventOpen ?? []) ship.ventOpen.add(String(k));
     for (const [a, v] of d.electroTarget ?? []) ship.electroTarget.set(String(a), Number(v));
@@ -599,48 +622,18 @@ export class Ship {
     for (const k of d.cables ?? []) if (ship.floor.has(String(k))) ship.cables.add(String(k));
     for (const k of d.pipes ?? []) if (ship.floor.has(String(k))) ship.pipes.add(String(k));
     for (const k of d.co2Pipes ?? []) if (ship.floor.has(String(k))) ship.co2Pipes.add(String(k));
-    // Version 5 vents become oxygen outlets (where the outlet fits)
-    for (const k of d.vents ?? []) if (ship.floor.has(String(k))) ship.placeMachine(String(k), 'o2auslass');
     for (const k of d.brokenCables ?? []) if (ship.cables.has(String(k))) ship.brokenCables.add(String(k));
     for (const v of d.orders ?? []) {
       const o = readOrder(v);
       if (o) ship.orders.set(orderId(o), o);
     }
     if (Array.isArray(d.crew)) {
-      // Members from older saves get the defaults of newMember for the fields they lack
-      // Version 21: equipment. Older saves had one suit per crew member and per locker: each suit becomes the four EVA pieces.
+      // Members get the defaults of newMember for the fields they lack
       const items: Record<number, Item> = {};
       const storage: Record<string, number[]> = {};
-      if ((version as number) >= 21) {
-        for (const [k, v] of Object.entries(d.items ?? {})) items[Number(k)] = v as Item;
-        for (const [k, v] of Object.entries(d.storage ?? {})) storage[k] = Array.isArray(v) ? v.map(Number) : [];
-      }
-      let uidNext = 1;
-      const newPiece = (def: string, air?: number): number => {
-        const uid = uidNext++;
-        items[uid] = { uid, def, condition: 1, ...(air !== undefined ? { air } : {}) };
-        return uid;
-      };
-      const newSet = (airFrac: number): number[] => EVA_SET.map((def) => newPiece(def, def === 'eva_torso' ? airFrac * EVA_O2 : undefined));
-      if ((version as number) < 21) {
-        // The air of a v20 suit was in units of the old full suit (O2 per person for 90 sim s)
-        const oldFull = (O2_PER_PERSON_DAY * 90) / DAY_SECONDS;
-        const frac = (air: number): number => Math.max(0, Math.min(1, air / oldFull));
-        for (const [a, list] of Object.entries(d.lockers ?? {})) storage[a] = (Array.isArray(list) ? list : []).flatMap((air) => newSet(frac(Number(air))));
-      }
-      const crew = d.crew.map((c) => {
-        const { suit, ...rest } = c as typeof c & { suit?: { air: number } | null };
-        const m = { ...newMember(c.id, c.name, c.cell, c.bunk), ...rest, conditions: migrateConditions(c.conditions) };
-        if ((version as number) < 21) {
-          m.equipment = {};
-          if (suit) {
-            const oldFull = (O2_PER_PERSON_DAY * 90) / DAY_SECONDS;
-            const pieces = newSet(Math.max(0, Math.min(1, suit.air / oldFull)));
-            EVA_SET.forEach((def, i) => equip(m.equipment, ITEMS[def], pieces[i]));
-          }
-        }
-        return m;
-      });
+      for (const [k, v] of Object.entries(d.items ?? {})) items[Number(k)] = v as Item;
+      for (const [k, v] of Object.entries(d.storage ?? {})) storage[k] = Array.isArray(v) ? v.map(Number) : [];
+      const crew = d.crew.map((c) => ({ ...newMember(c.id, c.name, c.cell, c.bunk), ...c, conditions: migrateConditions(c.conditions) }));
       ship.crewState = {
         crew,
         items,

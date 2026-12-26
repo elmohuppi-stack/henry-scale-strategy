@@ -6,7 +6,7 @@
 //  - floor, cable, pipe, cut, repair: triangles are used directly; edges use both triangles beside them
 //  - walls: edges are used directly; areas use their outline (boundary edges)
 
-import { cellKey, centroid, edgeCells, edgeKey, edgeKeyOf, EDGE_INDICES, nearestLattice, neighbor, parseCell, parseEdge, pointToCell, straightLine, type Lattice, type Pt } from './grid';
+import { cellKey, edgeCells, edgeKey, edgeKeyOf, EDGE_INDICES, nearestLattice, neighbor, parseCell, parseEdge, pointToCell, straightLine, type Lattice, type Pt } from './grid';
 
 export type ShapeKind =
   | 'brush' | 'free'
@@ -62,18 +62,20 @@ export interface ShapeOpts {
 
 export const DEFAULT_OPTS: ShapeOpts = { radius: 1, width: 6, height: 4, spacing: 3, gap: 2, arcDeg: 180, horizontalFirst: true };
 
-/** Triangles of a brush stroke at point p. */
+/** The four triangles of square (i, j). */
+export function squareTriangles(i: number, j: number): string[] {
+  return [0, 1, 2, 3].map((k) => cellKey(i, j, k));
+}
+
+/** Triangles of a brush stroke at point p. Mini is one triangle; Regular and Large paint whole squares. */
 export function brushCells(p: Pt, size: BrushSize): string[] {
   const [i, j, d] = pointToCell(p[0], p[1]);
   if (size === 'mini') return [cellKey(i, j, d)];
-  if (size === 'regular') return [0, 1, 2, 3].map((k) => cellKey(i, j, k));
+  if (size === 'regular') return squareTriangles(i, j);
   const out: string[] = [];
   for (let jj = j - 2; jj <= j + 2; jj++) {
     for (let ii = i - 2; ii <= i + 2; ii++) {
-      for (let k = 0; k < 4; k++) {
-        const [x, y] = centroid(ii, jj, k);
-        if (Math.hypot(x - p[0], y - p[1]) <= 1) out.push(cellKey(ii, jj, k));
-      }
+      if (Math.hypot(ii + 0.5 - p[0], jj + 0.5 - p[1]) <= 1.5) out.push(...squareTriangles(ii, jj));
     }
   }
   return out;
@@ -106,7 +108,7 @@ function onGrid(x: number, y: number, x0: number, y0: number, s: number): boolea
   return Math.floor(x - x0) % s === 0 || Math.floor(y - y0) % s === 0;
 }
 
-/** Triangles inside an area shape. Triangles are tested by their centroid. */
+/** Triangles inside an area shape. Whole squares: each square is tested by its centre and all four triangles are taken. */
 export function areaCells(kind: ShapeKind, a: Pt, b: Pt, o: ShapeOpts): string[] {
   const [x0, y0, x1, y1] = areaBox(kind, a, b, o);
   const R = Math.hypot(b[0] - a[0], b[1] - a[1]);
@@ -117,28 +119,26 @@ export function areaCells(kind: ShapeKind, a: Pt, b: Pt, o: ShapeOpts): string[]
   const out: string[] = [];
   for (let j = Math.floor(y0) - 1; j <= Math.ceil(y1); j++) {
     for (let i = Math.floor(x0) - 1; i <= Math.ceil(x1); i++) {
-      for (let d = 0; d < 4; d++) {
-        const [x, y] = centroid(i, j, d);
-        if (x < x0 || x > x1 || y < y0 || y > y1) continue;
-        let ok: boolean;
-        switch (kind) {
-          case 'rounded': ok = inRounded(x, y, x0, y0, x1, y1, r); break;
-          case 'grid': ok = onGrid(x, y, x0, y0, s); break;
-          case 'invgrid': ok = !onGrid(x, y, x0, y0, s); break;
-          case 'checker': ok = (Math.floor((x - x0) / s) + Math.floor((y - y0) / s)) % 2 === 0; break;
-          case 'circle': ok = Math.hypot(x - a[0], y - a[1]) <= R; break;
-          case 'ellfix': ok = ((x - a[0]) / (o.width / 2)) ** 2 + ((y - a[1]) / (o.height / 2)) ** 2 <= 1; break;
-          case 'arc': {
-            const dist = Math.hypot(x - a[0], y - a[1]);
-            let rel = Math.atan2(y - a[1], x - a[0]) - th0;
-            rel = ((rel % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
-            ok = Math.abs(dist - R) <= 0.5 && rel <= arcSpan + 1e-9;
-            break;
-          }
-          default: ok = true; // rect, rectfix
+      const x = i + 0.5, y = j + 0.5;
+      if (x < x0 || x > x1 || y < y0 || y > y1) continue;
+      let ok: boolean;
+      switch (kind) {
+        case 'rounded': ok = inRounded(x, y, x0, y0, x1, y1, r); break;
+        case 'grid': ok = onGrid(x, y, x0, y0, s); break;
+        case 'invgrid': ok = !onGrid(x, y, x0, y0, s); break;
+        case 'checker': ok = (Math.floor((x - x0) / s) + Math.floor((y - y0) / s)) % 2 === 0; break;
+        case 'circle': ok = Math.hypot(x - a[0], y - a[1]) <= R; break;
+        case 'ellfix': ok = ((x - a[0]) / (o.width / 2)) ** 2 + ((y - a[1]) / (o.height / 2)) ** 2 <= 1; break;
+        case 'arc': {
+          const dist = Math.hypot(x - a[0], y - a[1]);
+          let rel = Math.atan2(y - a[1], x - a[0]) - th0;
+          rel = ((rel % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
+          ok = Math.abs(dist - R) <= 0.5 && rel <= arcSpan + 1e-9;
+          break;
         }
-        if (ok) out.push(cellKey(i, j, d));
+        default: ok = true; // rect, rectfix
       }
+      if (ok) out.push(...squareTriangles(i, j));
     }
   }
   return out;
@@ -197,10 +197,10 @@ export function shapeTarget(kind: ShapeKind, a: Pt, b: Pt, o: ShapeOpts): ShapeT
   return SHAPES[kind].lines ? { edges: lineEdges(kind, a, b, o) } : { cells: areaCells(kind, a, b, o) };
 }
 
-/** Both triangles beside each edge. */
+/** Whole squares beside each edge: every triangle of the squares that touch the edge (same rule as area shapes). */
 export function edgesToCells(edges: Iterable<string>): string[] {
   const out = new Set<string>();
-  for (const e of edges) for (const [i, j, d] of edgeCells(e)) out.add(cellKey(i, j, d));
+  for (const e of edges) for (const [i, j] of edgeCells(e)) for (const k of squareTriangles(i, j)) out.add(k);
   return [...out];
 }
 

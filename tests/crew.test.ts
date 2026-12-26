@@ -140,7 +140,7 @@ describe('crew (M5a)', () => {
     sim.crew[1].body.brain.missing = true;
     stepSim(ship, sim, DT);
     const data = JSON.parse(JSON.stringify(ship.toJSON()));
-    expect(data.version).toBe(21);
+    expect(data.version).toBe(22);
     const loaded = Ship.fromJSON(data);
     const sim2 = createSim(loaded, lcg(22));
     expect(sim2.crew.map((c) => c.name)).toEqual(sim.crew.map((c) => c.name));
@@ -148,15 +148,10 @@ describe('crew (M5a)', () => {
     expect(sim2.corpses.length).toBe(1);
   });
 
-  it('a save from before version 7 gets a new crew on its bunks', () => {
+  it('a save from before version 22 (triangle grid) is refused', () => {
     const ship = room(4, 1, [[0, 0], [2, 0]]);
     const data = JSON.parse(JSON.stringify(ship.toJSON()));
-    delete data.crew;
-    delete data.corpses;
-    data.version = 6;
-    const loaded = Ship.fromJSON(data);
-    const sim = createSim(loaded, lcg(23));
-    expect(sim.crew.length).toBe(2);
-    expect(sim.corpses.length).toBe(0);
+    data.version = 21;
+    expect(() => Ship.fromJSON(data)).toThrow();
   });
 });

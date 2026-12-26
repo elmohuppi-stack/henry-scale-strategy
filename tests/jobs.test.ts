@@ -196,12 +196,13 @@ describe('corpses, burial and the sarcophagus (M5b)', () => {
 describe('contamination, fever and the sickbay (M5c)', () => {
   it('done-when: a corpse left in a room gives a crew member fever, and the sickbay cures it', () => {
     // One room: a bunk, two med beds (so the room is a sickbay), and a corpse that has aged one day (stage 1)
-    const ship = room(4, 1, [[0, 0]]);
+    // Beds are 1 × 2 squares: the bunk covers squares 0 and 1, the two med beds squares 2–3 and 4–5
+    const ship = room(6, 1, [[0, 0]]);
     expect(ship.placeMachine(K(2, 0, 0), 'med', 0)).toBe(true);
-    expect(ship.placeMachine(K(3, 0, 0), 'med', 0)).toBe(true);
+    expect(ship.placeMachine(K(4, 0, 0), 'med', 0)).toBe(true);
     const corpses: Corpse[] = [{ id: 1, name: 'Ada', cell: K(1, 0, 0), age: DAY_SECONDS }];
     const crew = [newMember(2, 'Bruno', K(0, 0, 0), K(0, 0, 0))];
-    const powered = new Set([K(2, 0, 0), K(3, 0, 0)]);
+    const powered = new Set([K(2, 0, 0), K(4, 0, 0)]);
     const world = worldOf(ship, crew, { corpses, powered: [...powered] });
     const pairs = pairsOf(ship);
     const sick = sickbayCells(ship, powered);

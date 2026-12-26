@@ -9,7 +9,20 @@ import { MACHINES } from './machines';
 import { writeLog, roomName } from './log';
 import { OUTER_PARTS } from './body';
 import { injureWorn } from './items';
-import { cellKey, centroid, EDGE_INDICES, edgeKey, neighbor, parseCell, type Pt } from './grid';
+import { cellKey, centroid, EDGE_INDICES, edgeKey, neighbor, parseCell, squareAnchor, squareNeighbors, type Pt } from './grid';
+
+/**
+ * Fire on a square: the strongest of its four triangles. Fire spreads and is put out per triangle, but the crew
+ * judge a place by its square, so a square counts as burning when any of its triangles does (overhaul step 5).
+ */
+export function squareFire(fire: Record<string, number> | undefined, cell: string): number {
+  if (!fire) return 0;
+  // Keys are "i,j,d": the square's four keys share everything before the last comma, so no parsing is needed
+  const base = cell.slice(0, cell.lastIndexOf(',') + 1);
+  let m = 0;
+  for (let d = 0; d < 4; d++) m = Math.max(m, fire[base + d] ?? 0);
+  return m;
+}
 import type { Ship } from './ship';
 import type { SimState } from './world';
 
@@ -180,7 +193,7 @@ function stepFireMachines(ship: Ship, sim: SimState, dt: number): void {
 function stepFireCrew(sim: SimState, dt: number): void {
   for (const c of sim.crew) {
     if (c.state === 'dead') continue;
-    const I = sim.fire[c.cell] ?? 0;
+    const I = squareFire(sim.fire, c.cell);
     if (I <= 0) continue;
     const acc = (sim.burnAcc![c.id] ?? 0) + dt;
     if (acc < 1) { sim.burnAcc![c.id] = acc; continue; }
@@ -234,8 +247,8 @@ function triCentre(k: string): Pt {
 
 /** Whether a triangle or one next to it is burning: a rescue of someone lying there is a danger (SM6 phase 10). */
 export function burnsAdjacent(sim: FireView, k: string): boolean {
-  if ((sim.fire?.[k] ?? 0) > 0) return true;
-  const [i, j, d] = parseCell(k);
-  for (const e of EDGE_INDICES) if ((sim.fire?.[cellKey(...neighbor(i, j, d, e))] ?? 0) > 0) return true;
+  if (squareFire(sim.fire, squareAnchor(k)) > 0) return true;
+  const [i, j] = parseCell(k);
+  for (const [ni, nj] of squareNeighbors(i, j)) if (squareFire(sim.fire, cellKey(ni, nj, 0)) > 0) return true;
   return false;
 }

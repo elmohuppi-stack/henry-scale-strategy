@@ -4,7 +4,7 @@ import { createSim, DT, stepSim, syncSim, type SimState } from '../src/sim/world
 import { applyGulps } from '../src/sim/air';
 import { seeded } from '../src/sim/rng';
 import { canStep, type Walkable } from '../src/sim/path';
-import { cellKey, EDGE_INDICES, edgeKey, neighbor, parseCell } from '../src/sim/grid';
+import { cellKey, edgeKey, parseCell, squareNeighbors } from '../src/sim/grid';
 import { condition, inVacuum, unsafeCells, vacuumSeverity } from '../src/sim/crew';
 import { DECOMP_PER_S, DECOMP_RECOVER_PER_S, LOW_PRESSURE_KPA } from '../src/sim/constants';
 import type { Ship } from '../src/sim/ship';
@@ -27,12 +27,14 @@ function setup() {
 }
 
 /** Two adjacent floor triangles with a plain edge between them. */
+/** Two neighboring squares (anchors) and the side between them (overhaul step 4: crew move across sides). */
 function pair(ship: Ship): [string, string, string] {
   for (const a of ship.floor) {
     const [i, j, d] = parseCell(a);
-    for (const e of EDGE_INDICES) {
-      const b = cellKey(...neighbor(i, j, d, e));
-      const edge = edgeKey(i, j, d, e);
+    if (d !== 0) continue;
+    for (const [ni, nj] of squareNeighbors(i, j)) {
+      const b = cellKey(ni, nj, 0);
+      const edge = edgeKey(i, j, 0, 2);
       if (ship.floor.has(b) && !ship.walls.has(edge)) return [a, b, edge];
     }
   }

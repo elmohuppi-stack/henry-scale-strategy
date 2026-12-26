@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { cellKey, cellsInPolygon, edgeKey, straightLine } from '../src/sim/grid';
-import { createDefaultShip } from '../src/sim/defaultShip';
+import { createDefaultShip } from './helpers/exampleShip';
 import { Ship } from '../src/sim/ship';
 
 /** Six by two squares of floor. */
@@ -20,15 +20,19 @@ describe('Ship', () => {
     expect(s.edgeKind(edgeKey(0, 0, 0, 1))).toBe('open');
   });
 
-  it('allows walls and doors only on interior edges', () => {
+  it('allows walls and doors only on interior square sides', () => {
     const s = new Ship();
     s.setFloor(cellKey(0, 0, 0), true);
-    expect(s.setWall(edgeKey(0, 0, 0, 1), true)).toBe(false);
-    s.setFloor(cellKey(0, 0, 1), true);
-    expect(s.setWall(edgeKey(0, 0, 0, 1), true)).toBe(true);
-    expect(s.setDoor(edgeKey(0, 0, 0, 1), true)).toBe(true);
+    expect(s.setWall(edgeKey(0, 0, 0, 2), true)).toBe(false);
+    s.setFloor(cellKey(0, -1, 2), true);
+    expect(s.setWall(edgeKey(0, 0, 0, 2), true)).toBe(true);
+    expect(s.setDoor(edgeKey(0, 0, 0, 2), true)).toBe(true);
     expect(s.walls.size).toBe(0);
-    expect(s.edgeKind(edgeKey(0, 0, 0, 1))).toBe('door');
+    expect(s.edgeKind(edgeKey(0, 0, 0, 2))).toBe('door');
+    // Half-diagonals inside a square are never walls or doors (step 2)
+    s.setFloor(cellKey(0, 0, 1), true);
+    expect(s.setWall(edgeKey(0, 0, 0, 1), true)).toBe(false);
+    expect(s.setDoor(edgeKey(0, 0, 0, 1), true)).toBe(false);
   });
 
   it('splits rooms with walls and doors', () => {
@@ -66,7 +70,7 @@ describe('Ship', () => {
 
   it('saves in format version 10 and rejects older triangle-grid files', () => {
     const s = createDefaultShip();
-    expect(s.toJSON().version).toBe(21);
+    expect(s.toJSON().version).toBe(22);
     expect(() => Ship.fromJSON({ format: 'raumschiff-dreieck', version: 3, floor: [], walls: [], doors: [] })).toThrow();
   });
 

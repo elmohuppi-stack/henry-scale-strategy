@@ -108,10 +108,11 @@ describe('line shapes', () => {
 });
 
 describe('applying shapes to triangles and walls', () => {
-  it('edges turned into triangles give both sides of each edge', () => {
+  it('edges turned into triangles give the whole squares on both sides of each edge', () => {
     const cells = edgesToCells(['0,0;2,0']);
-    // one square side: triangle below (d=0 of square (0,0)) and above (square (0,-1), d=2)
-    expect(cells.sort()).toEqual([cellKey(0, 0, 0), cellKey(0, -1, 2)].sort());
+    // one square side: the two squares (0,0) and (0,-1), all four triangles of each
+    const expected = [0, 1, 2, 3].flatMap((d) => [cellKey(0, 0, d), cellKey(0, -1, d)]);
+    expect(cells.sort()).toEqual(expected.sort());
   });
 
   it('the outline of an area is the set of edges on its border', () => {

@@ -54,12 +54,12 @@ describe('hull plating follows the floor', () => {
     expect(s.hull.size).toBe(3);
   });
 
-  it('floor work includes one unit of plating for each outer edge it creates', () => {
+  it('floor work includes one unit of plating for each outer side of the square it creates', () => {
+    // Overhaul step 5: a floor order is a whole square with four sides
     const s = new Ship();
-    expect(orderWork(s, { mode: 'build', what: 'floor', key: K(0, 0, 0) })).toBe(1 + 3);
-    s.setFloor(K(0, 0, 0), true);
-    const n = cellKey(...neighbor(0, 0, 0, EDGE_INDICES[0]));
-    expect(orderWork(s, { mode: 'build', what: 'floor', key: n })).toBe(1 + 2);
+    expect(orderWork(s, { mode: 'build', what: 'floor', key: K(0, 0, 0) })).toBe(1 + 4);
+    s.setSquare(0, 0, true);
+    expect(orderWork(s, { mode: 'build', what: 'floor', key: K(1, 0, 0) })).toBe(1 + 3);
   });
 });
 
@@ -159,14 +159,12 @@ describe('saving the hull', () => {
     expect(loaded.openEdges()).toEqual([open]);
   });
 
-  it('an older save (version 11, no hull) loads fully plated', () => {
+  it('an older save (version 11, no hull) is refused', () => {
     const s = square();
     const data = JSON.parse(JSON.stringify(s.toJSON()));
     delete data.hull;
     data.version = 11;
-    const loaded = Ship.fromJSON(data);
-    expect(loaded.hull.size).toBe(loaded.hullEdges().length);
-    expect(loaded.openEdges()).toEqual([]);
+    expect(() => Ship.fromJSON(data)).toThrow();
   });
 });
 

@@ -132,7 +132,7 @@ describe('culture of algae tanks', () => {
 });
 
 describe('saving condition and culture', () => {
-  it('keeps values below 1 across a save, and a version 12 save loads everything at 1', () => {
+  it('keeps values below 1 across a save, and a version 12 save is refused', () => {
     const s = strip();
     expect(s.placeMachine(K(3, 1, 0), 'algentank')).toBe(true);
     const a = anchorOf(s, K(3, 1, 0));
@@ -143,10 +143,6 @@ describe('saving condition and culture', () => {
     expect(loaded.cultureOf(a)).toBeCloseTo(0.3, 3);
     const old = JSON.parse(JSON.stringify(s.toJSON()));
     old.version = 12;
-    delete old.condition;
-    delete old.culture;
-    const fromOld = Ship.fromJSON(old);
-    expect(fromOld.conditionOf(a)).toBe(1);
-    expect(fromOld.cultureOf(a)).toBe(1);
+    expect(() => Ship.fromJSON(old)).toThrow();
   });
 });

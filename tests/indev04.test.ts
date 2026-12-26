@@ -31,7 +31,8 @@ function cutSquare(s: Ship, i: number, j: number, cut: boolean): void {
 /** Lcg: deterministic random numbers for the tests */
 /** Nine bunks in row j: the crew lives on the ship and uses air, water and food (crew only exists on bunks). */
 function crewBunks(s: Ship, j: number): void {
-  for (let i = 0; i < 9; i++) expect(s.placeMachine(K(i, j, 0), 'koje')).toBe(true);
+  // Bunks are 1 × 2 squares, two squares apart, from x = 20 so they stay clear of the reactor (x = 10) and the kuehler
+  for (let i = 0; i < 9; i++) expect(s.placeMachine(K(20 + 2 * i, j, 0), 'koje')).toBe(true);
 }
 
 function lcg(seed: number): () => number {
@@ -135,17 +136,17 @@ describe('biomass, food and wastewater', () => {
   it('without a recycler the wastewater piles up; with one it is processed and water is saved', () => {
     const none = patch(60, 3);
     crewBunks(none, 0);
-    none.placeMachine(K(10, 1, 0), 'reaktor');
-    none.placeMachine(K(14, 1, 0), 'kuehler');
+    expect(none.placeMachine(K(10, 1, 0), 'reaktor')).toBe(true);
+    expect(none.placeMachine(K(14, 1, 0), 'kuehler')).toBe(true);
     const simNone = createSim(none);
     // one game day: the crew drinks when thirsty, so the wastewater builds up over time
     const repNone = run(none, simNone, Math.round(DAY_SECONDS / DT));
 
     const with_ = patch(60, 3);
     crewBunks(with_, 0);
-    with_.placeMachine(K(10, 1, 0), 'reaktor');
-    with_.placeMachine(K(14, 1, 0), 'kuehler');
-    with_.placeMachine(K(40, 1, 0), 'aufbereiter');
+    expect(with_.placeMachine(K(10, 1, 0), 'reaktor')).toBe(true);
+    expect(with_.placeMachine(K(14, 1, 0), 'kuehler')).toBe(true);
+    expect(with_.placeMachine(K(40, 1, 0), 'aufbereiter')).toBe(true);
     const simWith = createSim(with_);
     const repWith = run(with_, simWith, Math.round(DAY_SECONDS / DT));
 
@@ -223,24 +224,19 @@ describe('breaches', () => {
 });
 
 describe('save format 7', () => {
-  it('saves outlets and cut cables, and loads version 4 and 5 files', () => {
+  it('saves outlets and cut cables, and refuses version 4 and 5 files', () => {
     const s = patch(10, 1);
     expect(s.placeMachine(K(2, 0, 0), 'o2auslass')).toBe(true);
     s.setCableBroken(K(3, 0, 1), true);
     const data = JSON.parse(JSON.stringify(s.toJSON())) as ShipData;
-    expect(data.version).toBe(21);
+    expect(data.version).toBe(22);
     const back = Ship.fromJSON(data);
     expect(back.machineAt(K(2, 0, 0))?.type).toBe('o2auslass');
     expect(back.brokenCables.has(K(3, 0, 1))).toBe(true);
 
     const v4 = { format: 'raumschiff-dreieck', version: 4, floor: [K(0, 0, 0)], walls: [], doors: [], cables: [K(0, 0, 0)], pipes: [] };
-    const old = Ship.fromJSON(v4);
-    expect(old.floor.size).toBe(1);
-    expect(old.brokenCables.size).toBe(0);
-
-    // A version 5 vent becomes an outlet
+    expect(() => Ship.fromJSON(v4)).toThrow();
     const v5 = { format: 'raumschiff-dreieck', version: 5, floor: [K(1, 0, 0), K(1, 0, 1), K(1, 0, 2), K(1, 0, 3)], walls: [], doors: [], cables: [], pipes: [], vents: [K(1, 0, 0)] };
-    const conv = Ship.fromJSON(v5);
-    expect(conv.machineAt(K(1, 0, 0))?.type).toBe('o2auslass');
+    expect(() => Ship.fromJSON(v5)).toThrow();
   });
 });

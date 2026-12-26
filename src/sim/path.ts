@@ -1,12 +1,15 @@
-// Pathfinding for crew over floor triangles. A* from triangle to triangle.
-// A triangle can be entered from a neighbor across an edge, unless that edge is a wall or a closed door,
-// and unless the triangle is covered by a machine (except the goal machine, which can be walked on in full).
+// Pathfinding for crew over the square grid (overhaul step 4). A* from square to square.
+// Crew move across square sides. A square is entered from a neighbor across a side, unless that side is a wall or a closed door,
+// and unless the square is covered by a machine (except the goal machine, which can be walked on in full).
+// Keys: a square is named by its anchor "i,j,0" (its bottom triangle). Any triangle key given to these functions is
+// normalised to its square, and the paths returned are square anchors. Per-triangle sets (fire) count a square when any
+// of its four triangles is in the set.
 
-import { cellKey, centroid, EDGE_INDICES, edgeKey, neighbor, parseCell, type Pt } from './grid';
+import { cellKey, edgeKey, parseCell, squareAnchor, squareCenter, squareNeighbors, subTiles, type Pt } from './grid';
 import { AIRLOCK_PATH_COST } from './constants';
 import type { Ship } from './ship';
 
-/** Gas that moves when someone passes a pressure-closed door (SM6 phase 5). `from` and `to` are triangles; rooms and direction are resolved when applied. */
+/** Gas that moves when someone passes a pressure-closed door (SM6 phase 5). `from` and `to` are squares; rooms and direction are resolved when applied. */
 export interface Gulp {
   /** The crew member who passed the door (for the log) */
   name?: string;
@@ -42,16 +45,37 @@ export interface Walkable {
   onAirlock?: (edge: string) => void;
 }
 
+/** The four triangle keys of each square, cached: the path search checks them very often. */
+const triKeys = new Map<string, string[]>();
+function trianglesOf(anchor: string): string[] {
+  let ks = triKeys.get(anchor);
+  if (!ks) {
+    const [i, j] = parseCell(anchor);
+    ks = subTiles(i, j).map((k) => cellKey(...k));
+    triKeys.set(anchor, ks);
+  }
+  return ks;
+}
+
+/** Whether a square has any of its triangles in a set (sets are keyed by triangle). */
+function anyTri(set: ReadonlySet<string> | undefined, anchor: string): boolean {
+  if (!set) return false;
+  for (const k of trianglesOf(anchor)) if (set.has(k)) return true;
+  return false;
+}
+
 const centers = new Map<string, Pt>();
 function center(k: string): Pt {
   let c = centers.get(k);
-  if (!c) { c = centroid(...parseCell(k)); centers.set(k, c); }
+  if (!c) { c = squareCenter(k); centers.set(k, c); }
   return c;
 }
 
-/** Can a crew member step from triangle `a` to its neighbor `b` across edge `edge`? */
-export function canStep(ship: Ship, a: string, b: string, edge: string, w: Walkable): boolean {
-  if (!ship.floor.has(b)) return false;
+/** Can a crew member step from square `a` to its neighbor `b` across the side `edge`? */
+export function canStep(ship: Ship, a0: string, b0: string, edge: string, w: Walkable): boolean {
+  const a = squareAnchor(a0), b = squareAnchor(b0);
+  const [bi, bj] = parseCell(b);
+  if (!ship.hasSquare(bi, bj)) return false;
   if (ship.walls.has(edge)) return false;
   if (w.held?.has(edge)) return false;
   const occupant = w.occ.get(b);
@@ -59,12 +83,12 @@ export function canStep(ship: Ship, a: string, b: string, edge: string, w: Walka
   const inside = w.occ.get(a);
   if (occupant !== undefined && occupant !== w.goalAnchor && occupant !== inside) return false;
   if (a === b) return false;
-  if (w.avoid?.has(b) && !w.avoid.has(a)) return false;
+  if (anyTri(w.avoid, b) && !anyTri(w.avoid, a)) return false;
   const airlockShut = w.airlock?.has(edge) === true && w.closedDoors.has(edge);
   if (airlockShut && !w.passAirlock) return false;
   if (!w.unsafe) return airlockShut || !w.closedDoors.has(edge);
-  const ua = w.unsafe.has(a);
-  const ub = w.unsafe.has(b);
+  const ua = anyTri(w.unsafe, a);
+  const ub = anyTri(w.unsafe, b);
   if (w.closedDoors.has(edge) && !airlockShut) {
     // A pressure-closed door: a suited crew member passes both ways (with a gulp); otherwise only escape
     // from unsafe air to safe air
@@ -75,19 +99,20 @@ export function canStep(ship: Ship, a: string, b: string, edge: string, w: Walka
   return true;
 }
 
-/** Neighbors of triangle `k` a crew member can step to, with the edge crossed to reach each. */
+/** Neighbor squares of square `k` a crew member can step to, with the side crossed to reach each. */
 export function stepEdges(ship: Ship, k: string, w: Walkable): [string, string][] {
-  const [i, j, d] = parseCell(k);
+  const [i, j] = parseCell(squareAnchor(k));
   const out: [string, string][] = [];
-  for (const e of EDGE_INDICES) {
-    const n = cellKey(...neighbor(i, j, d, e));
-    const edge = edgeKey(i, j, d, e);
-    if (canStep(ship, k, n, edge, w)) out.push([n, edge]);
+  const nb = squareNeighbors(i, j);
+  for (let d = 0; d < 4; d++) {
+    const n = cellKey(nb[d][0], nb[d][1], 0);
+    const edge = edgeKey(i, j, d, 2);
+    if (canStep(ship, squareAnchor(k), n, edge, w)) out.push([n, edge]);
   }
   return out;
 }
 
-/** Neighbors of triangle `k` a crew member can step to. */
+/** Neighbor squares of square `k` a crew member can step to. */
 export function steps(ship: Ship, k: string, w: Walkable): string[] {
   return stepEdges(ship, k, w).map(([n]) => n);
 }
@@ -142,10 +167,11 @@ function rebuild(came: Map<string, string>, end: string): string[] {
 }
 
 /**
- * Shortest walk from `from` to `goal` (A*). Returns the triangles to walk through, ending with the goal;
+ * Shortest walk from `from` to `goal` (A*). Returns the squares to walk through (anchors), ending with the goal;
  * an empty array if the start is the goal; null if there is no way.
  */
-export function findPath(ship: Ship, from: string, goal: string, walk: Walkable, maxNodes = 20000): string[] | null {
+export function findPath(ship: Ship, from0: string, goal0: string, walk: Walkable, maxNodes = 20000): string[] | null {
+  const from = squareAnchor(from0), goal = squareAnchor(goal0);
   if (from === goal) return [];
   const w: Walkable = { ...walk, goalAnchor: walk.occ.get(goal) };
   const gScore = new Map<string, number>([[from, 0]]);
@@ -180,10 +206,11 @@ export function findPath(ship: Ship, from: string, goal: string, walk: Walkable,
 }
 
 /**
- * Shortest walk from `from` to the nearest triangle that satisfies `isGoal` (breadth-first).
- * Returns the path ending with that triangle, [] if `from` already satisfies it, or null.
+ * Shortest walk from `from` to the nearest square that satisfies `isGoal` (breadth-first). `isGoal` gets square anchors.
+ * Returns the path ending with that square, [] if `from` already satisfies it, or null.
  */
-export function findNearest(ship: Ship, from: string, isGoal: (k: string) => boolean, w: Walkable, maxNodes = 20000): string[] | null {
+export function findNearest(ship: Ship, from0: string, isGoal: (k: string) => boolean, w: Walkable, maxNodes = 20000): string[] | null {
+  const from = squareAnchor(from0);
   if (isGoal(from)) return [];
   const came = new Map<string, string>();
   const seen = new Set<string>([from]);
