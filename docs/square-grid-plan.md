@@ -1,31 +1,46 @@
 # Square grid as the simulation unit (plan)
 
-Status: draft, not started in code. Branch `square-tiles` from `origin/main` (516c836).
+Status: mostly done (merged to `main` through PRs #6 and #7). Open items are listed under each step.
 
 ## Current state
-- A triangle is the simulation unit: `Cell = [i, j, d]` (grid.ts). Squares are four triangles.
-- Air, rooms, floor, machines' footprints, paths, crew positions, paint tools and the renderer all address triangles.
-- Save format is version 4 and triangle-based.
+- A square (1 m × 1 m) is the main unit. Each square is split into four triangles (sub-tiles, 0.25 m² each).
+- Floors, machines, orders and fire work on whole squares.
+- Walls and doors can sit on any triangle edge, including the diagonals inside a square.
+- Rooms are sets of triangles: a diagonal wall can split a square between two rooms.
+- Crew move square to square. Paths are square-based.
+- Save format is version 22. Older saves are refused.
 
 ## Target
 - The square is the unit: 1 m per side, area 1 m². A crew member occupies one square. Beds are 1 × 2 squares.
-- A triangle is a quarter-size sub-tile (0.25 m²), used only where a square needs a corner, diagonal or edge detail.
+- A triangle is a quarter-size sub-tile (0.25 m²), used for diagonal walls and doors, and for rooms that a diagonal wall splits.
 - Rooms, air, machines and paths work on squares by default.
 
-## Proposed model (to confirm)
-1. `Cell` becomes `[i, j]` (a square). Triangle sub-tiles keep the `[i, j, d]` form, used for walls and diagonal detail.
-2. Walls stay on the square edges. Diagonal walls are drawn by sub-tiles.
-3. Machines cover whole squares. Beds are two squares.
-4. Save format bumps to version 5. Version 4 saves are not loaded, the same as the last change.
+## Model
+1. Floors and machines are whole squares. A square is either fully built or not.
+2. Walls and doors sit on any triangle edge: square sides, and the diagonals inside a square (drawn through the sub-tiles).
+3. Rooms are flood-filled over triangles, so a diagonal wall can split a square between two rooms.
+4. Save format is version 22 (the plan first said version 5; version 22 was chosen). Older saves are refused.
 
 ## Steps
-1. grid.ts: square API with sub-tile helpers (no behaviour change yet, tests kept).
-2. ship.ts and defaultShip.ts: rooms and air per square. DONE: rooms are flood-filled over squares (walls and doors on square sides only); air stays keyed by room, and tests pass. Diagonal walls and doors no longer split a room yet, which step 4 must handle.
-3. machines.ts, jobs.ts, path.ts, crew.ts: square positions and footprints; beds 1×2. DONE for beds: bunks and med beds are 1×2, and every bed must stay reachable (defaultShip.ts allBedsReachable). OPEN: paths and crew positions still use triangles; crew should move square to square.
-4. shapes.ts and main.ts: paint tools on squares, sub-tiles for diagonals.
-5. renderer.ts and floorImage.ts: draw squares, sub-tiles for detail.
-6. Save format v5 and the tests (39 currently pass on triangles; port them one by one).
+1. **grid.ts: square API with sub-tile helpers.** DONE.
+2. **Rooms and air.** DONE: rooms are triangle sets, air is per room, and diagonal walls split rooms.
+3. **Machines, jobs, paths and crew.** Machines and beds are done (beds 1 × 2, every bed reachable). Crew move square to square, and paths are square-based. OPEN:
+   - Crew cannot yet stand on a triangle, so a crew member in a square split by a diagonal wall can walk across it.
+   - Crew get their room from the square's anchor triangle, so they can be in the wrong room inside a split square.
+   - Repair jobs are still keyed by cable triangle.
+4. **Paint tools and pointer.** Paint tools are done: area shapes and the Regular and Large brushes paint whole squares; cable and pipe lines do too; Mini paints one triangle. Diagonal walls and doors can be placed. OPEN:
+   - Pointer picking and hover still find items by triangle centre.
+   - Order previews still draw triangles.
+   - Diagonal walls have not been checked in the game.
+5. **Renderer.** Floors draw their sub-tiles. Crew and corpses sit on square centres. OPEN:
+   - Storage markers, selection and outlines still draw at triangle centres.
+   - Diagonal walls have not been checked for how they draw.
+6. **Save format and tests.** Save format 22 is in, and older saves are refused. The quick suite passes (305 tests). OPEN:
+   - Update this plan's status and version notes (this document).
+   - Check the other triangle-based checks flagged earlier: the fire HUD count, event distances, fire position, the example ship layout, and `src/sim/world.ts`.
 
-## Decisions (approved)
-- Walls sit on square sides. Diagonal walls are drawn through the triangle sub-tiles inside a square.
-- Save format moves to version 5. Version 4 saves are refused with a message that they are too old.
+## Decisions
+- Walls and doors may sit on square sides and on the diagonals inside a square (approved: diagonal walls are drawn through the triangle sub-tiles).
+- Rooms are flood-filled over triangles, so a diagonal wall can split a square between two rooms.
+- Save format is version 22. Older saves are refused with an error.
+- Open decision: how crew stand inside a split square. Options: (a) crew positions become triangles everywhere, or (b) crew stay on squares except in split squares, where they move between triangles. Not yet chosen.

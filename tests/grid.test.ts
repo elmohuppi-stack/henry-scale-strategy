@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  EDGE_INDICES, cellCorners, cellKey, cellLattice, cellsInPolygon, centroid, edgeCells, edgeKey, isLatticePoint,
+  EDGE_INDICES, cellCorners, cellKey, cellLattice, cellsInPolygon, centroid, edgeCells, edgeKey, edgeNeighbours, isLatticePoint, leakPoints, touching,
   nearestEdge, nearestLattice, neighbor, pointInCell, pointToCell, squareCenter, straightLine,
 } from '../src/sim/grid';
 
@@ -80,5 +80,43 @@ describe('Square grid with four triangles per square', () => {
   it('fills a rectangle of 2 × 1 squares with 8 triangles', () => {
     const cells = cellsInPolygon([[0, 0], [4, 0], [4, 2], [0, 2]]);
     expect(cells).toHaveLength(8);
+  });
+});
+
+describe('triangle tiles: points, touching and leaks (triangle-tiles plan, step 1)', () => {
+  const sq = (i: number, j: number): string[] => [0, 1, 2, 3].map((d) => cellKey(i, j, d));
+  /** A box of floor squares (0..w-1, 0..h-1) walled by a ring of wall squares, with an optional gap in the ring. */
+  function box(w: number, h: number, gap?: string): { floor: Set<string>; walls: Set<string>; space: (k: string) => boolean } {
+    const floor = new Set<string>();
+    const walls = new Set<string>();
+    for (let i = 0; i < w; i++) for (let j = 0; j < h; j++) sq(i, j).forEach((k) => floor.add(k));
+    for (let i = -1; i <= w; i++) for (let j = -1; j <= h; j++) {
+      const ring = i === -1 || j === -1 || i === w || j === h;
+      if (ring && `${i},${j}` !== gap) sq(i, j).forEach((k) => walls.add(k));
+    }
+    return { floor, walls, space: () => false };
+  }
+
+  it('every triangle touches 14 others through its three points (the plan said about 12)', () => {
+    expect(touching(cellKey(3, 4, 0))).toHaveLength(14);
+    expect(touching(cellKey(3, 4, 2))).toHaveLength(14);
+  });
+
+  it('a triangle touches through shared points, not only through edges', () => {
+    // (0,0,0) and (-1,-1,2) share only the corner (0,0): diagonal neighbours touch but are not edge neighbours
+    expect(touching(cellKey(0, 0, 0))).toContain(cellKey(-1, -1, 2));
+    expect(edgeNeighbours(cellKey(0, 0, 0))).not.toContain(cellKey(-1, -1, 2));
+  });
+
+  it('a closed box of wall squares is airtight: no leak points', () => {
+    const { floor, walls } = box(2, 2);
+    const leaks = leakPoints((k) => floor.has(k), (k) => walls.has(k), floor);
+    expect(leaks.size).toBe(0);
+  });
+
+  it('a gap in the ring of walls leaks, at the points where the gap meets the floor', () => {
+    const { floor, walls } = box(2, 2, '-1,0');
+    const leaks = leakPoints((k) => floor.has(k), (k) => walls.has(k), floor);
+    expect(leaks.size).toBeGreaterThan(0);
   });
 });

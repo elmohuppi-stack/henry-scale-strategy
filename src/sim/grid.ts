@@ -305,3 +305,64 @@ export function squareNeighbors(i: number, j: number): [number, number][] {
 /** Area of one square in m² (1 m sides) and of one sub-tile. */
 export const SQUARE_AREA_M2 = 1;
 export const SUBTILE_AREA_M2 = 0.25;
+
+/** Triangles that have lattice point p as one of their three points (a corner: up to 4 squares; a centre: 4 triangles). */
+export function trianglesAt(p: Lattice): Cell[] {
+  const si = Math.floor(p[0] / 2), sj = Math.floor(p[1] / 2);
+  const out: Cell[] = [];
+  for (let i = si - 1; i <= si + 1; i++) {
+    for (let j = sj - 1; j <= sj + 1; j++) {
+      for (let d = 0; d < 4; d++) {
+        if (cellLattice(i, j, d).some(([X, Y]) => X === p[0] && Y === p[1])) out.push([i, j, d]);
+      }
+    }
+  }
+  return out;
+}
+
+const touchMemo = new Map<string, string[]>();
+/** Every other triangle that shares at least one lattice point with triangle `key`, sorted. Cached. */
+export function touching(key: string): string[] {
+  let t = touchMemo.get(key);
+  if (t === undefined) {
+    const [i, j, d] = parseCell(key);
+    const set = new Set<string>();
+    for (const p of cellLattice(i, j, d)) {
+      for (const c of trianglesAt(p)) {
+        const k = cellKey(...c);
+        if (k !== key) set.add(k);
+      }
+    }
+    t = [...set].sort();
+    touchMemo.set(key, t);
+  }
+  return t;
+}
+
+/** The triangles across the three edges of triangle `key` (two half-diagonals inside the square, one square side). */
+export function edgeNeighbours(key: string): string[] {
+  const [i, j, d] = parseCell(key);
+  return EDGE_INDICES.map((e) => cellKey(...neighbor(i, j, d, e)));
+}
+
+/**
+ * Leak points of an enclosure (triangle tiles, see docs/triangle-tiles-plan.md §3.3): lattice points touched both by a
+ * floor triangle in `area` and by a space triangle (neither floor nor wall). Returns point key -> one floor triangle there.
+ */
+export function leakPoints(isFloor: (k: string) => boolean, isWall: (k: string) => boolean, area: Iterable<string>): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const k of area) {
+    if (!isFloor(k)) continue;
+    const [i, j, d] = parseCell(k);
+    for (const p of cellLattice(i, j, d)) {
+      const pk = `${p[0]},${p[1]}`;
+      if (out.has(pk)) continue;
+      const leaks = trianglesAt(p).some((c) => {
+        const ck = cellKey(...c);
+        return !isFloor(ck) && !isWall(ck);
+      });
+      if (leaks) out.set(pk, k);
+    }
+  }
+  return out;
+}
