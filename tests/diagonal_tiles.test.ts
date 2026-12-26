@@ -3,6 +3,11 @@ import { cellKey, diagonalStrip } from '../src/sim/grid';
 import { Ship } from '../src/sim/ship';
 import { findPath, type Walkable } from '../src/sim/path';
 import { wallRing } from './helpers/walls';
+import { diagonalKey, type Order, orderId, orderProblem } from '../src/sim/orders';
+import { newMember, stepCrew, type CrewWorld } from '../src/sim/crew';
+import { emptyAir } from '../src/sim/air';
+import { keepAir } from './helpers/air';
+import { DT } from '../src/sim/world';
 
 /** A box of floor (cols 0..n-1, rows 0..n-1) with its outer ring of walls. */
 function box(n: number): Ship {
@@ -51,5 +56,45 @@ describe('diagonal strip (step 6)', () => {
     expect(s.setDiagonalDoor(['4,0', '4,1'])).toBe(false);
     expect(s.wallTiles.size).toBe(before);
     expect(s.doorGroups.size).toBe(0);
+  });
+});
+
+describe('diagonal door as a crew order (plan §3.5, §3.8)', () => {
+  /** A 6 × 6 box split by a "/" strip, with the crew member in the lower-right room. */
+  function stripped(): Ship {
+    const s = box(6);
+    for (const k of diagonalStrip(0, 0, 6, '/')) s.setWallTile(k, true);
+    return s;
+  }
+
+  it('canDiagonalDoor says yes on the strip and changes nothing on the ship', () => {
+    const s = stripped();
+    const walls = s.wallTiles.size;
+    expect(s.canDiagonalDoor(['2,2', '2,3'])).toBe(true);
+    expect(s.canDiagonalDoor(['4,0', '4,1'])).toBe(false);
+    expect(s.wallTiles.size).toBe(walls);
+    expect(s.doorGroups.size).toBe(0);
+  });
+
+  it('the order is refused with a reason off the strip, and accepted on it', () => {
+    const s = stripped();
+    const off: Order = { mode: 'build', what: 'diagonalDoor', key: diagonalKey('4,0', '4,1') };
+    expect(orderProblem(s, off)).not.toBeNull();
+    const on: Order = { mode: 'build', what: 'diagonalDoor', key: diagonalKey('2,3', '2,2') };
+    expect(orderProblem(s, on)).toBeNull();
+    expect(on.key).toBe('2,2;2,3');
+  });
+
+  it('the crew builds the planned diagonal door, and the order disappears', () => {
+    const s = stripped();
+    const o: Order = { mode: 'build', what: 'diagonalDoor', key: diagonalKey('2,2', '2,3') };
+    s.addOrder(o);
+    const crew = [newMember(1, 'Ada', cellKey(4, 0, 0), cellKey(4, 0, 0))];
+    const w = { crew, corpses: [], jobs: [], contamination: {}, stats: { buried: 0, jettisoned: 0 }, items: {}, storage: {}, ...emptyAir(s), food: 100, water: 100, wastewater: 0, rng: () => 0.99, notes: [], breaches: [], powered: new Set<string>() } as CrewWorld;
+    for (let t = 0; t < 600 / DT && s.orders.has(orderId(o)); t++) { keepAir(s, w); stepCrew(s, w, DT, new Set()); }
+    expect(s.doorAt('2,2')?.squares.length).toBe(2);
+    expect(s.orders.has(orderId(o))).toBe(false);
+    expect(s.rooms().length).toBe(2);
+    expect(s.leakPointList()).toEqual([]);
   });
 });

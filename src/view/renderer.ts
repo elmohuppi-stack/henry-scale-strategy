@@ -1004,6 +1004,12 @@ export class Renderer {
           // A door order is a square: outline it
           const [i, j] = o.key.split(',').map(Number);
           ctx.rect(i, j, 1, 1);
+        } else if (o.what === 'diagonalDoor') {
+          // A diagonal door order is its two squares: outline both
+          for (const sq of o.key.split(';')) {
+            const [i, j] = sq.split(',').map(Number);
+            ctx.rect(i, j, 1, 1);
+          }
         } else if (o.what === 'cable' || o.what === 'pipe' || o.what === 'co2pipe') {
           const [x, y] = centroid(...parseCell(o.key));
           ctx.moveTo(x + 0.12, y);

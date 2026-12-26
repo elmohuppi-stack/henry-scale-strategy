@@ -42,7 +42,7 @@ import { addJob, breachCell, JOB_NAMES, WORK_S, SKILL_NAMES, SKILLS, skillLevel,
 import { capacities, efficiency, immunity, injured, injureRandomOuter, PARTS, pain } from './sim/body';
 import { type Camera, type CrewView, type Ghost, type Overlay, Renderer, type ViewMode } from './view/renderer';
 import { crewPoint, extrapolate } from './view/glide';
-import { applyOrder, ORDER_NAMES, orderId, orderKey, orderProblem, type Order, type OrderMode, type OrderWhat } from './sim/orders';
+import { applyOrder, diagonalKey, ORDER_NAMES, orderId, orderKey, orderProblem, type Order, type OrderMode, type OrderWhat } from './sim/orders';
 import { ACTIONS, actionForKey, assignKey, clashOf, defaultKeyMap, keyLabel, loadKeyMap, normaliseKey, saveKeyMap, type KeyMap } from './ui/keybindings';
 import { tr, LANG, setLang, translateStatic } from './ui/i18n';
 import { openSettings } from './menu/settings';
@@ -383,9 +383,10 @@ function diagonalDoorAt(p: Pt): boolean {
   const [a, b] = parseEdge(nearestEdge(p[0], p[1]));
   if (!isCenter(a) && !isCenter(b)) return false;
   const [i, j] = pointToCell(p[0], p[1]);
-  const before = ship.toJSON();
+  // The door is an order: crew build it, square by square along the strip (plan §3.5, §3.8)
   for (const [j2, i2] of [[j + 1, i], [j - 1, i], [j, i + 1], [j, i - 1]] as const) {
-    if (ship.setDiagonalDoor([`${i},${j}`, `${i2},${j2}`])) { commit(before); dirty = true; return true; }
+    const pair = [`${i},${j}`, `${i2},${j2}`];
+    if (ship.canDiagonalDoor(pair)) { construct('build', 'diagonalDoor', diagonalKey(pair[0], pair[1])); return true; }
   }
   flashMsg('A diagonal door needs two squares along a wall strip.');
   return true;
@@ -1791,6 +1792,12 @@ function updateStatus(): void {
     }
     if (tool === 'machine') {
       const problem = ship.machineProblem(cellKey(i, j, d), machineId);
+      extra = problem ? ` · <span style="color:#ff8a6d">${problem}</span>` : ` · <span style="color:#7fe0a0">${tr('fits')}</span>`;
+    }
+    if (tool === 'door') {
+      // The reason an invalid door spot is refused, shown while hovering (the same check as the click)
+      const sq = ship.doorSquareFor(nearestEdge(mouse[0], mouse[1]), false);
+      const problem = sq ? orderProblem(ship, { mode: 'build', what: 'door', key: sq }) : 'A door needs a room on each side of its square, with no machine in it.';
       extra = problem ? ` · <span style="color:#ff8a6d">${problem}</span>` : ` · <span style="color:#7fe0a0">${tr('fits')}</span>`;
     }
   }

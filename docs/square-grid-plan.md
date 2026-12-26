@@ -1,6 +1,8 @@
 # Square grid as the simulation unit (plan)
 
-Status: mostly done (merged to `main` through PRs #6 and #7). Open items are listed under each step.
+Status: superseded. The square grid is merged to `main` (PRs #6 and #7). Its wall and door model, edge sets on triangle edges, was replaced on branch `triangle-tiles` by wall tiles, door squares and door groups. See [triangle-tiles-plan.md](triangle-tiles-plan.md) for the current model, and the open items there.
+
+The sections below describe the square-tiles state as it was when this plan was written. They are kept for history and are no longer current.
 
 ## Current state
 - A square (1 m × 1 m) is the main unit. Each square is split into four triangles (sub-tiles, 0.25 m² each).

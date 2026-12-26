@@ -259,12 +259,17 @@ export class Ship {
     return roomFloor;
   }
 
+  /** Triangles of every door square. Cached per revision: the simulation asks for it many times a step. Callers only read it. */
+  private doorTrisCache: { rev: number; value: Set<string> } | null = null;
+
   private doorTriangles(): Set<string> {
+    if (this.doorTrisCache?.rev === this.revision) return this.doorTrisCache.value;
     const doorTris = new Set<string>();
     for (const s of this.doorGroups.keys()) {
       const [i, j] = parseSquare(s);
       for (const k of subTiles(i, j)) doorTris.add(cellKey(...k));
     }
+    this.doorTrisCache = { rev: this.revision, value: doorTris };
     return doorTris;
   }
 
@@ -336,6 +341,11 @@ export class Ship {
    * A diagonal door (triangle-tiles §3.5): two squares along a diagonal strip, whose strip triangles are walls now. The
    * door clears those squares and makes the door group; if the door is not valid, nothing changes.
    */
+  /** Whether a diagonal door would be valid on these two squares (checked on a copy, so the ship is not changed). */
+  canDiagonalDoor(squares: string[], airlock = false): boolean {
+    return Ship.fromJSON(this.toJSON()).setDiagonalDoor(squares, airlock);
+  }
+
   setDiagonalDoor(squares: string[], airlock = false): boolean {
     if (squares.length !== 2) return false;
     const inSquares = new Set(squares);

@@ -39,8 +39,9 @@ describe('save version 22 (squares, plan §4.3, check 2)', () => {
 
 describe('a vacuum job with an everyday jacket (plan §10, check 7)', () => {
   // Expected to fail until: Step 7 (example ship); not yet diagnosed
-  // Fails by design: an unsuited crew member in vacuum flees to safe air before kitting up (decide() before kitTask()). See the note in the report.
-  it.skip('the jacket is held in the storage, the EVA set goes on, and after the air returns the jacket goes back on', () => {
+  // The vacuum is in the job's room, not the crew member's: an unsuited crew member in vacuum flees first (decide()), so
+  // the job is set up in a room the crew member can kit up for from safe air (kitTask())
+  it('the jacket is held in the storage, the EVA set goes on, and after the air returns the jacket goes back on', () => {
     ITEMS.test_jacket = jacket;
     try {
       const { ship, sim } = setup();
@@ -50,8 +51,9 @@ describe('a vacuum job with an everyday jacket (plan §10, check 7)', () => {
       const c = sim.crew[0];
       const jUid = spawnItem(sim, 'test_jacket');
       equip(c.equipment, jacket, jUid);
-      const room = ship.roomAt(c.cell)!;
-      // The vacuum job itself: a broken cable in the room, to be repaired. The crew must kit up for it.
+      const crewRoom = ship.roomAt(c.cell)!;
+      const room = ship.rooms().find((r) => r.anchor !== crewRoom.anchor && r.cells.length > 2)!;
+      // The vacuum job itself: a broken cable in the vacuum room, to be repaired. The crew must kit up for it.
       const cable = room.cells[room.cells.length - 1];
       expect(ship.setCable(cable, true)).toBe(true);
       expect(ship.setCableBroken(cable, true)).toBe(true);

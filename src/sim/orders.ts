@@ -7,18 +7,27 @@
 import { cellKey, EDGE_INDICES, neighbor, parseCell, squareAnchor, subTiles } from './grid';
 import type { Ship } from './ship';
 
-export type OrderWhat = 'floor' | 'wall' | 'door' | 'cable' | 'pipe' | 'co2pipe' | 'machine' | 'airlockDoor';
+export type OrderWhat = 'floor' | 'wall' | 'door' | 'cable' | 'pipe' | 'co2pipe' | 'machine' | 'airlockDoor' | 'diagonalDoor';
 /** build = make it, decon = take it down */
 export type OrderMode = 'build' | 'decon';
 /** key: a square's anchor for floor, a triangle for cable and pipe; an edge for wall and door; the anchor triangle for a machine */
 export interface Order { mode: OrderMode; what: OrderWhat; key: string }
 
 /** Work in real seconds at construction level 0 */
-export const ORDER_WORK_S: Record<OrderWhat, number> = { floor: 0.25, wall: 0.25, door: 2, cable: 1, pipe: 1, co2pipe: 1, machine: 3, airlockDoor: 2 };
+export const ORDER_WORK_S: Record<OrderWhat, number> = { floor: 0.25, wall: 0.25, door: 2, cable: 1, pipe: 1, co2pipe: 1, machine: 3, airlockDoor: 2, diagonalDoor: 4 };
 /** Extra work per outer edge that a floor order plates (or unplates) (SM6 phase 2) */
 export const HULL_WORK_S = 1;
-export const ORDER_NAMES: Record<OrderWhat, string> = { floor: 'floor', wall: 'wall', door: 'door', cable: 'cable', pipe: 'O2 pipe', co2pipe: 'CO2 pipe', machine: 'machine', airlockDoor: 'airlock door' };
-export const ORDER_WHATS: OrderWhat[] = ['floor', 'wall', 'door', 'cable', 'pipe', 'co2pipe', 'machine', 'airlockDoor'];
+export const ORDER_NAMES: Record<OrderWhat, string> = { floor: 'floor', wall: 'wall', door: 'door', cable: 'cable', pipe: 'O2 pipe', co2pipe: 'CO2 pipe', machine: 'machine', airlockDoor: 'airlock door', diagonalDoor: 'diagonal door' };
+export const ORDER_WHATS: OrderWhat[] = ['floor', 'wall', 'door', 'cable', 'pipe', 'co2pipe', 'machine', 'airlockDoor', 'diagonalDoor'];
+
+/** The two squares of a diagonal door order, from its key ("i,j;i2,j2"). */
+export function diagonalSquares(key: string): string[] {
+  return key.split(';');
+}
+/** The key of a diagonal door order for two squares (sorted, so the same pair always gives the same order). */
+export function diagonalKey(a: string, b: string): string {
+  return [a, b].sort().join(';');
+}
 const ORDER_MODES: OrderMode[] = ['build', 'decon'];
 
 /** The key an order is stored under: a floor or wall order is its triangle, the others their edge, cell or anchor. */
@@ -41,6 +50,7 @@ export function isBuilt(ship: Ship, o: Order): boolean {
     case 'co2pipe': return ship.co2Pipes.has(o.key);
     case 'machine': return ship.machines.has(o.key);
     case 'airlockDoor': return ship.doorAt(o.key)?.airlock === true;
+    case 'diagonalDoor': return ship.doorAt(diagonalSquares(o.key)[0])?.squares.length === 2;
   }
 }
 
@@ -71,9 +81,9 @@ function standOf(ship: Ship, o: Order): string | null {
     }
     return null;
   }
-  if (o.what === 'door' || o.what === 'airlockDoor') {
+  if (o.what === 'door' || o.what === 'airlockDoor' || o.what === 'diagonalDoor') {
     // A door is worked from a walkable square next to its square (a door square is itself walkable, so it counts)
-    const [i, j] = o.key.split(',').map(Number);
+    const [i, j] = (o.what === 'diagonalDoor' ? diagonalSquares(o.key)[0] : o.key).split(',').map(Number);
     for (const [di, dj] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]) {
       if (ship.hasSquare(i + di, j + dj)) return cellKey(i + di, j + dj, 0);
     }
@@ -102,6 +112,7 @@ export function orderProblem(ship: Ship, o: Order): string | null {
   }
   if (o.mode === 'build' && o.what === 'airlockDoor' && !ship.canDoorSquare(o.key, true)) return 'An airlock door needs a room on one side and open space or a room on the other, with no machine in its square.';
   if (o.mode === 'build' && o.what === 'door' && !ship.canDoorSquare(o.key, false)) return 'A door needs a room on each side of its square, with no machine in it.';
+  if (o.mode === 'build' && o.what === 'diagonalDoor' && !ship.canDiagonalDoor(diagonalSquares(o.key))) return 'A diagonal door needs two squares along a wall strip, with a room on each side and no machine in them.';
   // Cables and pipes need floor, built or planned. Walls and doors wait for a built side (see orderStand).
   if (o.mode === 'build' && (o.what === 'cable' || o.what === 'pipe' || o.what === 'co2pipe')) {
     const floorHere = ship.floor.has(o.key) || floorPlanned(ship, o.key);
@@ -122,6 +133,7 @@ export function applyOrder(ship: Ship, o: Order): boolean {
     case 'co2pipe': return ship.setCo2Pipe(o.key, on);
     case 'machine': return on ? false : ship.removeMachineAt(o.key); // machines are built from the build queue
     case 'airlockDoor': return on ? ship.placeDoor(o.key, true) : ship.removeDoor(o.key);
+    case 'diagonalDoor': return on ? ship.setDiagonalDoor(diagonalSquares(o.key)) : ship.removeDoor(diagonalSquares(o.key)[0]);
   }
 }
 
