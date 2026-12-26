@@ -366,3 +366,30 @@ export function leakPoints(isFloor: (k: string) => boolean, isWall: (k: string) 
   }
   return out;
 }
+
+/**
+ * The standard diagonal wall (triangle-tiles §3.3): the band between two parallel diagonals one square apart, `steps`
+ * long. Each step is two half squares, one from each of two squares along the diagonal. `slope` '/' runs up-right
+ * (squares (i0+t, j0+t+b), b = 0, 1), '\' runs down-right (squares (i0+t, j0-t-b)). Returns triangle keys.
+ */
+export function diagonalStrip(i0: number, j0: number, steps: number, slope: '/' | '\\'): string[] {
+  const sign = slope === '/' ? 1 : -1;
+  // Normal value of a point: y - x for '/', x + y for '\'. The band is the open range (c, c + 1).
+  const value = (x: number, y: number) => (slope === '/' ? y - x : x + y);
+  const c = slope === '/' ? j0 - i0 : i0 + j0;
+  const out = new Set<string>();
+  for (let t = 0; t < steps; t++) {
+    for (let b = -1; b <= 1; b++) {
+      const i = i0 + t;
+      const j = j0 + sign * t + (slope === '/' ? b : -b);
+      for (let d = 0; d < 4; d++) {
+        const cx = i + 0.5, cy = j + 0.5;
+        const ax = i + CORNER_OFFSETS[d][0] / 2, ay = j + CORNER_OFFSETS[d][1] / 2;
+        const bx = i + CORNER_OFFSETS[(d + 1) % 4][0] / 2, by = j + CORNER_OFFSETS[(d + 1) % 4][1] / 2;
+        const v = value((cx + ax + bx) / 3, (cy + ay + by) / 3);
+        if (v > c + 1e-9 && v < c + 1 - 1e-9) out.add(cellKey(i, j, d));
+      }
+    }
+  }
+  return [...out];
+}

@@ -1,3 +1,4 @@
+import { wallRing } from './helpers/walls';
 import { describe, expect, it } from 'vitest';
 import { cellKey } from '../src/sim/grid';
 import { createDefaultShip } from './helpers/exampleShip';
@@ -13,6 +14,7 @@ const K = (i: number, j: number, d: number) => cellKey(i, j, d);
 function room(cols: number, rows: number, bunks: [number, number][] = []): Ship {
   const s = new Ship();
   for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) for (let d = 0; d < 4; d++) s.setFloor(K(i, j, d), true);
+  wallRing(s, cols, rows);
   for (const [i, j] of bunks) expect(s.placeMachine(K(i, j, 0), 'koje')).toBe(true);
   return s;
 }
@@ -140,7 +142,7 @@ describe('crew (M5a)', () => {
     sim.crew[1].body.brain.missing = true;
     stepSim(ship, sim, DT);
     const data = JSON.parse(JSON.stringify(ship.toJSON()));
-    expect(data.version).toBe(22);
+    expect(data.version).toBe(23);
     const loaded = Ship.fromJSON(data);
     const sim2 = createSim(loaded, lcg(22));
     expect(sim2.crew.map((c) => c.name)).toEqual(sim.crew.map((c) => c.name));

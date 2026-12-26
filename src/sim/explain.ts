@@ -5,14 +5,6 @@ import { breachedRooms, levelOf } from './air';
 import { BROKEN_AT, CO2_SUFFOCATE, O2_SAFE_MAX, O2_SUFFOCATE, TANK_CAPACITY } from './constants';
 import type { Report, SimState } from './world';
 import { machineCells } from './machines';
-import { EDGE_INDICES, edgeKey, parseCell } from './grid';
-
-/** The edge keys around a triangle. */
-function cellEdgeKeys(cell: string): string[] {
-  const [i, j, d] = parseCell(cell);
-  return EDGE_INDICES.map((e) => edgeKey(i, j, d, e));
-}
-
 /** The reason a machine does not work, and up to two steps on from it: at most three lines. Every issue has at least two (SM6 phase 12). */
 export function explain(ship: Ship, sim: SimState, rep: Report, anchor: string): string[] {
   const lines: string[] = [];
@@ -56,7 +48,7 @@ export function explain(ship: Ship, sim: SimState, rep: Report, anchor: string):
     lines.push('Breaches drain the tanks while it is offline.');
     lines.push(`Condition ${cond} %, ${rep.powered.has(anchor) ? 'powered' : 'no power'}.`);
   } else if (text.includes('Room sealed by System Terminal')) {
-    const open = sim.breaches.some((e) => roomCells.some((k) => breachTouches(k, e)));
+    const open = breachedRooms(ship, sim.breaches).has(room?.anchor ?? anchor);
     const burning = roomCells.some((k) => (sim.fire?.[k] ?? 0) > 0);
     lines.push(`The room is ${open ? 'open to space' : burning ? 'burning' : 'sealed by the terminal'}.`);
     lines.push('Seal the breach or put out the fire; the terminal then allows O₂ again.');
@@ -86,11 +78,6 @@ export function explain(ship: Ship, sim: SimState, rep: Report, anchor: string):
   // Fallback: at least two lines for every issue
   if (lines.length < 2) lines.push(`Condition ${cond} %, ${rep.powered.has(anchor) ? 'on the grid' : 'off the grid'}.`);
   return lines.slice(0, 3);
-}
-
-/** Whether a breach edge lies on a triangle's edge (its room is open to space there). */
-function breachTouches(cell: string, edge: string): boolean {
-  return cellEdgeKeys(cell).includes(edge);
 }
 
 /** Warning flags per room (keyed by the room's anchor): a breach, no power, or bad air (SM6 spec p01 §4.4). */

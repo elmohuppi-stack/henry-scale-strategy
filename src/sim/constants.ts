@@ -40,10 +40,8 @@ export const START_O2_TANK = TANK_CAPACITY / 2;
 export const START_CO2_TANK = 100;
 /** A door closes when the total pressure (O2 + CO2 level) differs by more than this in kPa */
 export const DOOR_CLOSE_KPA = 6;
-/** Gas loss at a breach in percent per second of the room's gas */
-export const BREACH_LOSS = 20;
-/** Hull plating: % of a room's gas lost per sim second for each open (unplated) outer edge; cap for all holes together */
-export const OPEN_EDGE_LOSS = 60;
+/** Leak points (triangle-tiles §3.4): % of a room's gas lost per sim second for each leak point; cap for all holes together */
+export const LEAK_POINT_LOSS = 30;
 export const MAX_LOSS = 95;
 /** A room below this total pressure (O2 + CO2, kPa) is in vacuum (SM6 phase 2) */
 export const VACUUM_KPA = 2;

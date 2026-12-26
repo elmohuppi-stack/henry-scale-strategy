@@ -9,7 +9,32 @@ import { MACHINES } from './machines';
 import { writeLog, roomName } from './log';
 import { OUTER_PARTS } from './body';
 import { injureWorn } from './items';
-import { cellKey, centroid, EDGE_INDICES, edgeKey, neighbor, parseCell, squareAnchor, squareNeighbors, type Pt } from './grid';
+import { cellKey, centroid, EDGE_INDICES, edgeKey, neighbor, parseCell, squareAnchor, squareNeighbors, touching, type Pt } from './grid';
+
+/** Fire passes through a shared lattice point at this fraction of the edge chance (triangle-tiles §3.7) */
+const POINT_SPREAD = 0.3;
+
+/**
+ * The room a burning triangle belongs to. A door square's triangles belong to no room, so such a triangle burns
+ * as part of an adjacent room (triangle-tiles §3.5); otherwise its fire would be dropped at once.
+ */
+function fireRoom(ship: Ship, k: string): ReturnType<Ship['roomAt']> {
+  const own = ship.roomAt(k);
+  if (own) return own;
+  for (const n of touching(k)) {
+    if (!ship.floor.has(n) || ship.doorGroups.has(n.split(',').slice(0, 2).join(','))) continue;
+    const r = ship.roomAt(n);
+    if (r) return r;
+  }
+  return undefined;
+}
+
+/** A door square whose door is closed right now counts as wall for fire (triangle-tiles §3.5). */
+function closedDoorTri(ship: Ship, closed: Set<string>, k: string): boolean {
+  const [i, j] = parseCell(k);
+  if (!ship.doorGroups.has(`${i},${j}`)) return false;
+  return [0, 1, 2, 3].some((d) => closed.has(edgeKey(i, j, d, 2)));
+}
 
 /**
  * Fire on a square: the strongest of its four triangles. Fire spreads and is put out per triangle, but the crew
@@ -107,7 +132,7 @@ export function fireStep(ship: Ship, sim: SimState, dt: number, closed: Set<stri
   for (const k of Object.keys(sim.fire)) {
     if (!ship.floor.has(k)) { delete next[k]; continue; }
     let I = sim.fire[k];
-    const room = ship.roomAt(k);
+    const room = fireRoom(ship, k);
     if (!room) { delete next[k]; continue; }
     const size = room.cells.length;
     const total = levelOf(sim, 'o2', room.anchor, size) + levelOf(sim, 'co2', room.anchor, size);
@@ -120,14 +145,21 @@ export function fireStep(ship: Ship, sim: SimState, dt: number, closed: Set<stri
       const use = Math.min(FIRE_O2_PER_S * I * dt, sim.o2[room.anchor] ?? 0);
       sim.o2[room.anchor] = (sim.o2[room.anchor] ?? 0) - use;
       sim.co2[room.anchor] = (sim.co2[room.anchor] ?? 0) + use;
-      // Spread to neighbours across open edges (not walls, not closed doors)
+      // Spread to touching floor triangles (triangle-tiles §3.7): across an open edge at the full chance, through a
+      // shared point only at POINT_SPREAD of it. Wall tiles and space never burn; closed doors stop it.
       const [i, j, d] = parseCell(k);
+      const onEdge = new Set<string>();
       for (const e of EDGE_INDICES) {
         const nk = cellKey(...neighbor(i, j, d, e));
+        onEdge.add(nk);
         if (!ship.floor.has(nk)) continue;
         const ed = edgeKey(i, j, d, e);
         if (ship.walls.has(ed) || closed.has(ed)) continue;
         if (sim.rng() < FIRE_SPREAD_PER_S * I * dt) spread.set(nk, Math.max(spread.get(nk) ?? 0, FIRE_SPREAD_I));
+      }
+      for (const nk of touching(k)) {
+        if (onEdge.has(nk) || !ship.floor.has(nk) || closedDoorTri(ship, closed, nk)) continue;
+        if (sim.rng() < FIRE_SPREAD_PER_S * I * dt * POINT_SPREAD) spread.set(nk, Math.max(spread.get(nk) ?? 0, FIRE_SPREAD_I));
       }
     }
     if (I <= 0) {

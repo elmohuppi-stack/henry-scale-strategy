@@ -25,8 +25,10 @@ export interface SimSnapshot {
   tankGas: Record<string, 'o2' | 'co2'>;
   ventOn: Record<string, boolean>;
   charge: Record<string, number>;
-  /** Hull breaches (edges) */
+  /** Breaches (wall squares) */
   breaches: string[];
+  /** Rooms in vacuum as of the last step, so a load does not log them again */
+  vacuumSeen: string[];
   /** Ice chunks drifting around the ship, and the counters for new ones */
   chunks: SimState['chunks'];
   nextChunkAt: number;
@@ -54,7 +56,7 @@ export function snapshotSim(sim: SimState): SimSnapshot {
     time: sim.time, water: sim.water, wastewater: sim.wastewater, biomass: sim.biomass, ice: sim.ice, food: sim.food,
     waterRate: sim.waterRate, lastDay: sim.lastDay,
     o2: { ...sim.o2 }, co2: { ...sim.co2 }, tanks: { ...sim.tanks }, tankGas: { ...sim.tankGas },
-    ventOn: { ...sim.ventOn }, charge: { ...sim.charge }, breaches: [...sim.breaches],
+    ventOn: { ...sim.ventOn }, charge: { ...sim.charge }, breaches: [...sim.breaches], vacuumSeen: [...(sim.vacuumSeen ?? [])],
     chunks: sim.chunks.map((c) => ({ ...c })), nextChunkAt: sim.nextChunkAt, nextChunkId: sim.nextChunkId,
     airlocks: JSON.parse(JSON.stringify(sim.airlocks)), airlockOpen: [...sim.airlockOpen],
     electroOn: { ...sim.electroOn }, electroWant: { ...sim.electroWant }, burnAcc: { ...(sim.burnAcc ?? {}) },
@@ -87,6 +89,7 @@ export function restoreSim(ship: Ship, sim: SimState, snap: SimSnapshot): number
   sim.ventOn = { ...snap.ventOn };
   sim.charge = { ...snap.charge };
   sim.breaches = [...snap.breaches];
+  sim.vacuumSeen = [...(snap.vacuumSeen ?? [])];
   sim.chunks = snap.chunks.map((c) => ({ ...c }));
   sim.nextChunkAt = snap.nextChunkAt; sim.nextChunkId = snap.nextChunkId;
   sim.airlocks = JSON.parse(JSON.stringify(snap.airlocks));

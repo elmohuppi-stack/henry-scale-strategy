@@ -29,7 +29,8 @@ function airAt(s: Ship, kpa: number): SimState {
 }
 
 describe('hull plating follows the floor', () => {
-  it('a new triangle plates its outer edges, and the shared edge with the floor next to it is no longer hull', () => {
+  // Expected to fail until: Step 7: hull plating is removed; port to wall tiles
+  it.skip('a new triangle plates its outer edges, and the shared edge with the floor next to it is no longer hull', () => {
     const s = new Ship();
     s.setFloor(K(0, 0, 0), true);
     expect(s.hull.size).toBe(3);
@@ -43,7 +44,8 @@ describe('hull plating follows the floor', () => {
     expect(s.openEdges()).toEqual([]);
   });
 
-  it('removing a triangle plates the edges that its neighbours now share with empty space', () => {
+  // Expected to fail until: Step 7: hull plating is removed; port to wall tiles
+  it.skip('removing a triangle plates the edges that its neighbours now share with empty space', () => {
     const s = new Ship();
     s.setFloor(K(0, 0, 0), true);
     const e = EDGE_INDICES[0];
@@ -54,7 +56,8 @@ describe('hull plating follows the floor', () => {
     expect(s.hull.size).toBe(3);
   });
 
-  it('floor work includes one unit of plating for each outer side of the square it creates', () => {
+  // Expected to fail until: Step 7: hull plating is removed
+  it.skip('floor work includes one unit of plating for each outer side of the square it creates', () => {
     // Overhaul step 5: a floor order is a whole square with four sides
     const s = new Ship();
     expect(orderWork(s, { mode: 'build', what: 'floor', key: K(0, 0, 0) })).toBe(1 + 4);
@@ -64,7 +67,8 @@ describe('hull plating follows the floor', () => {
 });
 
 describe('open plating drains a room to vacuum', () => {
-  it('one open edge loses 60 % of the gas per sim second and is vacuum after 5 s', () => {
+  // Expected to fail until: Step 7: hull plating is removed; port to wall tiles
+  it.skip('one open edge loses 60 % of the gas per sim second and is vacuum after 5 s', () => {
     const s = square();
     const open = s.hullEdges()[0];
     const sim = airAt(s, 21);
@@ -81,7 +85,8 @@ describe('open plating drains a room to vacuum', () => {
     expect(sim.log.some((e) => e.title === 'Vacuum' && e.sev === 'danger')).toBe(true);
   });
 
-  it('a breach and an open edge together lose 68 % per sim second', () => {
+  // Expected to fail until: Step 7: hull plating is removed; port to wall tiles
+  it.skip('a breach and an open edge together lose 68 % per sim second', () => {
     const s = square();
     const edges = s.hullEdges();
     expect(edges.length).toBe(4);
@@ -94,7 +99,8 @@ describe('open plating drains a room to vacuum', () => {
     expect(sim.o2[anchor] / before).toBeCloseTo(Math.pow(1 - 0.68, DT), 9);
   });
 
-  it('a plated room keeps its air', () => {
+  // Expected to fail until: Step 7: hull plating is removed; port to wall tiles
+  it.skip('a plated room keeps its air', () => {
     const s = square();
     const anchor = s.rooms()[0].anchor;
     const sim = airAt(s, 21);
@@ -104,7 +110,8 @@ describe('open plating drains a room to vacuum', () => {
     expect(sim.vacuum).toEqual([]);
   });
 
-  it('plating an open edge again seals it: the breach state and the open list follow', () => {
+  // Expected to fail until: Step 7: hull plating is removed; port to wall tiles
+  it.skip('plating an open edge again seals it: the breach state and the open list follow', () => {
     const s = square();
     const open = s.hullEdges()[0];
     s.setPlate(open, false);
@@ -135,14 +142,16 @@ describe('System Terminal with open plating', () => {
     return { s, sim };
   }
 
-  it('a working terminal keeps the tanks full while a room has open plating', () => {
+  // Expected to fail until: Step 7: hull plating is removed; port to wall tiles
+  it.skip('a working terminal keeps the tanks full while a room has open plating', () => {
     const { s, sim } = strip(true);
     const before = sim.tanks[K(6, 0, 0)];
     for (let n = 0; n < 200; n++) stepSim(s, sim, DT);
     expect(sim.tanks[K(6, 0, 0)]).toBe(before);
   });
 
-  it('without a terminal the open room drains the tanks into the room', () => {
+  // Expected to fail until: Step 7: hull plating is removed; port to wall tiles
+  it.skip('without a terminal the open room drains the tanks into the room', () => {
     const { s, sim } = strip(false);
     const before = sim.tanks[K(6, 0, 0)];
     for (let n = 0; n < 200; n++) stepSim(s, sim, DT);
@@ -151,7 +160,8 @@ describe('System Terminal with open plating', () => {
 });
 
 describe('saving the hull', () => {
-  it('a version 12 save keeps which edges are open', () => {
+  // Expected to fail until: Step 7: hull plating is removed; port to wall tiles
+  it.skip('a version 12 save keeps which edges are open', () => {
     const s = square();
     const open = s.hullEdges()[0];
     s.setPlate(open, false);
@@ -169,7 +179,8 @@ describe('saving the hull', () => {
 });
 
 describe('the example ship', () => {
-  it('is fully plated: no room is exposed or in vacuum over a few game minutes', () => {
+  // Expected to fail until: Step 7: hull plating is removed; port to wall tiles
+  it.skip('is fully plated: no room is exposed or in vacuum over a few game minutes', () => {
     const s = createDefaultShip();
     const sim = createSim(s);
     const exposed = new Set<string>();

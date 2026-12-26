@@ -1,9 +1,10 @@
 // Planned construction (M5.5, step 2). Floor, walls, doors, cables and pipes are orders the crew carries out.
 // An order is a plan until a crew member finishes it; only then does the ship change.
 // Rules: docs/milestone 5.5 revamps.md, section 2.
-// Overhaul step 5: a floor order is about a whole square, keyed by the square's anchor (its bottom triangle).
+// Triangle tiles (step 4): floor and wall orders are per triangle, each a quarter of the old square work. A stand
+// is a walkable square (all four triangles floor) whose 3 × 3 neighbourhood holds the target.
 
-import { cellKey, EDGE_INDICES, edgeCells, neighbor, parseCell, squareAnchor, squareNeighbors } from './grid';
+import { cellKey, EDGE_INDICES, edgeCells, neighbor, parseCell, squareAnchor, subTiles } from './grid';
 import type { Ship } from './ship';
 
 export type OrderWhat = 'floor' | 'wall' | 'door' | 'cable' | 'pipe' | 'co2pipe' | 'machine' | 'hull' | 'airlockDoor';
@@ -13,16 +14,16 @@ export type OrderMode = 'build' | 'decon';
 export interface Order { mode: OrderMode; what: OrderWhat; key: string }
 
 /** Work in real seconds at construction level 0 */
-export const ORDER_WORK_S: Record<OrderWhat, number> = { floor: 1, wall: 1, door: 2, cable: 1, pipe: 1, co2pipe: 1, machine: 3, hull: 2, airlockDoor: 2 };
+export const ORDER_WORK_S: Record<OrderWhat, number> = { floor: 0.25, wall: 0.25, door: 2, cable: 1, pipe: 1, co2pipe: 1, machine: 3, hull: 2, airlockDoor: 2 };
 /** Extra work per outer edge that a floor order plates (or unplates) (SM6 phase 2) */
 export const HULL_WORK_S = 1;
 export const ORDER_NAMES: Record<OrderWhat, string> = { floor: 'floor', wall: 'wall', door: 'door', cable: 'cable', pipe: 'O2 pipe', co2pipe: 'CO2 pipe', machine: 'machine', hull: 'hull plating', airlockDoor: 'airlock door' };
 export const ORDER_WHATS: OrderWhat[] = ['floor', 'wall', 'door', 'cable', 'pipe', 'co2pipe', 'machine', 'hull', 'airlockDoor'];
 const ORDER_MODES: OrderMode[] = ['build', 'decon'];
 
-/** The key an order is stored under: a floor order is the square, so any of its triangles names the same order. */
-export function orderKey(what: OrderWhat, key: string): string {
-  return what === 'floor' ? squareAnchor(key) : key;
+/** The key an order is stored under: a floor or wall order is its triangle, the others their edge, cell or anchor. */
+export function orderKey(_what: OrderWhat, key: string): string {
+  return key;
 }
 
 export function orderId(o: Order): string {
@@ -32,8 +33,8 @@ export function orderId(o: Order): string {
 /** Whether the thing the order is about is in place on the ship now. */
 export function isBuilt(ship: Ship, o: Order): boolean {
   switch (o.what) {
-    case 'floor': { const [i, j] = parseCell(o.key); return ship.hasSquare(i, j); }
-    case 'wall': return ship.walls.has(o.key);
+    case 'floor': return ship.floor.has(o.key);
+    case 'wall': return ship.wallTiles.has(o.key);
     case 'door': return ship.doors.has(o.key);
     case 'cable': return ship.cables.has(o.key);
     case 'pipe': return ship.pipes.has(o.key);
@@ -61,7 +62,17 @@ export function orderStand(ship: Ship, o: Order): string | null {
 }
 
 function standOf(ship: Ship, o: Order): string | null {
-  if (o.what === 'wall' || o.what === 'door' || o.what === 'hull' || o.what === 'airlockDoor') {
+  if (o.what === 'floor' || o.what === 'wall') {
+    // A walkable square whose 3 × 3 neighbourhood holds the target triangle
+    const [i, j] = parseCell(o.key);
+    for (let di = -1; di <= 1; di++) {
+      for (let dj = -1; dj <= 1; dj++) {
+        if (ship.hasSquare(i + di, j + dj)) return cellKey(i + di, j + dj, 0);
+      }
+    }
+    return null;
+  }
+  if (o.what === 'door' || o.what === 'hull' || o.what === 'airlockDoor') {
     const [a, b] = edgeCells(o.key);
     const ka = cellKey(...a);
     const kb = cellKey(...b);
@@ -70,13 +81,6 @@ function standOf(ship: Ship, o: Order): string | null {
     return null;
   }
   const [i, j] = parseCell(o.key);
-  if (o.what === 'floor') {
-    // A planned square is worked from a built neighbour square (a crew member cannot stand on what is not there)
-    for (const [ni, nj] of squareNeighbors(i, j)) {
-      if (ship.hasSquare(ni, nj)) return cellKey(ni, nj, 0);
-    }
-    return null;
-  }
   if (ship.floor.has(o.key)) return o.key;
   // Planned cable or pipe: worked from a built neighbor (a crew member cannot stand on what is not there)
   const [, , d] = parseCell(o.key);
@@ -93,11 +97,15 @@ export function orderProblem(ship: Ship, o: Order): string | null {
   if (o.mode === 'build' && built) return `The ${ORDER_NAMES[o.what]} is already there.`;
   if (o.mode === 'decon' && !built) return `There is no ${ORDER_NAMES[o.what]} to take down.`;
   if (o.mode === 'build' && o.what === 'hull' && ship.edgeKind(o.key) !== 'hull') return 'Plating goes on the outer hull only.';
+  if (o.mode === 'build' && (o.what === 'floor' || o.what === 'wall')) {
+    const [i, j] = parseCell(o.key);
+    const occ = ship.derive().occ;
+    if (subTiles(i, j).some((k) => occ.has(cellKey(...k)))) return 'Clear the square first.';
+  }
   if (o.mode === 'build' && o.what === 'airlockDoor' && !ship.airlockAllowed(o.key)) return 'An airlock door needs an interior edge or a plated hull edge, with no machine on it.';
   // Cables and pipes need floor, built or planned. Walls and doors wait for a built side (see orderStand).
   if (o.mode === 'build' && (o.what === 'cable' || o.what === 'pipe' || o.what === 'co2pipe')) {
-    const [i, j] = parseCell(o.key);
-    const floorHere = ship.hasSquare(i, j) || floorPlanned(ship, squareAnchor(o.key));
+    const floorHere = ship.floor.has(o.key) || floorPlanned(ship, o.key);
     if (!floorHere) return 'Cables and pipes need floor first.';
   }
   return null;
@@ -107,13 +115,8 @@ export function orderProblem(ship: Ship, o: Order): string | null {
 export function applyOrder(ship: Ship, o: Order): boolean {
   const on = o.mode === 'build';
   switch (o.what) {
-    case 'floor': {
-      const [i, j] = parseCell(o.key);
-      return ship.setSquare(i, j, on);
-    }
-    case 'wall':
-      if (!on) ship.setDoor(o.key, false);
-      return ship.setWall(o.key, on);
+    case 'floor': return ship.setFloor(o.key, on);
+    case 'wall': return ship.setWallTile(o.key, on);
     case 'door': return ship.setDoor(o.key, on);
     case 'cable': return ship.setCable(o.key, on);
     case 'pipe': return ship.setPipe(o.key, on);
@@ -124,22 +127,9 @@ export function applyOrder(ship: Ship, o: Order): boolean {
   }
 }
 
-/**
- * Work in sim seconds for one order. A floor order also takes HULL_WORK_S for each outer side of the square it
- * creates (build) or opens (decon), because the crew plates those sides as part of the floor work.
- */
-export function orderWork(ship: Ship, o: Order): number {
-  let w = ORDER_WORK_S[o.what];
-  if (o.what === 'floor') {
-    const [i, j] = parseCell(o.key);
-    let sides = 0;
-    for (const [ni, nj] of squareNeighbors(i, j)) {
-      const nFloor = ship.hasSquare(ni, nj);
-      if (o.mode === 'build' ? !nFloor : nFloor) sides++;
-    }
-    w += HULL_WORK_S * sides;
-  }
-  return w;
+/** Work in sim seconds for one order (a floor or wall triangle is a quarter of a square). */
+export function orderWork(_ship: Ship, o: Order): number {
+  return ORDER_WORK_S[o.what];
 }
 
 /** Reads one order from saved data. Returns null for anything that is not a valid order. */

@@ -4,7 +4,7 @@
 
 import { createDefaultShip, defaultShipCenter } from './sim/defaultShip';
 import { exposureOf, levelAt } from './sim/air';
-import { cellKey, centroid, distToSegment, edgeCells, edgeWorld, FIELD_AREA_M2, nearestEdge, nearestLattice, parseCell, pointToCell, squareCenter, type Pt } from './sim/grid';
+import { cellKey, centroid, diagonalStrip, edgeCells, edgeWorld, FIELD_AREA_M2, isCenter, nearestEdge, nearestLattice, parseCell, parseEdge, pointToCell, squareCenter, subTiles, type Pt } from './sim/grid';
 import { recordChanges, type LogEntry, writeLog } from './sim/log';
 import { explain, roomFlags } from './sim/explain';
 import { BROKEN_AT, CO2_SAFE_MAX, DAY_SECONDS, ELECTRO_FILL_TARGET, EVA_SEAL_MIN, MAINTAIN_AT, O2_TARGET_MIN, SUIT_RETURN_AT, VACUUM_KPA } from './sim/constants';
@@ -366,12 +366,51 @@ function applyHull(edges: string[], remove: boolean): void {
   }
   if (openRoom) flashMsg(tr('Removing plating opens the {room} to space.', { room: tr(openRoom) }));
 }
+/**
+ * The triangles a wall on this edge takes: the whole square on the side without a door (the full-square rule of
+ * triangle-tiles, until the wall tool paints per triangle in step 6).
+ */
+function wallTrianglesOf(edge: string): string[] {
+  for (const [i, j] of edgeCells(edge)) {
+    if (ship.doorAt(`${i},${j}`)) continue;
+    return subTiles(i, j).map((k) => cellKey(...k));
+  }
+  return [];
+}
+
 /** Walls on edges. Removing also removes doors. */
+/** A diagonal drag: from its first to its last square, the drag runs one square per step along a diagonal (triangle-tiles §5). */
+function diagonalDragStrip(start: Pt, end: Pt): { i0: number; j0: number; steps: number; slope: '/' | '\\' } | null {
+  const a = pointToCell(start[0], start[1]), b = pointToCell(end[0], end[1]);
+  const di = b[0] - a[0], dj = b[1] - a[1];
+  if (Math.abs(di) < 2 || Math.abs(di) !== Math.abs(dj)) return null;
+  const slope = Math.sign(di) === Math.sign(dj) ? '/' : '\\';
+  return { i0: Math.min(a[0], b[0]), j0: slope === '/' ? Math.min(a[1], b[1]) : Math.max(a[1], b[1]), steps: Math.abs(di), slope };
+}
+
+/** Paints (or removes) the standard diagonal strip as wall orders, one per triangle (the strip is airtight). */
+function applyDiagonalWalls(dg: { i0: number; j0: number; steps: number; slope: '/' | '\\' }, remove: boolean): void {
+  for (const k of diagonalStrip(dg.i0, dg.j0, dg.steps, dg.slope)) construct(remove ? 'decon' : 'build', 'wall', k);
+}
+
+/** A click on a half-diagonal inside a square makes a 2-square diagonal door on the wall strip there (§3.5). */
+function diagonalDoorAt(p: Pt): boolean {
+  const [a, b] = parseEdge(nearestEdge(p[0], p[1]));
+  if (!isCenter(a) && !isCenter(b)) return false;
+  const [i, j] = pointToCell(p[0], p[1]);
+  const before = ship.toJSON();
+  for (const [j2, i2] of [[j + 1, i], [j - 1, i], [j, i + 1], [j, i - 1]] as const) {
+    if (ship.setDiagonalDoor([`${i},${j}`, `${i2},${j2}`])) { commit(before); dirty = true; return true; }
+  }
+  flashMsg('A diagonal door needs two squares along a wall strip.');
+  return true;
+}
+
 function applyWalls(edges: string[], remove: boolean): void {
   for (const e of edges) {
-    if (!remove) { construct('build', 'wall', e); continue; }
+    if (!remove) { for (const k of wallTrianglesOf(e)) construct('build', 'wall', k); continue; }
     construct('decon', 'door', e); // a door goes with its wall
-    construct('decon', 'wall', e);
+    for (const k of wallTrianglesOf(e)) construct('decon', 'wall', k);
   }
 }
 /** Lines and areas: walls use the edges (or the outline of an area), other tools use the triangles. */
@@ -421,14 +460,14 @@ function machineAction(p: Pt): void {
   commit(before);
 }
 
-/** The breach edge nearest to p (within reach), or null. */
-function nearestBreach(p: Pt, maxDist = 0.6): string | null {
+/** The breach (a wall square) nearest to p (within reach), or null. */
+function nearestBreach(p: Pt, maxDist = 0.8): string | null {
   let best: string | null = null;
   let bestD = maxDist;
-  for (const e of sim.breaches) {
-    const [a, b] = edgeWorld(e);
-    const d = distToSegment(p, a, b);
-    if (d < bestD) { bestD = d; best = e; }
+  for (const sq of sim.breaches) {
+    const [i, j] = sq.split(',').map(Number);
+    const d = Math.hypot(p[0] - (i + 0.5), p[1] - (j + 0.5));
+    if (d < bestD) { bestD = d; best = sq; }
   }
   return best;
 }
@@ -440,12 +479,12 @@ function queueRepair(cell: string): void {
   if (!roster.jobs.some((j) => j.kind === 'repair' && j.cell === cell)) addJob(roster.jobs, { kind: 'repair', cell, to: null });
 }
 
-/** Queues a repair job for the breach on an edge; the crew seals it. */
-function queueBreachRepair(edge: string): void {
+/** Queues a repair job for a breached wall square; the crew seals it from the room side. */
+function queueBreachRepair(sq: string): void {
   const before = ship.toJSON();
   const roster = ship.crewState;
   if (!roster) { flashMsg('No crew on this ship to seal the breach.'); return; }
-  const k = breachCell(ship, edge);
+  const k = breachCell(ship, ship.breachSide(sq));
   if (roster.jobs.some((j) => j.kind === 'repair' && j.cell === k)) { flashMsg('A repair is already queued here.'); return; }
   addJob(roster.jobs, { kind: 'repair', cell: k, to: null });
   flashMsg(roster.crew.some(isAlive) ? 'Repair queued for the crew.' : 'Repair queued: nobody on board yet.');
@@ -835,8 +874,8 @@ canvas.addEventListener('pointerdown', (e) => {
     return;
   }
   if (tool === 'repair') {
-    const edge = nearestBreach(p);
-    if (edge) { queueBreachRepair(edge); return; }
+    const sq = nearestBreach(p);
+    if (sq) { queueBreachRepair(sq); return; }
   }
   const remove = tool === 'floor-remove' || tool === 'wall-remove' || tool === 'hull-remove' || tool === 'repair' || e.shiftKey;
   stroke = {
@@ -851,7 +890,7 @@ canvas.addEventListener('pointerdown', (e) => {
     edges: new Set(),
   };
   if (tool === 'cancel') cancelPlansAt(p);
-  else if (tool === 'door') construct('build', 'door', nearestEdge(p[0], p[1]));
+  else if (tool === 'door') { if (!diagonalDoorAt(p)) construct('build', 'door', nearestEdge(p[0], p[1])); }
   else if (tool === 'door-remove') construct('decon', 'door', nearestEdge(p[0], p[1]));
   else if (isCellTool() && shape === 'brush') paintAt(p, remove);
   else if (isWallTool() && shape === 'free') stroke.edges.add(nearestEdge(p[0], p[1]));
@@ -884,7 +923,10 @@ function endPointer(): void {
   if (st.shape === 'free') {
     // A hull tool drawn as a line plates or strips hull edges, not walls (SM6 phase 2)
     if (st.tool === 'hull' || st.tool === 'hull-remove') applyHull([...st.edges], st.remove);
-    else applyWalls([...st.edges], st.remove);
+    else {
+      const dg = isWallTool() ? diagonalDragStrip(st.start, st.cur) : null;
+      if (dg) applyDiagonalWalls(dg, st.remove); else applyWalls([...st.edges], st.remove);
+    }
   } else if (st.shape && st.shape !== 'brush') {
     let target = shapeTarget(st.shape, st.start, st.cur, opts);
     // A single click on a line places one edge
@@ -1639,7 +1681,7 @@ function airlockHtml(ar: AirlockRoom): string {
 
 function roomHullRows(room: Room): string {
   const ex = exposureOf(ship, sim.breaches).get(room.anchor);
-  const hull = ex ? `<span style="color:#ff7b7b">${tr('Open to space')}: ${ex.open} ${tr('open edge(s)')}, ${ex.breaches} ${tr('breach(es)')}</span>` : tr('Sealed');
+  const hull = ex ? `<span style="color:#ff7b7b">${tr('Open to space')}: ${ex.open} ${tr('leak point(s)')}, ${ex.breaches} ${tr('breach(es)')}</span>` : tr('Sealed');
   const kpa = ((sim.o2[room.anchor] ?? 0) + (sim.co2[room.anchor] ?? 0)) / room.cells.length;
   const vac = kpa < VACUUM_KPA ? ` · <span style="color:#9fb0c8">${tr('vacuum')}</span>` : '';
   return `<tr><td>${tr('Hull')}</td><td>${hull}</td></tr><tr><td>${tr('Pressure')}</td><td>${kpa.toFixed(1)} kPa${vac}</td></tr>`;
@@ -1876,7 +1918,7 @@ function fluctuation(): string {
 
 function overlay(): Overlay {
   const ov: Overlay = {
-    brushCells: [], brushMode: 'add', edgePreview: [], edgeMode: 'wall', latticeMarker: null,
+    brushCells: [], brushMode: 'add', edgePreview: [], edgeMode: 'wall', latticeMarker: null, leakDots: [],
     hoverRoom: null, selectedRoom: null, selectedMachine: selectedMachine, machinePreview: null,
     roomFlags: roomFlagCache,
     openEdges: ship.openEdges(),
@@ -1888,7 +1930,7 @@ function overlay(): Overlay {
     air: (c) => levelAt(ship, sim, c, 'o2'),
     co2: (c) => levelAt(ship, sim, c, 'co2'),
     issues: lastReport?.issues ?? new Map(),
-    breaches: sim.breaches,
+    breaches: sim.breaches.flatMap((sq) => ship.breachEdges(sq)),
     unstable: sim.director.active.flatMap((a) => (a.id === 'reactor' && sim.director.clock < a.until ? [{ anchor: a.anchor, factor: a.factor }] : [])),
     bursts: burstList(),
     airlockDoors: [...ship.airlockDoors],
@@ -1914,6 +1956,7 @@ function overlay(): Overlay {
     highlightCrew: selectedCrew,
   };
   if (selectedCell) ov.selectedRoom = ship.roomAt(selectedCell) ?? null;
+  if (ov.mode === 'luft' || ov.mode === 'probleme' || isWallTool()) ov.leakDots = ship.leakPointList();
   if (tool === 'grab' && mouse) ov.highlightChunk = nearestChunk(mouse);
   if (!mouse || pan) return ov;
 

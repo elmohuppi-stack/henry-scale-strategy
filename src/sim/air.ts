@@ -8,12 +8,12 @@
 
 import type { MachineInst, Room, Ship } from './ship';
 import {
-  ALGAE_CO2_LOW, ALGAE_CO2_ON, ALGAE_CO2_TARGET_MIN, ALGAE_RATE_PER_DAY, BREACH_LOSS, CO2_STANDARD, CO2_SAFE_MAX,
+  ALGAE_CO2_LOW, ALGAE_CO2_ON, ALGAE_CO2_TARGET_MIN, ALGAE_RATE_PER_DAY, CO2_STANDARD, CO2_SAFE_MAX,
   CO2_SUFFOCATE, DAY_SECONDS, DOOR_CLOSE_KPA, DOOR_FLOW_K, O2_SAFE_MAX, O2_STANDARD, O2_SUFFOCATE, O2_TARGET_MIN,
-  START_CO2_TANK, START_O2_TANK, TANK_CAPACITY, MAX_LOSS, OPEN_EDGE_LOSS, VACUUM_KPA,
+  START_CO2_TANK, START_O2_TANK, TANK_CAPACITY, MAX_LOSS, LEAK_POINT_LOSS, VACUUM_KPA,
 } from './constants';
 import { outputFactor } from './health';
-import { cellKey, edgeCells } from './grid';
+import { cellKey, subTiles, touching } from './grid';
 import type { Gulp } from './path';
 import { DOOR_GULP_TRI } from './constants';
 
@@ -93,32 +93,37 @@ export function breathable(ship: Ship, sim: AirState, cell: string): boolean {
   return o2 >= O2_SUFFOCATE && o2 <= O2_SAFE_MAX && levelAt(ship, sim, cell, 'co2') < CO2_SUFFOCATE;
 }
 
-/** The rooms behind the breaches: the room on the inside of each breached edge. */
+/** The rooms behind the breaches: the rooms whose floor touches a breached square's wall tiles. */
 export function breachedRooms(ship: Ship, breaches: string[]): Set<string> {
   const out = new Set<string>();
-  for (const e of breaches) {
-    const [p, q] = edgeCells(e);
-    const inside = ship.floor.has(cellKey(...p)) ? p : q;
-    const room = ship.roomAt(cellKey(...inside));
-    if (room) out.add(room.anchor);
+  for (const sq of breaches) {
+    const [i, j] = sq.split(',').map(Number);
+    for (const t of subTiles(i, j)) {
+      const c = cellKey(...t);
+      if (!ship.wallTiles.has(c)) continue;
+      for (const n of touching(c)) {
+        if (!ship.floor.has(n)) continue;
+        const room = ship.roomAt(n);
+        if (room) out.add(room.anchor);
+      }
+    }
   }
   return out;
 }
 
 /**
- * Exposure per room: the breaches on its edges and its open (unplated) outer edges. Only rooms with at least one
- * hole appear. A breach is always on a plated edge (see syncSim); an open edge is outer with no plating.
+ * Exposure per room: its leak points (triangle-tiles §3.3, with breached wall squares counted as space) and the
+ * breaches next to it. Only rooms with at least one hole appear.
  */
 export function exposureOf(ship: Ship, breaches: string[]): Map<string, { breaches: number; open: number }> {
   const out = new Map<string, { breaches: number; open: number }>();
-  for (const room of ship.rooms()) if (room.open.length) out.set(room.anchor, { breaches: 0, open: room.open.length });
-  for (const e of breaches) {
-    const [p, q] = edgeCells(e);
-    const room = ship.roomAt(cellKey(...(ship.floor.has(cellKey(...p)) ? p : q)));
-    if (!room) continue;
-    const ex = out.get(room.anchor) ?? { breaches: 0, open: 0 };
-    ex.breaches++;
-    out.set(room.anchor, ex);
+  for (const [anchor, leaks] of ship.leaksWith(breaches)) out.set(anchor, { breaches: 0, open: leaks });
+  for (const sq of breaches) {
+    for (const anchor of breachedRooms(ship, [sq])) {
+      const ex = out.get(anchor) ?? { breaches: 0, open: 0 };
+      ex.breaches++;
+      out.set(anchor, ex);
+    }
   }
   return out;
 }
@@ -330,9 +335,9 @@ export function stepAir(
 
   const rooms = roomsByAnchor(ship);
 
-  // ---------- Exposed rooms leak both gases: each breach and each open edge takes its share per sim second ----------
+  // ---------- Exposed rooms leak both gases: each breach and each leak point takes its share per sim second ----------
   for (const [anchor, ex] of exposure) {
-    const keep = (1 - BREACH_LOSS / 100) ** ex.breaches * (1 - OPEN_EDGE_LOSS / 100) ** ex.open;
+    const keep = (1 - LEAK_POINT_LOSS / 100) ** ex.open;
     const loss = Math.min(MAX_LOSS, 100 * (1 - keep)); // % per sim second
     const f = (1 - loss / 100) ** dt;
     sim.o2[anchor] = (sim.o2[anchor] ?? 0) * f;

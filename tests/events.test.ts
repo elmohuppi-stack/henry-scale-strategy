@@ -36,14 +36,14 @@ describe('the five events (SM6 phase 9)', () => {
     return { ship, sim };
   }
 
-  it('meteor: one to three new breaches on plated edges, one summary log entry, no per-breach entries', () => {
+  it('meteor: one to three new breaches on wall squares, one summary log entry, no per-breach entries', () => {
     const { ship, sim } = start();
     const before = sim.breaches.length;
     expect(fireEvent(ship, sim, 'meteor')).toBe(true);
     const added = sim.breaches.length - before;
     expect(added).toBeGreaterThanOrEqual(1);
     expect(added).toBeLessThanOrEqual(3);
-    for (const e of sim.breaches) expect(ship.platedEdges()).toContain(e);
+    for (const e of sim.breaches) expect(ship.breachCandidates()).toContain(e);
     stepSim(ship, sim, DT);
     const titles = sim.log.map((e) => e.title);
     expect(titles.filter((t) => t === 'Micrometeorite strike').length).toBe(1);

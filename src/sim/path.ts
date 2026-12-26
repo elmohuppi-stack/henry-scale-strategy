@@ -35,7 +35,7 @@ export interface Walkable {
   /** Gulps made by passing closed doors during this step */
   gulps?: Gulp[];
   /** Airlock doors (SM6 phase 7): a closed one is passable only when passAirlock is set (path search) */
-  airlock?: Set<string>;
+  airlock?: ReadonlySet<string>;
   /** Triangles on fire above the avoid level (SM6 phase 10): crew don't step onto them, unless they stand on one */
   avoid?: Set<string>;
   passAirlock?: boolean;

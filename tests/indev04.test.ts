@@ -1,3 +1,4 @@
+import { wallRing } from './helpers/walls';
 import { describe, expect, it } from 'vitest';
 import { cellKey } from '../src/sim/grid';
 import { Ship, type ShipData } from '../src/sim/ship';
@@ -20,6 +21,7 @@ function patch(cols = 60, rows = 3): Ship {
       }
     }
   }
+  wallRing(s, cols, rows);
   return s;
 }
 
@@ -205,12 +207,9 @@ describe('breaches', () => {
     const sim = createSim(s, lcg(5));
     const e = breachRandom(s, sim, lcg(9))!;
     expect(sim.breaches).toEqual([e]);
-    const mid = (() => {
-      // midpoint of the breach edge
-      const [p, q] = e.split(';').map((x) => x.split(',').map(Number));
-      return [(p[0] + q[0]) / 4, (p[1] + q[1]) / 4] as const;
-    })();
-    expect(repairBreachAt(sim, [mid[0], mid[1]])).toBe(e);
+    // centre of the breached square
+    const [i, j] = e.split(',').map(Number);
+    expect(repairBreachAt(sim, [i + 0.5, j + 0.5])).toBe(e);
     expect(sim.breaches).toEqual([]);
   });
 
@@ -229,7 +228,7 @@ describe('save format 7', () => {
     expect(s.placeMachine(K(2, 0, 0), 'o2auslass')).toBe(true);
     s.setCableBroken(K(3, 0, 1), true);
     const data = JSON.parse(JSON.stringify(s.toJSON())) as ShipData;
-    expect(data.version).toBe(22);
+    expect(data.version).toBe(23);
     const back = Ship.fromJSON(data);
     expect(back.machineAt(K(2, 0, 0))?.type).toBe('o2auslass');
     expect(back.brokenCables.has(K(3, 0, 1))).toBe(true);

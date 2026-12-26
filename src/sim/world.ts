@@ -15,7 +15,7 @@
 //  - Ice chunks drift within reach of the hull. Grabbing one puts its ice into the hangar.
 //  - Every machine that does not work as expected gets an Issue with the reason (see Report.issues).
 
-import { cellKey, centroid, distToSegment, EDGE_INDICES, edgeCells, edgeKey, edgeWorld, neighbor, parseCell, type Pt } from './grid';
+import { cellKey, centroid, EDGE_INDICES, edgeKey, neighbor, parseCell, type Pt } from './grid';
 import { MACHINES, machineLoad, type MachineState } from './machines';
 import type { MachineInst, Ship } from './ship';
 import { CREW_SIZE, type Corpse, type CrewMember, decayName, ensureRecoverJob, isAlive, spawnCrew, stepCrew } from './crew';
@@ -35,7 +35,7 @@ import { directorStep, freshDirector, reactorFactor, type DirectorState } from '
 import { fireJobs, fireStep } from './fire';
 import { CO2_SAFE_MAX, CO2_SUFFOCATE, O2_SUFFOCATE, O2_TARGET_MIN } from './constants';
 
-export { BREACH_LOSS, DAY_SECONDS, FOOD_PER_PERSON_DAY, WATER_PER_PERSON_DAY, O2_PER_PERSON_DAY } from './constants';
+export { DAY_SECONDS, FOOD_PER_PERSON_DAY, WATER_PER_PERSON_DAY, O2_PER_PERSON_DAY } from './constants';
 export const DT = 0.1;
 export const REACTOR_MW = 120;
 /** Storage capacity of one battery in MWs (megawatt-seconds) */
@@ -264,34 +264,31 @@ export function syncSim(ship: Ship, sim: SimState): void {
   const bats = new Set([...ship.machines].filter(([, t]) => t === 'batterie').map(([a]) => a));
   for (const a of bats) if (sim.charge[a] === undefined) sim.charge[a] = 0;
   for (const a of Object.keys(sim.charge)) if (!bats.has(a)) delete sim.charge[a];
-  if (sim.breaches.length) {
-    const hull = new Set(ship.platedEdges());
-    sim.breaches = sim.breaches.filter((e) => hull.has(e));
-  }
+  if (sim.breaches.length) sim.breaches = sim.breaches.filter((sq) => ship.isWallSquare(sq));
   sim.rev = ship.revision;
 }
 
-/** Creates a breach on a random hull edge. Returns the edge or null. */
+/** Opens a breach on a random wall square that touches room floor and empty space. Returns the square or null. */
 export function breachRandom(ship: Ship, sim: SimState, rng: () => number = sim.rng): string | null {
-  const hull = ship.platedEdges().filter((e) => !sim.breaches.includes(e));
-  if (!hull.length) return null;
-  const e = hull[Math.floor(rng() * hull.length)];
-  sim.breaches.push(e);
-  return e;
+  const open = ship.breachCandidates().filter((sq) => !sim.breaches.includes(sq));
+  if (!open.length) return null;
+  const sq = open[Math.floor(rng() * open.length)];
+  sim.breaches.push(sq);
+  return sq;
 }
 
 export function sealBreaches(sim: SimState): void {
   sim.breaches = [];
 }
 
-/** Repairs the breach nearest to p (within maxDist squares). Returns the repaired edge or null. */
-export function repairBreachAt(sim: SimState, p: Pt, maxDist = 0.6): string | null {
+/** Repairs the breach nearest to p (within maxDist squares of its centre). Returns the repaired square or null. */
+export function repairBreachAt(sim: SimState, p: Pt, maxDist = 0.8): string | null {
   let best: string | null = null;
   let bestD = maxDist;
-  for (const e of sim.breaches) {
-    const [a, b] = edgeWorld(e);
-    const d = distToSegment(p, a, b);
-    if (d < bestD) { bestD = d; best = e; }
+  for (const sq of sim.breaches) {
+    const [i, j] = sq.split(',').map(Number);
+    const d = Math.hypot(p[0] - (i + 0.5), p[1] - (j + 0.5));
+    if (d < bestD) { bestD = d; best = sq; }
   }
   if (best !== null) sim.breaches = sim.breaches.filter((x) => x !== best);
   return best;
@@ -409,10 +406,26 @@ function topology(ship: Ship): Topology {
       pairs.push([k, nk, ek, ship.doors.has(ek)]);
     }
   }
-  for (const e of [...ship.doors, ...ship.airlockDoors]) {
-    const [p, q] = edgeCells(e);
-    const ra = ship.roomAt(cellKey(...p)), rb = ship.roomAt(cellKey(...q));
-    if (ra && rb) doorRooms.push([e, ra.anchor, rb.anchor]);
+  // A door group is crossed along its line (triangle-tiles §3.5): from the room on one end, through the door squares,
+  // into the room on the other end. Each end's door side is one door edge.
+  const acrossSquare = (i: number, j: number, d: number): [number, number] => {
+    const [ni, nj] = neighbor(i, j, d, 2);
+    return [ni, nj];
+  };
+  for (const sq of ship.doorGroups.keys()) {
+    const [i, j] = sq.split(',').map(Number);
+    for (let d = 0; d < 4; d++) {
+      const near = cellKey(...neighbor(i, j, d, 2));
+      const [ni, nj] = acrossSquare(i, j, d);
+      if (ship.doorGroups.has(`${ni},${nj}`)) continue; // the side faces the door line itself
+      const opp = (d + 2) % 4;
+      let cur: [number, number] = [i, j];
+      let next = acrossSquare(cur[0], cur[1], opp);
+      while (ship.doorGroups.has(`${next[0]},${next[1]}`)) { cur = next; next = acrossSquare(cur[0], cur[1], opp); }
+      const far = cellKey(...neighbor(cur[0], cur[1], opp, 2));
+      const ra = ship.roomAt(near), rb = ship.roomAt(far);
+      if (ra && rb) doorRooms.push([edgeKey(i, j, d, 2), ra.anchor, rb.anchor]);
+    }
   }
   const box: [number, number, number, number] = ship.floor.size ? [x0, y0, x1, y1] : [0, 0, 0, 0];
 

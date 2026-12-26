@@ -1,3 +1,4 @@
+import { wallRing } from './helpers/walls';
 import { describe, expect, it } from 'vitest';
 import { cellKey } from '../src/sim/grid';
 import { Ship } from '../src/sim/ship';
@@ -24,6 +25,7 @@ function strip(): Ship {
   }
   expect(s.placeMachine(K(10, 1, 0), 'reaktor')).toBe(true);
   expect(s.placeMachine(K(14, 1, 0), 'kuehler')).toBe(true);
+  wallRing(s, 20, 3);
   return s;
 }
 

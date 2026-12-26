@@ -1,16 +1,16 @@
 // Ship model: floor triangles, walls, doors, machines, cables and pipes on the square grid
 // (each square split into four triangles, see grid.ts). Cells are keys "i,j,d".
 // Rules:
-//  - Hull = every edge with floor on exactly one side. Its plating (the hull set) is stored and follows the floor;
-//    an outer edge without plating is open to space.
-//  - Walls and doors only exist on interior edges (floor on both sides),
-//    and never inside the footprint of one machine.
-//  - Rooms = connected floor triangles, separated by walls and doors.
+//  - Floor and wall tiles are triangle sets (triangle-tiles plan, step 2); a triangle is never both.
+//  - Door groups are squares that crew walk through; they belong to no room.
+//  - Walls, doors and the hull are read-only views derived from the tiles (temporary compatibility layer).
+//  - Rooms = connected floor triangles that touch through a shared point (tiles.ts).
 //  - Machines cover whole squares and lie entirely on floor, in the same room, without overlap.
 //  - Room type = type of the most common machine in the room ("Empty" if there is none).
 //  - Cables (power) and pipes (oxygen) lie on floor triangles.
 
-import { cellEdges, cellKey, edgeCells, edgeKey, isCenter, neighbor, parseCell, parseEdge, squareAnchor, subTiles, EDGE_INDICES } from './grid';
+import { cellEdges, cellKey, diagonalStrip, edgeCells, edgeKey, isCenter, neighbor, parseCell, parseEdge, parseSquare, squareAnchor, subTiles, touching, EDGE_INDICES } from './grid';
+import { tileLayout } from './tiles';
 import { MACHINES, machineCells, type MachineState } from './machines';
 import { migrateConditions, newMember, type CrewRoster, type CrewMember, type Corpse } from './crew';
 import type { LogEntry } from './log';
@@ -23,7 +23,7 @@ import type { Item } from './items';
 export const SHIP_FORMAT = 'raumschiff-dreieck';
 /** Version 7 adds the crew and corpses. Version 8 adds jobs, contamination, crew skills, genes and traits. Version 9 adds planned construction (orders). Version 10 adds the CO2 pipes. Version 11 adds the log. Version 12 adds the hull plating. Version 13 adds machine condition and culture. Version 14 adds injury causes. */
 /** Version 22: squares. Floors, rooms and machines are on whole squares; walls and doors only on square sides. Older saves are refused. */
-export const SHIP_VERSION = 22;
+export const SHIP_VERSION = 23;
 /** Only the current version loads: triangle-based saves (21 and older) are refused. */
 const LOADABLE_VERSIONS = [SHIP_VERSION];
 
@@ -34,8 +34,10 @@ export interface ShipData {
   format: typeof SHIP_FORMAT;
   version: typeof SHIP_VERSION;
   floor: string[];
+  /** Version 23: wall tiles (triangle keys) */
   walls: string[];
-  doors: string[];
+  /** Version 23: door groups: their squares, and whether the group is an airlock */
+  doorGroups?: { squares: string[]; airlock: boolean }[];
   machines?: MachineRecord[];
   cables?: string[];
   /** Oxygen pipes (version 10: the O2 network; older saves: the only pipes) */
@@ -56,8 +58,6 @@ export interface ShipData {
   stats?: { buried: number; jettisoned: number };
   /** Version 9: planned construction (absent in older saves) */
   orders?: Order[];
-  /** Version 12: plated outer edges (older saves: every outer edge is plated) */
-  hull?: string[];
   /** Version 13: machine condition and culture, only the values below 1 (older saves: all 1) */
   condition?: [string, number][];
   culture?: [string, number][];
@@ -66,8 +66,6 @@ export interface ShipData {
   /** Version 21: every item by uid, and the uids held in each storage machine (equipment framework E1) */
   items?: Record<string, Item>;
   storage?: Record<string, number[]>;
-  /** Version 16: the airlock doors */
-  airlockDoors?: string[];
   /** Version 19: rooms sealed by the captain, emergency vents set open (SM6 phase 10) */
   sealedRooms?: string[];
   ventOpen?: string[];
@@ -94,6 +92,8 @@ export interface Room {
   type: string;
   /** Outer edges of the room without plating: open to space */
   open: string[];
+  /** Leak points of the room: lattice points touched by its floor and by space (triangle-tiles §3.3) */
+  leaks: number;
 }
 
 export interface MachineInst {
@@ -116,22 +116,31 @@ interface Derived {
   list: MachineInst[];
   /** Outer edges without plating, all rooms */
   open: string[];
+  /** Read-only edge views (compatibility layer) */
+  walls: Set<string>;
+  doors: Set<string>;
+  airlockDoors: Set<string>;
+  hull: Set<string>;
+}
+
+/** A door: its squares (crew walk through them) and whether it is an airlock. */
+export interface DoorGroup {
+  squares: string[];
+  airlock: boolean;
 }
 
 export class Ship {
   readonly floor = new Set<string>();
-  readonly walls = new Set<string>();
-  readonly doors = new Set<string>();
-  /** Airlock doors (SM6 phase 7): on interior edges (replacing a wall or door) or on outer edges (replacing plating) */
-  readonly airlockDoors = new Set<string>();
+  /** Wall tiles: triangles that are neither floor nor space. Source of truth for walls. */
+  readonly wallTiles = new Set<string>();
+  /** Door squares by square key (each square of a door group maps to the group). Source of truth for doors. */
+  readonly doorGroups = new Map<string, DoorGroup>();
   /** Rooms whose doors the captain has sealed (by room anchor) */
   readonly sealedRooms = new Set<string>();
   /** Emergency vents set open (by machine anchor) */
   readonly ventOpen = new Set<string>();
   /** Fill target per electrolyser, by anchor (SM6 phase 8); missing means ELECTRO_FILL_TARGET */
   readonly electroTarget = new Map<string, number>();
-  /** Plated outer edges. Every member is an edge with floor on exactly one side (see setFloor). */
-  readonly hull = new Set<string>();
   /** Machine condition (0..1) and culture (0..1, algae tanks and hydroponic beds). Missing = 1. */
   readonly condition = new Map<string, number>();
   readonly culture = new Map<string, number>();
@@ -178,22 +187,96 @@ export class Ship {
     return !isCenter(p) && !isCenter(q);
   }
 
-  /** Plates (on) or unplates (off) one outer edge. Only outer edges can be plated. */
-  setPlate(edge: string, on: boolean): boolean {
-    if (on) {
-      if (this.edgeKind(edge) !== 'hull' || this.hull.has(edge)) return false;
-      this.hull.add(edge);
-    } else if (!this.hull.delete(edge)) return false;
+  /** Plating is gone: the wall tiles are the hull. Kept for callers that still ask: no plating can be set. */
+  setPlate(_edge: string, _on: boolean): boolean {
+    return false;
+  }
+  /** The hull: edges where a wall tile faces space (read-only view). */
+  platedEdges(): string[] {
+    return [...this.hull];
+  }
+  /** Outer edges open to space: floor facing space with no wall tile between (cached with the rooms). */
+  openEdges(): string[] {
+    return this.derive().open;
+  }
+
+  /** Read-only edge views derived from the tiles (temporary compatibility layer; removed in step 7). */
+  get walls(): ReadonlySet<string> { return this.derive().walls; }
+  get doors(): ReadonlySet<string> { return this.derive().doors; }
+  get airlockDoors(): ReadonlySet<string> { return this.derive().airlockDoors; }
+  get hull(): ReadonlySet<string> { return this.derive().hull; }
+
+  /**
+   * A door group (triangle-tiles §3.5): squares in one straight line, crossed along that line. Each square must be
+   * floor with no machine on it. Its two ends open onto floor (two rooms); an airlock may open onto space at one end.
+   */
+  setDoorGroup(squares: string[], airlock = false): boolean {
+    if (!squares.length) return false;
+    const cells = squares.map((q) => q.split(',').map(Number) as [number, number]);
+    const occ = this.derive().occ;
+    const isRoom = (i: number, j: number): boolean => this.hasSquare(i, j) && !this.doorGroups.has(`${i},${j}`);
+    const axes: ('i' | 'j')[] = cells.length === 1 ? ['i', 'j'] : [cells.every(([i]) => i === cells[0][0]) ? 'j' : 'i'];
+    if (cells.length > 1 && !cells.every(([i, j]) => (axes[0] === 'j' ? i === cells[0][0] : j === cells[0][1]))) return false;
+    for (const [i, j] of cells) {
+      if (!this.hasSquare(i, j) || this.doorGroups.has(`${i},${j}`)) return false;
+      if (subTiles(i, j).some((k) => occ.has(cellKey(...k)))) return false;
+    }
+    const along = axes[0] === 'j' ? 1 : 0;
+    cells.sort((p, q) => p[along] - q[along]);
+    for (let n = 1; n < cells.length; n++) if (cells[n][along] !== cells[n - 1][along] + 1) return false;
+    const first = cells[0], last = cells[cells.length - 1];
+    let ok = false;
+    for (const ax of axes) {
+      const a = ax === 'j' ? 1 : 0;
+      const lo = cells.length === 1 ? [first[0] - (a === 0 ? 1 : 0), first[1] - (a === 1 ? 1 : 0)] : [first[0] - (a === 0 ? 1 : 0), first[1] - (a === 1 ? 1 : 0)];
+      const hi = [last[0] + (a === 0 ? 1 : 0), last[1] + (a === 1 ? 1 : 0)];
+      const loRoom = isRoom(lo[0], lo[1]), hiRoom = isRoom(hi[0], hi[1]);
+      if ((loRoom && hiRoom) || (airlock && (loRoom || hiRoom))) { ok = true; break; }
+    }
+    if (!ok) return false;
+    const group: DoorGroup = { squares: cells.map(([i, j]) => `${i},${j}`), airlock };
+    for (const q of group.squares) this.doorGroups.set(q, group);
     this.touch();
     return true;
   }
-  /** Outer edges with plating. */
-  platedEdges(): string[] {
-    return this.hullEdges().filter((e) => this.hull.has(e));
+
+  /**
+   * A diagonal door (triangle-tiles §3.5): two squares along a diagonal strip, whose strip triangles are walls now. The
+   * door clears those squares and makes the door group; if the door is not valid, nothing changes.
+   */
+  setDiagonalDoor(squares: string[], airlock = false): boolean {
+    if (squares.length !== 2) return false;
+    const inSquares = new Set(squares);
+    const strip = squares.some((q) => {
+      const [i, j] = q.split(',').map(Number);
+      return (['/', '\\'] as const).some((slope) => {
+        const tris = diagonalStrip(i, j, 1, slope);
+        return tris.length === 4 && tris.every((k) => this.wallTiles.has(k) && inSquares.has(k.split(',').slice(0, 2).join(',')));
+      });
+    });
+    if (!strip) return false;
+    const before = new Map<string, { floor: boolean; wall: boolean }>();
+    for (const q of squares) {
+      const [i, j] = q.split(',').map(Number);
+      for (const t of subTiles(i, j)) {
+        const k = cellKey(...t);
+        before.set(k, { floor: this.floor.has(k), wall: this.wallTiles.has(k) });
+        this.wallTiles.delete(k);
+        this.floor.add(k);
+      }
+    }
+    if (this.setDoorGroup(squares, airlock)) return true;
+    for (const [k, was] of before) {
+      if (was.floor) this.floor.add(k); else this.floor.delete(k);
+      if (was.wall) this.wallTiles.add(k); else this.wallTiles.delete(k);
+    }
+    this.touch();
+    return false;
   }
-  /** Outer edges without plating: open to space (cached with the rooms). */
-  openEdges(): string[] {
-    return this.derive().open;
+
+  /** The door group standing on a square, if any. */
+  doorAt(square: string): DoorGroup | undefined {
+    return this.doorGroups.get(square);
   }
 
   /** Condition of the machine at an anchor (1 when none is stored). */
@@ -218,13 +301,18 @@ export class Ship {
 
   edgeKind(edge: string): EdgeKind {
     const [a, b] = edgeCells(edge);
-    const fa = this.floor.has(cellKey(...a)), fb = this.floor.has(cellKey(...b));
-    if (!fa && !fb) return 'empty';
-    if (fa !== fb) return 'hull';
-    if (this.airlockDoors.has(edge)) return 'airlock';
-    if (this.doors.has(edge)) return 'door';
-    if (this.walls.has(edge)) return 'wall';
-    return 'open';
+    const ka = cellKey(...a), kb = cellKey(...b);
+    const fa = this.floor.has(ka), fb = this.floor.has(kb);
+    const wa = this.wallTiles.has(ka), wb = this.wallTiles.has(kb);
+    if (fa && fb) {
+      if (this.airlockDoors.has(edge)) return 'airlock';
+      if (this.doors.has(edge)) return 'door';
+      return 'open';
+    }
+    if ((fa && wb) || (fb && wa)) return 'wall';
+    if (wa && wb) return 'empty';
+    if (fa || fb || wa || wb) return 'hull';
+    return 'empty';
   }
 
   private sharesMachine(edge: string): boolean {
@@ -235,11 +323,13 @@ export class Ship {
     return x !== undefined && x === occ.get(cellKey(...b));
   }
 
-  /** Add or remove one floor triangle. Removing it also removes its machine, cables, pipes and edges. */
+  /** Add or remove one floor triangle. Adding one takes it off the wall tiles; removing one also removes its machine, cables, pipes and any door on its square. */
   setFloor(cell: string, on: boolean): boolean {
     if (on === this.floor.has(cell)) return false;
-    if (on) this.floor.add(cell);
-    else {
+    if (on) {
+      this.floor.add(cell);
+      this.wallTiles.delete(cell);
+    } else {
       const anchor = this.derive().occ.get(cell);
       if (anchor !== undefined) this.dropMachine(anchor);
       this.floor.delete(cell);
@@ -247,10 +337,9 @@ export class Ship {
       this.pipes.delete(cell);
       this.co2Pipes.delete(cell);
       this.brokenCables.delete(cell);
-      const [i, j, d] = parseCell(cell);
-      for (const e of cellEdges(i, j, d)) { this.walls.delete(e); this.doors.delete(e); this.airlockDoors.delete(e); }
+      const [i, j] = parseCell(cell);
+      this.doorGroups.delete(`${i},${j}`);
     }
-    this.updateHull(cell);
     this.touch();
     return true;
   }
@@ -271,40 +360,69 @@ export class Ship {
     return changed;
   }
 
-  /** Plating follows the floor: an edge is plated when floor lies on exactly one side of it (new outer edges are plated, edges that became interior lose it). */
-  private updateHull(cell: string): void {
-    const [i, j, d] = parseCell(cell);
-    for (const e of cellEdges(i, j, d)) {
-      if (this.edgeKind(e) === 'hull') this.hull.add(e);
-      else this.hull.delete(e);
-    }
+  /** The square keys of the two sides of a square side edge. */
+  private sidesOf(edge: string): [string, string] {
+    const [a, b] = edgeCells(edge);
+    return [`${a[0]},${a[1]}`, `${b[0]},${b[1]}`];
+  }
+  private squareFloor(square: string): boolean {
+    const [i, j] = parseSquare(square);
+    return this.hasSquare(i, j);
+  }
+  private plainFloor(i: number, j: number): boolean {
+    return this.hasSquare(i, j) && !this.doorGroups.has(`${i},${j}`);
+  }
+  private fullWall(i: number, j: number): boolean {
+    for (let d = 0; d < 4; d++) if (!this.wallTiles.has(cellKey(i, j, d))) return false;
+    return true;
+  }
+  private squareHasMachine(i: number, j: number): boolean {
+    if (!this.machines.size) return false;
+    const occ = this.derive().occ;
+    return subTiles(i, j).some((k) => occ.has(cellKey(...k)));
   }
 
-  /** Whether an airlock door may be made on this edge: an interior square side with no machine on it, or a plated outer edge (SM6 phase 7). */
+  /** Whether an airlock may stand on this edge: a square side next to floor, with no machine on it. */
   airlockAllowed(edge: string): boolean {
-    if (this.airlockDoors.has(edge)) return false;
-    if (this.isInterior(edge)) return this.isSideEdge(edge) && !this.sharesMachine(edge);
-    return this.edgeKind(edge) === 'hull' && this.hull.has(edge);
+    if (!this.isSideEdge(edge) || this.airlockDoors.has(edge) || this.sharesMachine(edge)) return false;
+    const [sa, sb] = this.sidesOf(edge);
+    return this.squareFloor(sa) || this.squareFloor(sb);
   }
 
   /**
-   * An airlock door on an interior edge (replacing a wall or door) or on an outer edge (replacing its plating).
-   * Taking an interior one down restores the wall; an outer one leaves its plating, which it never lost.
+   * Makes a door on a square side (compatibility shim): the square on one side becomes a door group. A wall square
+   * there is opened first. The door needs floor on its other side, unless it is an airlock (then it opens to space).
    */
-  setAirlockDoor(edge: string, on: boolean): boolean {
-    if (on) {
-      if (!this.airlockAllowed(edge)) return false;
-      if (this.isInterior(edge)) {
-        this.walls.delete(edge);
-        this.doors.delete(edge);
-      }
-      this.airlockDoors.add(edge);
-    } else {
-      if (!this.airlockDoors.delete(edge)) return false;
-      if (this.isInterior(edge)) this.walls.add(edge);
+  private makeDoor(edge: string, airlock: boolean): boolean {
+    if (!this.isSideEdge(edge) || this.sharesMachine(edge)) return false;
+    const [sa, sb] = this.sidesOf(edge);
+    for (const s of [sa, sb]) {
+      const [i, j] = parseSquare(s);
+      const other = s === sa ? sb : sa;
+      const otherFloor = this.squareFloor(other);
+      if (!airlock && !otherFloor) continue;
+      if (this.fullWall(i, j) && otherFloor) {
+        for (let d = 0; d < 4; d++) { this.wallTiles.delete(cellKey(i, j, d)); this.floor.add(cellKey(i, j, d)); }
+      } else if (!this.plainFloor(i, j)) continue;
+      this.doorGroups.set(s, { squares: [s], airlock });
+      this.touch();
+      return true;
     }
-    this.touch();
-    return true;
+    return false;
+  }
+
+  /** Removes the door group on either side of a square side edge (the square becomes open floor). */
+  private unDoor(edge: string): boolean {
+    for (const s of this.sidesOf(edge)) {
+      if (this.doorGroups.delete(s)) { this.touch(); return true; }
+    }
+    return false;
+  }
+
+  /** An airlock door on a square side (compatibility shim). */
+  setAirlockDoor(edge: string, on: boolean): boolean {
+    if (on) return this.airlockAllowed(edge) && this.makeDoor(edge, true);
+    return this.unDoor(edge);
   }
 
   /** Seals or unseals the doors of a room (SM6 phase 10). */
@@ -323,26 +441,70 @@ export class Ship {
     return true;
   }
 
+  /**
+   * A wall (compatibility shim). Interior edges only: floor on both sides. A square side wall takes the whole square on
+   * one side (the side without a door or machine); a diagonal inside one square takes one of its triangles.
+   * Off: the wall square on either side is opened back to floor.
+   */
   setWall(edge: string, on: boolean): boolean {
+    const [ca, cb] = edgeCells(edge);
+    const ka = cellKey(...ca), kb = cellKey(...cb);
     if (on) {
-      if (!this.isInterior(edge) || this.walls.has(edge) || this.sharesMachine(edge)) return false;
-      this.walls.add(edge);
-      this.doors.delete(edge);
-      this.airlockDoors.delete(edge);
-    } else if (!this.walls.delete(edge)) return false;
+      if (!this.floor.has(ka) || !this.floor.has(kb) || this.sharesMachine(edge)) return false;
+      if (!this.isSideEdge(edge)) {
+        for (const k of [ka, kb]) {
+          const [i, j] = parseCell(k);
+          if (this.doorGroups.has(`${i},${j}`) || this.squareHasMachine(i, j)) continue;
+          this.wallify(k);
+          return true;
+        }
+        return false;
+      }
+      for (const k of [ka, kb]) {
+        const [i, j] = parseCell(k);
+        if (this.doorGroups.has(`${i},${j}`) || this.squareHasMachine(i, j)) continue;
+        for (let d = 0; d < 4; d++) this.wallify(cellKey(i, j, d));
+        return true;
+      }
+      return false;
+    }
+    for (const s of this.sidesOf(edge)) {
+      const [i, j] = parseSquare(s);
+      if (!this.fullWall(i, j)) continue;
+      for (let d = 0; d < 4; d++) { this.wallTiles.delete(cellKey(i, j, d)); this.floor.add(cellKey(i, j, d)); }
+      this.touch();
+      return true;
+    }
+    return false;
+  }
+
+  /** Sets or clears one wall tile (a triangle that is not floor). Cables and pipes on it go. */
+  setWallTile(k: string, on: boolean): boolean {
+    if (on) {
+      if (this.wallTiles.has(k)) return false;
+      this.wallify(k);
+      return true;
+    }
+    if (!this.wallTiles.delete(k)) return false;
     this.touch();
     return true;
   }
 
-  setDoor(edge: string, on: boolean): boolean {
-    if (on) {
-      if (!this.isInterior(edge) || this.doors.has(edge) || this.sharesMachine(edge)) return false;
-      this.doors.add(edge);
-      this.walls.delete(edge);
-      this.airlockDoors.delete(edge);
-    } else if (!this.doors.delete(edge)) return false;
+  /** Turns one triangle into a wall tile: its cables, pipes and floor go with it. */
+  private wallify(k: string): void {
+    this.floor.delete(k);
+    this.cables.delete(k);
+    this.pipes.delete(k);
+    this.co2Pipes.delete(k);
+    this.brokenCables.delete(k);
+    this.wallTiles.add(k);
     this.touch();
-    return true;
+  }
+
+  /** A door on a square side (compatibility shim, see makeDoor). Off: the door square becomes open floor. */
+  setDoor(edge: string, on: boolean): boolean {
+    if (on) return this.makeDoor(edge, false);
+    return this.unDoor(edge);
   }
 
   /** Place or remove a cable (power) on a triangle. */
@@ -402,6 +564,7 @@ export class Ship {
     const d = this.derive();
     for (const k of cells) if (!this.floor.has(k)) return 'The machine has no floor underneath.';
     for (const k of cells) if (d.occ.has(k)) return 'A machine already stands here.';
+    if (cells.some((k) => { const [i, j] = parseCell(k); return this.doorGroups.has(`${i},${j}`); })) return 'A door stands here.';
     const roomOf = d.byCell.get(a);
     for (const k of cells) if (d.byCell.get(k) !== roomOf) return 'The machine would cross a wall or door.';
     if (typeId === 'notventil' && !cells.some((k) => cellEdges(...parseCell(k)).some((e) => this.edgeKind(e) === 'hull'))) return 'Must stand against the outer hull.';
@@ -465,46 +628,60 @@ export class Ship {
   }
 
   private computeAll(): Derived {
-    const byCell = new Map<string, number>();
-    const rooms: Room[] = [];
-    // Rooms are sets of connected triangles. Walls and doors sit on any triangle edge, so a diagonal wall
-    // inside a square can split that square between two rooms.
-    for (const start of [...this.floor].sort()) {
-      if (byCell.has(start)) continue;
-      const id = rooms.length;
-      const cells: string[] = [];
-      const doors = new Set<string>();
-      const stack = [start];
-      byCell.set(start, id);
-      while (stack.length) {
-        const k = stack.pop()!;
-        cells.push(k);
-        const [i, j, d] = parseCell(k);
-        for (const e of EDGE_INDICES) {
-          const n = cellKey(...neighbor(i, j, d, e));
-          if (!this.floor.has(n)) continue;
-          const ek = edgeKey(i, j, d, e);
-          if (this.doors.has(ek) || this.airlockDoors.has(ek)) { doors.add(ek); continue; }
-          if (this.walls.has(ek) || byCell.has(n)) continue;
-          byCell.set(n, id);
-          stack.push(n);
+    // Door squares are walkable but belong to no room: rooms are the floor around them
+    const doorTris = new Set<string>();
+    const groups = new Set<DoorGroup>(this.doorGroups.values());
+    for (const s of this.doorGroups.keys()) {
+      const [i, j] = parseSquare(s);
+      for (const k of subTiles(i, j)) doorTris.add(cellKey(...k));
+    }
+    const roomFloor = new Set<string>();
+    for (const k of this.floor) if (!doorTris.has(k)) roomFloor.add(k);
+    const layout = tileLayout(roomFloor, new Set<string>([...this.wallTiles, ...doorTris]));
+    const byCell = layout.roomOf;
+    const rooms: Room[] = layout.rooms.map((cells, id) => ({ id, cells, doors: [], anchor: cells[0], machines: [], type: 'Empty', open: [], leaks: 0 }));
+    for (const rid of layout.leaks.values()) rooms[rid].leaks++;
+    const walls = new Set<string>(), doors = new Set<string>(), airlockDoors = new Set<string>(), hull = new Set<string>();
+    // Door edges: a side between a door square and floor (inside a room) or space (an airlock to space)
+    for (const group of groups) {
+      for (const s of group.squares) {
+        const [i, j] = parseSquare(s);
+        for (let d = 0; d < 4; d++) {
+          const ek = edgeKey(i, j, d, 2);
+          const n = cellKey(...neighbor(i, j, d, 2));
+          if (doorTris.has(n)) continue;
+          if (this.floor.has(n)) {
+            doors.add(ek);
+            if (group.airlock) airlockDoors.add(ek);
+            const rid = byCell.get(n);
+            if (rid !== undefined) rooms[rid].doors.push(ek);
+          } else if (group.airlock) {
+            airlockDoors.add(ek);
+          }
         }
       }
-      rooms.push({ id, cells, doors: [...doors], anchor: start, machines: [], type: 'Empty', open: [] });
     }
-
-    // Open edges per room: outer edges (no floor beyond) without plating
+    // Open edges: floor facing space (an airlock closes its edge); wall edges: wall tiles facing floor
     const openAll: string[] = [];
-    for (const room of rooms) {
-      for (const k of room.cells) {
-        const [i, j, d] = parseCell(k);
-        for (const e of EDGE_INDICES) {
-          if (this.floor.has(cellKey(...neighbor(i, j, d, e)))) continue;
-          const ek = edgeKey(i, j, d, e);
-          if (this.hull.has(ek)) continue;
-          room.open.push(ek);
-          openAll.push(ek);
-        }
+    for (const k of this.floor) {
+      const [i, j, d] = parseCell(k);
+      for (const e of EDGE_INDICES) {
+        const n = cellKey(...neighbor(i, j, d, e));
+        if (this.floor.has(n)) continue;
+        const ek = edgeKey(i, j, d, e);
+        if (this.wallTiles.has(n)) { walls.add(ek); continue; }
+        if (airlockDoors.has(ek)) continue;
+        openAll.push(ek);
+        const rid = byCell.get(k);
+        if (rid !== undefined) rooms[rid].open.push(ek);
+      }
+    }
+    // The hull: wall tiles facing space
+    for (const k of this.wallTiles) {
+      const [i, j, d] = parseCell(k);
+      for (const e of EDGE_INDICES) {
+        const n = cellKey(...neighbor(i, j, d, e));
+        if (!this.floor.has(n) && !this.wallTiles.has(n)) hull.add(edgeKey(i, j, d, e));
       }
     }
     const occ = new Map<string, string>();
@@ -531,7 +708,98 @@ export class Ship {
       let best = 0;
       for (const [name, n] of counts) if (n > best) { best = n; room.type = name; }
     }
-    return { rooms, byCell, occ, list, open: openAll };
+    return { rooms, byCell, occ, list, open: openAll, walls, doors, airlockDoors, hull };
+  }
+
+  /** Whether the square (given as "i,j") still has a wall tile. */
+  isWallSquare(sq: string): boolean {
+    const [i, j] = sq.split(',').map(Number);
+    return subTiles(i, j).some((k) => this.wallTiles.has(cellKey(...k)));
+  }
+
+  /**
+   * Wall squares where a breach can open: a square with a wall tile that touches both room floor and empty space
+   * (triangle-tiles §3.6). Sorted.
+   */
+  breachCandidates(): string[] {
+    const out = new Set<string>();
+    for (const k of this.wallTiles) {
+      const [i, j] = parseCell(k);
+      const sq = `${i},${j}`;
+      if (out.has(sq)) continue;
+      let floor = false, space = false;
+      for (const t of subTiles(i, j)) {
+        const c = cellKey(...t);
+        if (!this.wallTiles.has(c)) continue;
+        for (const n of touching(c)) {
+          if (this.floor.has(n)) floor = true;
+          else if (!this.wallTiles.has(n)) space = true;
+        }
+      }
+      if (floor && space) out.add(sq);
+    }
+    return [...out].sort();
+  }
+
+  /** The four sides of a square, as edge keys (their outer side is the square side, index 2). */
+  breachEdges(sq: string): string[] {
+    const [i, j] = sq.split(',').map(Number);
+    return [0, 1, 2, 3].map((d) => edgeKey(i, j, d, 2));
+  }
+
+  /** The side of a breached square that faces room floor: the air leaves through it and the repair stands there. */
+  breachSide(sq: string): string {
+    const [i, j] = sq.split(',').map(Number);
+    for (let d = 0; d < 4; d++) {
+      if (!this.wallTiles.has(cellKey(i, j, d))) continue;
+      if (this.floor.has(cellKey(...neighbor(i, j, d, 2)))) return edgeKey(i, j, d, 2);
+    }
+    return edgeKey(i, j, 0, 2);
+  }
+
+  private leakMemo: { rev: number; key: string; out: Map<string, number> } | null = null;
+
+  /**
+   * The rooms and leak points of the ship, with the wall squares in `breaches` counted as empty space. Door triangles
+   * count as walls for the rooms (their doors are paired by door groups, see world.ts).
+   */
+  private enclosureLayout(breaches: readonly string[]) {
+    const doorTris = new Set<string>();
+    for (const s of this.doorGroups.keys()) {
+      const [i, j] = s.split(',').map(Number);
+      for (const t of subTiles(i, j)) doorTris.add(cellKey(...t));
+    }
+    const roomFloor = new Set<string>();
+    for (const k of this.floor) if (!doorTris.has(k)) roomFloor.add(k);
+    const walls = new Set<string>([...this.wallTiles, ...doorTris]);
+    for (const sq of breaches) {
+      if (!this.isWallSquare(sq)) continue;
+      const [i, j] = sq.split(',').map(Number);
+      for (const t of subTiles(i, j)) walls.delete(cellKey(...t));
+    }
+    return tileLayout(roomFloor, walls);
+  }
+
+  /** Every leak point of the ship (lattice coordinates), for the red dots in the air and problem views (triangle-tiles §5). */
+  leakPointList(): [number, number][] {
+    return [...this.enclosureLayout([]).leaks.keys()].map((pk) => pk.split(',').map(Number) as [number, number]);
+  }
+
+  /**
+   * Leak points per room anchor, with the wall squares in `breaches` counted as empty space (triangle-tiles §3.4).
+   * Memoised on the ship revision and the breach list.
+   */
+  leaksWith(breaches: readonly string[]): Map<string, number> {
+    const key = [...breaches].sort().join('|');
+    if (this.leakMemo && this.leakMemo.rev === this.revision && this.leakMemo.key === key) return this.leakMemo.out;
+    const layout = this.enclosureLayout(breaches);
+    const out = new Map<string, number>();
+    for (const rid of layout.leaks.values()) {
+      const anchor = layout.rooms[rid][0];
+      out.set(anchor, (out.get(anchor) ?? 0) + 1);
+    }
+    this.leakMemo = { rev: this.revision, key, out };
+    return out;
   }
 
   rooms(): Room[] {
@@ -549,8 +817,8 @@ export class Ship {
       format: SHIP_FORMAT,
       version: SHIP_VERSION,
       floor: [...this.floor].sort(),
-      walls: [...this.walls].sort(),
-      doors: [...this.doors].sort(),
+      walls: [...this.wallTiles].sort(),
+      doorGroups: [...new Set(this.doorGroups.values())].map((g) => ({ squares: [...g.squares].sort(), airlock: g.airlock })),
       machines: [...this.machines]
         .sort()
         .map(([a, t]): MachineRecord => [a, t, this.facing.get(a) ?? 0, this.states.get(a) ?? MACHINES[t].defState]),
@@ -558,8 +826,6 @@ export class Ship {
       pipes: [...this.pipes].sort(),
       co2Pipes: [...this.co2Pipes].sort(),
       brokenCables: [...this.brokenCables].sort(),
-      hull: [...this.hull].sort(),
-      airlockDoors: [...this.airlockDoors].sort(),
       sealedRooms: [...this.sealedRooms].sort(),
       ventOpen: [...this.ventOpen].sort(),
       electroTarget: [...this.electroTarget].sort((x, y) => (x[0] < y[0] ? -1 : 1)),
@@ -591,10 +857,11 @@ export class Ship {
     }
     const ship = new Ship();
     for (const k of d.floor ?? []) ship.floor.add(String(k));
-    for (const k of d.hull ?? []) if (ship.edgeKind(String(k)) === 'hull') ship.hull.add(String(k));
-    for (const k of d.walls ?? []) if (ship.isInterior(String(k))) ship.walls.add(String(k));
-    for (const k of d.doors ?? []) if (ship.isInterior(String(k))) ship.doors.add(String(k));
-    for (const k of d.airlockDoors ?? []) if ((ship.isInterior(String(k)) && ship.isSideEdge(String(k))) || ship.hull.has(String(k))) ship.airlockDoors.add(String(k));
+    for (const k of d.walls ?? []) if (!ship.floor.has(String(k))) ship.wallTiles.add(String(k));
+    for (const g of d.doorGroups ?? []) {
+      const group: DoorGroup = { squares: g.squares.map(String), airlock: !!g.airlock };
+      for (const s of group.squares) ship.doorGroups.set(s, group);
+    }
     for (const k of d.sealedRooms ?? []) ship.sealedRooms.add(String(k));
     for (const k of d.ventOpen ?? []) ship.ventOpen.add(String(k));
     for (const [a, v] of d.electroTarget ?? []) ship.electroTarget.set(String(a), Number(v));
@@ -660,14 +927,12 @@ export class Ship {
 
   clear(): void {
     this.floor.clear();
-    this.hull.clear();
-    this.airlockDoors.clear();
+    this.wallTiles.clear();
+    this.doorGroups.clear();
     this.electroTarget.clear();
     this.condition.clear();
     this.culture.clear();
     this.orders.clear();
-    this.walls.clear();
-    this.doors.clear();
     this.machines.clear();
     this.states.clear();
     this.facing.clear();

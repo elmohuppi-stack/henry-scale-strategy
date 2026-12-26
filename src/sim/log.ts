@@ -95,7 +95,7 @@ export function recordChanges(ship: Ship, target: ChangeTarget): void {
   const seenC = target.seenCut ?? [];
   for (const e of target.breaches) {
     if (seenB.includes(e)) continue;
-    const cell = insideCell(ship, e);
+    const cell = insideCell(ship, ship.breachSide(e));
     writeLog(target, {
       cat: 'damage', sev: 'danger', title: 'Hull breach', cell,
       text: `A breach opened in the ${roomName(ship, cell)}. Air is escaping.`,
@@ -103,7 +103,7 @@ export function recordChanges(ship: Ship, target: ChangeTarget): void {
   }
   for (const e of seenB) {
     if (target.breaches.includes(e)) continue;
-    const cell = insideCell(ship, e);
+    const cell = insideCell(ship, ship.breachSide(e));
     writeLog(target, {
       cat: 'job', sev: 'info', title: 'Breach sealed', cell,
       text: `The breach in the ${roomName(ship, cell)} was sealed.`,
@@ -129,12 +129,12 @@ export function recordChanges(ship: Ship, target: ChangeTarget): void {
   const nowSet = new Set(nowO);
   for (const e of nowO) {
     if (seenO.includes(e)) continue;
-    const cell = insideCell(ship, e);
+    const cell = insideCell(ship, ship.breachSide(e));
     writeLog(target, { cat: 'system', sev: 'warn', title: 'Room opened', cell, text: `The ${roomName(ship, cell)} is open to space.` });
   }
   for (const e of seenO) {
     if (nowSet.has(e) || !ship.hull.has(e)) continue;
-    const cell = insideCell(ship, e);
+    const cell = insideCell(ship, ship.breachSide(e));
     writeLog(target, { cat: 'job', sev: 'info', title: 'Hull plated', cell, text: `The hull of the ${roomName(ship, cell)} was plated.` });
   }
   target.seenOpen = nowO;

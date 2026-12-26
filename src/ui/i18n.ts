@@ -687,7 +687,7 @@ export const DE: Record<string, string> = {
   'job': 'Auftrag',
   '♥ = vital part: losing it is death.': '♥ = lebenswichtiges Teil: Verlust bedeutet Tod.',
   'No pressure pump: the airlock cannot cycle.': 'Keine Druckpumpe: Die Schleuse kann keinen Zyklus fahren.',
-  'open edge(s)': 'offene Kante(n)',
+  'leak point(s)': 'Leckstelle(n)',
   'breach(es)': 'Leck(s)',
   'burning': 'brennend',
   'strongest': 'stärkste',

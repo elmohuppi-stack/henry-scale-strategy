@@ -81,6 +81,8 @@ export interface Overlay {
   edgePreview: string[];
   edgeMode: 'wall' | 'door' | 'remove';
   latticeMarker: Lattice | null;
+  /** Leak points to mark with a red dot (lattice coordinates): shown in the air and problem views and while a wall tool is in use */
+  leakDots: readonly (readonly [number, number])[];
   hoverRoom: Room | null;
   selectedRoom: Room | null;
   /** Anchor of the selected machine (SM6 phase 12): highlighted on the map */
@@ -354,7 +356,17 @@ export class Renderer {
 
     this.vacuumLook(ship, ov, px, cam.scale);
 
-    // 9. Walls, doors and hull, over the machines
+    // 9. Walls, doors and hull, over the machines. Wall tiles are filled triangles (triangle-tiles §5), then their outline.
+    ctx.fillStyle = '#4b535c';
+    for (const k of ship.wallTiles) {
+      const [i, j, d] = parseCell(k);
+      const p = cellCorners(i, j, d);
+      ctx.beginPath();
+      ctx.moveTo(p[0][0], p[0][1]);
+      for (let n = 1; n < p.length; n++) ctx.lineTo(p[n][0], p[n][1]);
+      ctx.closePath();
+      ctx.fill();
+    }
     this.strokeChains(chainEdges(ship.walls), '#1d2126', 0.22, 0.2);
     this.strokeChains(chainEdges(ship.walls), '#737c85', 0.13, 0);
     for (const d of ship.doors) this.door(d, '#e0b13a');
@@ -495,6 +507,13 @@ export class Renderer {
     if (ov.edgePreview.length) {
       const col = ov.edgeMode === 'wall' ? 'rgba(160,220,255,.9)' : ov.edgeMode === 'door' ? 'rgba(255,211,77,.95)' : 'rgba(255,93,93,.9)';
       this.strokeEdges(ov.edgePreview, col, 0.18);
+    }
+    for (const [lx, ly] of ov.leakDots) {
+      const [mx, my] = latticeToWorld([lx, ly]);
+      ctx.beginPath();
+      ctx.arc(mx, my, Math.max(0.07, px * 2.5), 0, 7);
+      ctx.fillStyle = 'rgba(255,70,70,.95)';
+      ctx.fill();
     }
     if (ov.latticeMarker) {
       const [mx, my] = latticeToWorld(ov.latticeMarker);
@@ -972,7 +991,13 @@ export class Renderer {
       ctx.beginPath();
       for (const o of orders) {
         if (o.mode !== mode) continue;
-        if (o.what === 'wall' || o.what === 'door' || o.what === 'hull') {
+        if (o.what === 'wall') {
+          // Wall orders are per triangle (triangle-tiles §3.8): outline the triangle
+          const p = cellCorners(...parseCell(o.key));
+          ctx.moveTo(p[0][0], p[0][1]);
+          for (let n = 1; n < p.length; n++) ctx.lineTo(p[n][0], p[n][1]);
+          ctx.closePath();
+        } else if (o.what === 'door' || o.what === 'hull') {
           const [a, b] = edgeWorld(o.key);
           ctx.moveTo(a[0], a[1]);
           ctx.lineTo(b[0], b[1]);

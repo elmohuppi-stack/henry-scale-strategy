@@ -10,7 +10,7 @@ import { MACHINES } from './machines';
 import { writeLog, roomName } from './log';
 import { OUTER_PARTS } from './body';
 import { injureWorn } from './items';
-import { cellKey, centroid, edgeCells, edgeWorld, parseCell, type Pt } from './grid';
+import { cellKey, centroid, edgeCells, parseCell, type Pt } from './grid';
 import type { Ship } from './ship';
 import type { SimState } from './world';
 
@@ -168,7 +168,7 @@ export function fireEvent(ship: Ship, sim: SimState, id: EventId): boolean {
 /** Whether an event has a valid target now (spec §4.1 step 5). */
 export function eligible(ship: Ship, sim: SimState, id: EventId): boolean {
   switch (id) {
-    case 'meteor': return ship.platedEdges().some((e) => !sim.breaches.includes(e));
+    case 'meteor': return ship.breachCandidates().some((sq) => !sim.breaches.includes(sq));
     case 'cable': return [...ship.cables].some((k) => !ship.brokenCables.has(k));
     case 'reactor': return reactorsOk(ship).length > 0 && !sim.director.active.length;
     case 'dieoff': return ship.machineList().some((m) => m.type === 'algentank' && ship.cultureOf(m.anchor) > DIE_OFF_CULTURE);
@@ -190,14 +190,14 @@ function runEvent(ship: Ship, sim: SimState, id: EventId, rng: () => number): { 
 }
 
 function meteor(ship: Ship, sim: SimState, rng: () => number): { room: string } | null {
-  const plated = ship.platedEdges().filter((e) => !sim.breaches.includes(e));
-  if (!plated.length) return null;
-  const first = pick(plated, rng);
-  const mid0 = edgeMid(first);
+  const open = ship.breachCandidates().filter((sq) => !sim.breaches.includes(sq));
+  if (!open.length) return null;
+  const first = pick(open, rng);
+  const mid0 = squareMid(first);
   // One breach, sometimes two or three, all near the first
   let extra = rng() < 0.4 ? 1 : 0;
   if (extra && rng() < 0.15) extra = 2;
-  const near = plated.filter((e) => e !== first && dist(edgeMid(e), mid0) <= METEOR_SPREAD);
+  const near = open.filter((sq) => sq !== first && dist(squareMid(sq), mid0) <= METEOR_SPREAD);
   const edges = [first];
   for (let n = 0; n < extra && near.length; n++) {
     const i = Math.floor(rng() * near.length);
@@ -205,18 +205,19 @@ function meteor(ship: Ship, sim: SimState, rng: () => number): { room: string } 
     near.splice(i, 1);
   }
   sim.breaches.push(...edges);
-  sim.bursts = [...(sim.bursts ?? []), ...edges.map((e) => ({ edge: e, t: sim.time }))];
+  sim.bursts = [...(sim.bursts ?? []), ...edges.map((sq) => ({ edge: ship.breachSide(sq), t: sim.time }))];
   markSeen(sim, 'seenBreaches', edges);
-  const room = roomName(ship, insideOf(ship, first));
+  const side = ship.breachSide(first);
+  const room = roomName(ship, insideOf(ship, side));
   writeLog(sim, {
-    cat: 'event', sev: 'danger', title: 'Micrometeorite strike', cell: insideOf(ship, first),
+    cat: 'event', sev: 'danger', title: 'Micrometeorite strike', cell: insideOf(ship, side),
     text: `Micrometeorites hit the ${room}: ${edges.length} breach(es). Air is escaping.`,
   });
   // Shrapnel: living crew near a breach may be hit on one outer part
   for (const c of sim.crew) {
     if (c.state === 'dead') continue;
     const p = centroid(...parseCell(c.cell));
-    const hit = edges.some((e) => dist(p, edgeMid(e)) <= SHRAPNEL_RADIUS);
+    const hit = edges.some((sq) => dist(p, squareMid(sq)) <= SHRAPNEL_RADIUS);
     if (!hit || rng() >= SHRAPNEL_CHANCE) continue;
     const ids = OUTER_PARTS.filter((id) => !c.body[id].missing);
     if (!ids.length) continue;
@@ -335,9 +336,10 @@ function insideOf(ship: Ship, edge: string): string {
   return ship.floor.has(a) ? a : cellKey(...q);
 }
 
-function edgeMid(edge: string): Pt {
-  const [a, b] = edgeWorld(edge);
-  return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+/** The centre of a square (given as "i,j"). */
+function squareMid(sq: string): Pt {
+  const [i, j] = sq.split(',').map(Number);
+  return [i + 0.5, j + 0.5];
 }
 
 function dist(p: Pt, q: Pt): number {

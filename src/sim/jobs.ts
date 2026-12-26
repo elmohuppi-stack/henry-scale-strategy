@@ -142,18 +142,29 @@ export function jobSkill(j: Job): Skill | null {
   return JOB_SKILL[j.kind];
 }
 
-/** The triangle inside the hull for a breach edge. */
+/**
+ * Where a repair for a breach edge stands: a walkable square (its anchor), the floor square of the breach side if it
+ * is walkable, otherwise a walkable square in the 3 × 3 around the wall square (triangle-tiles §3.8).
+ */
 export function breachCell(ship: Ship, edge: string): string {
   const [a, b] = edgeCells(edge);
-  return ship.floor.has(cellKey(...a)) ? cellKey(...a) : cellKey(...b);
+  const floorCell = ship.floor.has(cellKey(...a)) ? a : b;
+  const wallCell = floorCell === a ? b : a;
+  if (ship.hasSquare(floorCell[0], floorCell[1])) return cellKey(floorCell[0], floorCell[1], 0);
+  for (let di = -1; di <= 1; di++) {
+    for (let dj = -1; dj <= 1; dj++) {
+      if (ship.hasSquare(wallCell[0] + di, wallCell[1] + dj)) return cellKey(wallCell[0] + di, wallCell[1] + dj, 0);
+    }
+  }
+  return cellKey(...floorCell);
 }
 
 /** Adds a repair job for every broken cable and every breach that has no job yet. */
 export function addRepairJobs(ship: Ship, world: JobWorld, jobs: Job[]): void {
   const open = new Set(jobs.filter((j) => j.kind === 'repair').map((j) => j.cell));
   for (const k of ship.brokenCables) if (!open.has(k)) { addJob(jobs, { kind: 'repair', cell: k, to: null }); open.add(k); }
-  for (const e of world.breaches) {
-    const k = breachCell(ship, e);
+  for (const sq of world.breaches) {
+    const k = breachCell(ship, ship.breachSide(sq));
     if (!open.has(k)) { addJob(jobs, { kind: 'repair', cell: k, to: null }); open.add(k); }
   }
 }
@@ -304,11 +315,11 @@ export function finishStage(ship: Ship, roster: CrewRoster, world: JobWorld, c: 
         world.seenCut = (world.seenCut ?? []).filter((k) => k !== job.cell);
         (world.finished ??= []).push({ title: 'Cable repaired', text: `${c.name} repaired a cable in the ${where}.` });
       }
-      for (const e of world.breaches.filter((x) => breachCell(ship, x) === job.cell)) {
+      for (const e of world.breaches.filter((x) => breachCell(ship, ship.breachSide(x)) === job.cell)) {
         world.seenBreaches = (world.seenBreaches ?? []).filter((x) => x !== e);
         (world.finished ??= []).push({ title: 'Breach sealed', text: `${c.name} sealed the breach in the ${where}.` });
       }
-      world.breaches = world.breaches.filter((e) => breachCell(ship, e) !== job.cell);
+      world.breaches = world.breaches.filter((e) => breachCell(ship, ship.breachSide(e)) !== job.cell);
       return remove();
     }
     case 'relocate': {

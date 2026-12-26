@@ -45,14 +45,14 @@ describe('fire (SM6 phase 10)', () => {
     expect(sim.co2[room.anchor]).toBeGreaterThan(co2Before);
   });
 
-  it('fire does not spread through a wall (check 2)', () => {
+  it('fire does not spread into a wall tile (check 2)', () => {
     const { ship, sim } = setup();
-    // A triangle with a wall on one of its edges
+    // A floor triangle with a wall tile on one of its edges (triangle-tiles: walls are triangles, not edges)
     let found: { k: string; nk: string } | null = null;
     for (const k of ship.floor) {
       for (const e of EDGE_INDICES) {
-        const [nk, ed] = across(k, e);
-        if (ship.walls.has(ed) && ship.floor.has(nk)) { found = { k, nk }; break; }
+        const [nk] = across(k, e);
+        if (ship.wallTiles.has(nk)) { found = { k, nk }; break; }
       }
       if (found) break;
     }
