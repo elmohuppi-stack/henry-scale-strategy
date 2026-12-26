@@ -19,13 +19,13 @@ import {
 } from './items';
 import { MACHINES, type StorageSpec } from './machines';
 import { badAir, breathable, drainTanks, levelAt, levelOf, type AirState } from './air';
-import { avoidSet, burningNear, burningRooms, burnsAdjacent, EXTINGUISH_PER_S, FIRE_AVOID_I } from './fire';
+import { avoidSet, burningNear, burningRooms, burnsAdjacent, EXTINGUISH_PER_S, FIRE_AVOID_I, squareFire } from './fire';
 import { capacities, freshBody, healedEnough, healStep, immunity, injure, injured, PARTS, pain, type Body, vitalDestroyed } from './body';
 import { partName } from '../ui/format';
 import { canStep, findNearest, findPath, type Gulp, type Walkable } from './path';
 import { requestAirlock, type AirlockState } from './airlock';
 import type { DirectorState } from './events';
-import { cellKey, centroid, EDGE_INDICES, edgeKey, neighbor, parseCell, squareCenter } from './grid';
+import { cellKey, edgeKey, parseCell, squareAnchor, squareCenter, squareNeighbors } from './grid';
 import { heldAirlockDoors } from './airlock';
 import type { Ship } from './ship';
 import { roomName, writeLog, type LogEntry } from './log';
@@ -260,10 +260,13 @@ export function isAlive(c: CrewMember): boolean {
 }
 
 /** Index of the edge between two neighboring triangles, or null. */
+/** The square side shared by two neighboring squares (anchors), or null when they are not neighbors. */
 function edgeBetween(a: string, b: string): string | null {
-  const [i, j, d] = parseCell(a);
-  for (const e of EDGE_INDICES) {
-    if (cellKey(...neighbor(i, j, d, e)) === b) return edgeKey(i, j, d, e);
+  const [i, j] = parseCell(squareAnchor(a));
+  const target = squareAnchor(b);
+  const nb = squareNeighbors(i, j);
+  for (let d = 0; d < 4; d++) {
+    if (cellKey(nb[d][0], nb[d][1], 0) === target) return edgeKey(i, j, d, 2);
   }
   return null;
 }
@@ -386,12 +389,12 @@ function removeJob(sim: CrewWorld, job: Job): void {
 
 /** A crew member on a burning triangle, or in a burning room without a firefighting job, walks to a room without fire (SM6 phase 10). */
 function fleeFire(ship: Ship, sim: CrewWorld, c: CrewMember, walk: Walkable): boolean {
-  const here = sim.fire?.[c.cell] ?? 0;
+  const here = squareFire(sim.fire, c.cell);
   const burn = burningRooms(ship, sim);
   const room = ship.roomAt(c.cell)?.anchor;
   const firefighting = sim.jobs.some((j) => j.kind === 'extinguish' && j.assignee === c.id);
   if (!(here > 0 || (room !== undefined && burn.has(room) && !firefighting))) return false;
-  const p = findNearest(ship, c.cell, (k) => !((sim.fire?.[k] ?? 0) > 0) && !burn.has(ship.roomAt(k)?.anchor ?? ''), walk);
+  const p = findNearest(ship, c.cell, (k) => !(squareFire(sim.fire, k) > 0) && !burn.has(ship.roomAt(k)?.anchor ?? ''), walk);
   if (p && p.length) {
     releaseJobs(sim.jobs, c, false);
     c.path = p;
@@ -406,7 +409,7 @@ function fleeFire(ship: Ship, sim: CrewWorld, c: CrewMember, walk: Walkable): bo
 function extinguishStep(ship: Ship, sim: CrewWorld, c: CrewMember, job: Job, dt: number, walk: Walkable): void {
   const room = job.cell;
   job.assignee = c.id;
-  const reach = (k: string): boolean => (sim.fire?.[k] ?? 0) <= FIRE_AVOID_I
+  const reach = (k: string): boolean => squareFire(sim.fire, k) <= FIRE_AVOID_I
     && ship.roomAt(k)?.anchor === room && burningNear(sim, k, room, ship).length > 0;
   if (!reach(c.cell)) {
     const p = findNearest(ship, c.cell, reach, walk);
@@ -631,11 +634,11 @@ function dressQueue(c: CrewMember, sim: CrewWorld, picks: number[], heldOf: (def
 
 /** Storage machines (powered or not) whose spec passes `ok`, nearest first */
 function storagesNear(ship: Ship, sim: CrewWorld, c: CrewMember, ok: (a: string) => boolean): string[] {
-  const [cx, cy] = centroid(...parseCell(c.cell));
+  const [cx, cy] = squareCenter(c.cell);
   return Object.keys(sim.storage)
     .filter((a) => storageSpec(ship, a) !== null && sim.powered.has(a) && ok(a))
     .map((a) => {
-      const [x, y] = centroid(...parseCell(a));
+      const [x, y] = squareCenter(a);
       return { a, d: Math.hypot(x - cx, y - cy) };
     })
     .sort((p, q) => p.d - q.d)
@@ -952,12 +955,12 @@ export function ensureRecoverJob(ship: Ship, sim: CrewWorld, corpse: Corpse): bo
   if (!gear.length) return false;
   if (sim.jobs.some((j) => j.kind === 'recover' && j.corpse === corpse.id)) return true;
   const defs = gear.map((u) => ITEMS[sim.items[u].def]);
-  const [cx, cy] = centroid(...parseCell(corpse.cell));
+  const [cx, cy] = squareCenter(corpse.cell);
   const cands = Object.keys(sim.storage)
     .filter((a) => storageSpec(ship, a) !== null && defs.every((d) => accepts(storageSpec(ship, a)!.accepts, d)))
     .sort((a, b) => {
-      const [ax, ay] = centroid(...parseCell(a));
-      const [bx, by] = centroid(...parseCell(b));
+      const [ax, ay] = squareCenter(a);
+      const [bx, by] = squareCenter(b);
       return Math.hypot(ax - cx, ay - cy) - Math.hypot(bx - cx, by - cy);
     });
   const to = cands[0];
@@ -1281,8 +1284,8 @@ function pickJob(ship: Ship, sim: CrewWorld, c: CrewMember, walk: Walkable): boo
   const open = sim.jobs.filter((j) => j.assignee === null && prio(c, j.kind) > 0);
   if (!open.length) return false;
   const dist = (k: string): number => {
-    const [x, y] = centroid(...parseCell(k));
-    const [cx, cy] = centroid(...parseCell(c.cell));
+    const [x, y] = squareCenter(k);
+    const [cx, cy] = squareCenter(c.cell);
     return Math.hypot(x - cx, y - cy);
   };
   open.sort((a, b) => prio(c, b.kind) - prio(c, a.kind) || dist(jobTarget(a)) - dist(jobTarget(b)));
@@ -1337,15 +1340,15 @@ function decide(ship: Ship, sim: CrewWorld, c: CrewMember, walk: Walkable, sick:
     if (wearsKit(c, KITS[0], sim) && !walk.unsafe?.has(c.cell)) {
       const found = findKitStorage(ship, sim, c, walk, KITS[0], 'doff');
       if (found !== null) {
-        const [x, y] = centroid(...parseCell(found.storage));
-        const [cx, cy] = centroid(...parseCell(c.cell));
+        const [x, y] = squareCenter(found.storage);
+        const [cx, cy] = squareCenter(c.cell);
         if (Math.hypot(x - cx, y - cy) <= SUIT_SLEEP_RANGE) {
           startDress(c, found.storage, 'doff', found.queue);
           return;
         }
       }
     }
-    if (c.bunk !== null && c.cell === c.bunk) { sleepHere(c, c.bunk); return; }
+    if (c.bunk !== null && squareAnchor(c.cell) === squareAnchor(c.bunk)) { sleepHere(c, c.bunk); return; }
     if (c.bunk !== null) {
       const p = findPath(ship, c.cell, c.bunk, walk);
       if (p) {
@@ -1486,7 +1489,10 @@ function runAction(ship: Ship, sim: CrewWorld, c: CrewMember, dt: number, walk: 
 type WalkResult = 'arrived' | 'moving' | 'blocked';
 
 /** Moves the crew member one step along their path toward `target`. */
-function walkTo(ship: Ship, c: CrewMember, target: string, dt: number, walk: Walkable): WalkResult {
+function walkTo(ship: Ship, c: CrewMember, target0: string, dt: number, walk: Walkable): WalkResult {
+  // Crew stand on squares: positions and targets are normalised to square anchors (overhaul step 4)
+  c.cell = squareAnchor(c.cell);
+  const target = squareAnchor(target0);
   if (c.cell === target) { c.path = []; c.progress = 0; return 'arrived'; }
   if (c.path.length === 0) {
     const p = findPath(ship, c.cell, target, walk);

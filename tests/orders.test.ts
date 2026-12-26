@@ -96,15 +96,13 @@ describe('planned construction (M5.5)', () => {
     expect(orderProblem(s, { mode: 'build', what: 'floor', key: K(0, 0, 0) })).not.toBeNull(); // already there
   });
 
-  it('orders are saved with version 9, and an older save has none', () => {
+  it('orders are saved with version 22, and a version 21 save is refused', () => {
     const s = ship([[0, 0]]);
     s.addOrder({ mode: 'decon', what: 'pipe', key: K(0, 0, 2) });
     const data = JSON.parse(JSON.stringify(s.toJSON()));
-    expect(data.version).toBe(21);
+    expect(data.version).toBe(22);
     const back = Ship.fromJSON(data);
     expect([...back.orders.values()]).toEqual([{ mode: 'decon', what: 'pipe', key: K(0, 0, 2) }]);
-    const old = { ...data, version: 8 };
-    delete old.orders;
-    expect(Ship.fromJSON(old).orders.size).toBe(0);
+    expect(() => Ship.fromJSON({ ...data, version: 21 })).toThrow();
   });
 });

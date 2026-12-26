@@ -418,7 +418,7 @@ export class Renderer {
 
     // 10. Corpses (grey cross), crew (figures) and ice chunks
     for (const k of ov.corpses) {
-      const [x, y] = centroid(...parseCell(k.cell));
+      const [x, y] = squareCenter(k.cell);
       ctx.beginPath();
       ctx.moveTo(x - 0.18, y - 0.18); ctx.lineTo(x + 0.18, y + 0.18);
       ctx.moveTo(x + 0.18, y - 0.18); ctx.lineTo(x - 0.18, y + 0.18);

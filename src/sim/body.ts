@@ -82,12 +82,22 @@ function ownEfficiency(s: PartState): number {
   return Math.max(0, Math.min(1, s.health));
 }
 
+/** Each part's chain of ids, itself first then its parents. Built once per part: the parents never change. */
+const chains = new Map<string, string[]>();
+function chainOf(id: string): string[] {
+  let c = chains.get(id);
+  if (!c) {
+    c = [];
+    for (let cur: string | null = id; cur !== null; cur = BY_ID.get(cur)?.parent ?? null) c.push(cur);
+    chains.set(id, c);
+  }
+  return c;
+}
+
 /** Efficiency of a part including its parents: a part under a lost parent counts as lost. */
 export function efficiency(body: Body, id: string): number {
   let e = 1;
-  for (let cur: string | null = id; cur !== null; cur = BY_ID.get(cur)?.parent ?? null) {
-    e *= ownEfficiency(body[cur]);
-  }
+  for (const cur of chainOf(id)) e *= ownEfficiency(body[cur]);
   return e;
 }
 

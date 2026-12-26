@@ -1,7 +1,7 @@
 // Example ship: rectangular rooms on the square grid.
 // Room polygons use whole-square coordinates (x, y), converted to lattice points (2x, 2y).
 
-import { cellKey, cellsInPolygon, centroid, EDGE_INDICES, edgeCells, edgeKey, edgeWorld, type Lattice, neighbor, parseCell, type Pt } from './grid';
+import { cellKey, centroid, EDGE_INDICES, edgeCells, edgeKey, edgeWorld, type Lattice, neighbor, parseCell, type Pt, squaresInPolygon } from './grid';
 import { machineCells, MACHINES } from './machines';
 import { CO2_NET_TYPES, O2_NET_TYPES } from './air';
 import { Ship } from './ship';
@@ -59,10 +59,13 @@ const ROOM_MACHINES: [string, string, number][] = [
 
 export function createDefaultShip(): Ship {
   const label = new Map<string, string>();
+  // Rooms are whole squares (overhaul step 5 prerequisite): every triangle of a square carries its room's name
   for (const [name, poly] of Object.entries(DEFAULT_LAYOUT)) {
-    for (const [i, j, d] of cellsInPolygon(poly)) {
-      const k = cellKey(i, j, d);
-      if (!label.has(k)) label.set(k, name);
+    for (const [i, j] of squaresInPolygon(poly)) {
+      for (let d = 0; d < 4; d++) {
+        const k = cellKey(i, j, d);
+        if (!label.has(k)) label.set(k, name);
+      }
     }
   }
   const ship = new Ship();

@@ -1,6 +1,6 @@
 // Drawing helpers for smooth movement (M5.6, phase 1). Pure functions: they change nothing in the simulation.
 
-import { cellKey, centroid, EDGE_INDICES, edgeKey, edgeWorld, neighbor, parseCell, type Pt } from '../sim/grid';
+import { cellKey, EDGE_INDICES, edgeKey, edgeWorld, neighbor, parseCell, squareCenter, type Pt } from '../sim/grid';
 
 /**
  * Where a crew member is on the step from triangle `a` (centre) to the neighbouring triangle `b` (centre),
@@ -23,14 +23,17 @@ export function sharedEdgeMid(from: string, to: string): Pt | null {
   return null;
 }
 
-/** Position of a crew member on triangle `cell`, walking toward `next` (or standing still when next is null). */
+/**
+ * Position of a crew member on square `cell`, walking toward the neighbouring square `next` (or standing still when next
+ * is null). Crew stand on square centres (overhaul step 5). The shared side of two neighbouring squares runs through the
+ * midpoint of their centres, so the walk between centres is a straight line.
+ */
 export function crewPoint(cell: string, next: string | null, progress: number): Pt {
-  const a = centroid(...parseCell(cell));
+  const a = squareCenter(cell);
   if (next === null) return a;
-  const b = centroid(...parseCell(next));
-  const mid = sharedEdgeMid(cell, next);
-  if (!mid) return a;
-  return glideSegment(a, mid, b, Math.max(0, Math.min(1, progress)));
+  const b = squareCenter(next);
+  const t = Math.max(0, Math.min(1, progress));
+  return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
 }
 
 /**

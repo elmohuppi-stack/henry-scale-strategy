@@ -54,13 +54,13 @@ describe('M2: rotation and states', () => {
     }
   });
 
-  it('state and facing are kept in format v4', () => {
+  it('state and facing are kept in the current format', () => {
     const s = patch();
     s.placeMachine(K(30, 2, 0), 'reaktor');
     s.setState(K(30, 2, 0), 'aus');
     s.setFacing(K(30, 2, 0), 2);
     const data = JSON.parse(JSON.stringify(s.toJSON())) as ShipData;
-    expect(data.version).toBe(21);
+    expect(data.version).toBe(22);
     const back = Ship.fromJSON(data);
     expect(back.machineAt(K(30, 2, 0))!.state).toBe('aus');
     expect(back.machineAt(K(30, 2, 0))!.facing).toBe(2);

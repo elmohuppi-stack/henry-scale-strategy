@@ -19,7 +19,8 @@ describe('pathfinding (M5a)', () => {
     const s = strip(6);
     const p = findPath(s, K(0, 0, 0), K(5, 0, 2), open());
     expect(p).not.toBeNull();
-    expect(p![p!.length - 1]).toBe(K(5, 0, 2));
+    // Paths are squares: the goal square comes back as its anchor (overhaul step 4)
+    expect(p![p!.length - 1]).toBe(K(5, 0, 0));
     // every step is a real neighbor step
     let prev = K(0, 0, 0);
     for (const k of p!) {

@@ -8,6 +8,7 @@ import { deleteItems } from '../src/sim/items';
 import { EVA_SET, ITEMS, spawnItem, equip, wornUids, type ItemDef } from '../src/sim/items';
 import { EVA_O2 } from '../src/sim/constants';
 import { Ship } from '../src/sim/ship';
+import { addJob } from '../src/sim/jobs';
 import { wearEva } from './helpers/eva';
 
 function setup() {
@@ -26,29 +27,13 @@ function lockersPowered(ship: Ship, sim: SimState): void {
 
 const jacket: ItemDef = { id: 'test_jacket', name: 'Test jacket', short: 'Jacket', layer: 'vest', covers: ['torso'], color: '#c33', tags: ['clothing'], hidden: true };
 
-describe('save version 21 (plan §4.3, check 2)', () => {
-  it('a v20 save with a suited crew member and a locker with one suit loads as worn and stored EVA pieces', () => {
+describe('save version 22 (squares, plan §4.3, check 2)', () => {
+  it('a version 20 save is refused: its suits and lockers are not converted to the square format', () => {
     const { ship } = setup();
     const data = JSON.parse(JSON.stringify(ship.toJSON()));
-    const a = [...ship.machines].find(([, t]) => t === 'anzugspind')![0];
-    // Rewrite the save as version 20: a suit is { air } and a locker holds suits' air
-    const oldFull = (120 * 90) / 720; // O2 per person × 90 s / DAY_SECONDS, as the v20 suit was sized
+    expect(data.version).toBe(22);
     data.version = 20;
-    delete data.items;
-    delete data.storage;
-    data.lockers = { [a]: [oldFull * 0.5] };
-    data.crew[0].equipment = {};
-    data.crew[0].suit = { air: oldFull };
-    const back = Ship.fromJSON(data);
-    const c = back.crewState!.crew[0];
-    expect(wornUids(c.equipment).length).toBe(4);
-    const torso = c.equipment['torso.vest']!;
-    expect(back.crewState!.items[torso].air).toBeCloseTo(EVA_O2, 6);
-    expect(back.crewState!.storage[a].length).toBe(EVA_SET.length);
-    const stored = back.crewState!.storage[a].map((u) => back.crewState!.items[u].def).sort();
-    expect(stored).toEqual([...EVA_SET].sort());
-    const storedTorso = back.crewState!.storage[a].find((u) => back.crewState!.items[u].def === 'eva_torso')!;
-    expect(back.crewState!.items[storedTorso].air).toBeCloseTo(EVA_O2 * 0.5, 6);
+    expect(() => Ship.fromJSON(data)).toThrow();
   });
 });
 
@@ -58,10 +43,17 @@ describe('a vacuum job with an everyday jacket (plan §10, check 7)', () => {
     try {
       const { ship, sim } = setup();
       lockersPowered(ship, sim);
+      // Only the tested crew member: no one else to collapse and raise rescue jobs
+      sim.crew.splice(1);
       const c = sim.crew[0];
       const jUid = spawnItem(sim, 'test_jacket');
       equip(c.equipment, jacket, jUid);
       const room = ship.roomAt(c.cell)!;
+      // The vacuum job itself: a broken cable in the room, to be repaired. The crew must kit up for it.
+      const cable = room.cells[room.cells.length - 1];
+      expect(ship.setCable(cable, true)).toBe(true);
+      expect(ship.setCableBroken(cable, true)).toBe(true);
+      addJob(sim.jobs, { kind: 'repair', cell: cable, to: null });
       let heldSeen = false;
       let wearingSet = false;
       let jacketBack = false;

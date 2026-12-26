@@ -42,7 +42,7 @@ import { addJob, breachCell, JOB_NAMES, WORK_S, SKILL_NAMES, SKILLS, skillLevel,
 import { capacities, efficiency, immunity, injured, injureRandomOuter, PARTS, pain } from './sim/body';
 import { type Camera, type CrewView, type Ghost, type Overlay, Renderer, type ViewMode } from './view/renderer';
 import { crewPoint, extrapolate } from './view/glide';
-import { applyOrder, ORDER_NAMES, orderId, orderProblem, type Order, type OrderMode, type OrderWhat } from './sim/orders';
+import { applyOrder, ORDER_NAMES, orderId, orderKey, orderProblem, type Order, type OrderMode, type OrderWhat } from './sim/orders';
 import { ACTIONS, actionForKey, assignKey, clashOf, defaultKeyMap, keyLabel, loadKeyMap, normaliseKey, saveKeyMap, type KeyMap } from './ui/keybindings';
 import { tr, LANG, setLang, translateStatic } from './ui/i18n';
 import { openSettings } from './menu/settings';
@@ -162,8 +162,8 @@ function crewViews(): CrewView[] {
     const next = c.path[0];
     let dx = 1, dy = 0;
     if (next) {
-      const [nx, ny] = centroid(...parseCell(next));
-      const [cx, cy] = centroid(...parseCell(c.cell));
+      const [nx, ny] = squareCenter(next);
+      const [cx, cy] = squareCenter(c.cell);
       dx = nx - cx; dy = ny - cy;
     }
     return { id: c.id, x, y, dx, dy, moving: next !== undefined, state: c.state, carry: c.carrying ? c.carrying.kind : null, injured: injured(c.body), suited: isSuited(c, sim.items), bodyColor: ITEMS[sim.items[c.equipment['torso.vest'] ?? -1]?.def ?? '']?.color ?? ITEMS[sim.items[c.equipment['torso.skin'] ?? -1]?.def ?? '']?.color, shellColor: ITEMS[sim.items[c.equipment['torso.shell'] ?? -1]?.def ?? '']?.color, openSeal: !gearStats(c.equipment, sim.items).fullySealed, decompressing: condition(c, 'decompression') > 0, rescueWait: sim.jobs.some((j) => j.kind === 'rescue' && j.crewId === c.id && j.assignee === null), suitLow: ((a) => a !== null && a.air < SUIT_RETURN_AT * a.max)(airOfWorn(c.equipment, sim.items)) };
@@ -640,8 +640,9 @@ function crewAlive(): boolean {
  * with one, it becomes an order for the crew.
  */
 function construct(mode: OrderMode, what: OrderWhat, key: string): void {
-  const o: Order = { mode, what, key };
-  const opposite = orderId({ mode: mode === 'build' ? 'decon' : 'build', what, key });
+  // A floor order is a whole square: any of its triangles names the same order (overhaul step 5)
+  const o: Order = { mode, what, key: orderKey(what, key) };
+  const opposite = orderId({ mode: mode === 'build' ? 'decon' : 'build', what, key: o.key });
   if (ship.orders.has(opposite)) { ship.removeOrder(opposite); return; }
   if (orderProblem(ship, o) !== null) return;
   if (!crewAlive()) { applyOrder(ship, o); return; }
@@ -1457,7 +1458,7 @@ function crewAt(p: Pt): CrewMember | undefined {
   let bestD = 0.6;
   for (const c of sim.crew) {
     if (!isAlive(c)) continue;
-    const [x, y] = centroid(...parseCell(c.cell));
+    const [x, y] = squareCenter(c.cell);
     const d = Math.hypot(x - p[0], y - p[1]);
     if (d < bestD) { bestD = d; best = c; }
   }

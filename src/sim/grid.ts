@@ -31,10 +31,16 @@ export function parseCell(key: string): Cell {
   return [p[0], p[1], p[2]];
 }
 
-/** Canonical key of the square that contains a triangle (its d = 0 triangle). */
+/** Canonical key of the square that contains a triangle (its d = 0 triangle). Memoised: the path search calls it constantly. */
+const anchorMemo = new Map<string, string>();
 export function squareAnchor(key: string): string {
-  const [i, j] = parseCell(key);
-  return cellKey(i, j, 0);
+  let a = anchorMemo.get(key);
+  if (a === undefined) {
+    const [i, j] = parseCell(key);
+    a = cellKey(i, j, 0);
+    if (anchorMemo.size < 500000) anchorMemo.set(key, a);
+  }
+  return a;
 }
 
 /** World center of the square an anchor key belongs to. */
@@ -242,6 +248,21 @@ export function cellsInPolygon(poly: readonly Lattice[]): Cell[] {
     }
   }
   return out;
+}
+
+/**
+ * Whole squares of a polygon (overhaul step 5 prerequisite): a square belongs when at least two of its four
+ * triangles lie inside (a diagonal cut splits a square into two triangles on each side, so it goes to the side with two).
+ */
+export function squaresInPolygon(poly: readonly Lattice[]): [number, number][] {
+  const count = new Map<string, number>();
+  const order: [number, number][] = [];
+  for (const [i, j] of cellsInPolygon(poly)) {
+    const k = squareKey(i, j);
+    if (!count.has(k)) order.push([i, j]);
+    count.set(k, (count.get(k) ?? 0) + 1);
+  }
+  return order.filter(([i, j]) => (count.get(squareKey(i, j)) ?? 0) >= 2);
 }
 
 export function pointInPolygon(x: number, y: number, pts: readonly Pt[]): boolean {

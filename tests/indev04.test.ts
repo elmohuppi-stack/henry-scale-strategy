@@ -224,24 +224,19 @@ describe('breaches', () => {
 });
 
 describe('save format 7', () => {
-  it('saves outlets and cut cables, and loads version 4 and 5 files', () => {
+  it('saves outlets and cut cables, and refuses version 4 and 5 files', () => {
     const s = patch(10, 1);
     expect(s.placeMachine(K(2, 0, 0), 'o2auslass')).toBe(true);
     s.setCableBroken(K(3, 0, 1), true);
     const data = JSON.parse(JSON.stringify(s.toJSON())) as ShipData;
-    expect(data.version).toBe(21);
+    expect(data.version).toBe(22);
     const back = Ship.fromJSON(data);
     expect(back.machineAt(K(2, 0, 0))?.type).toBe('o2auslass');
     expect(back.brokenCables.has(K(3, 0, 1))).toBe(true);
 
     const v4 = { format: 'raumschiff-dreieck', version: 4, floor: [K(0, 0, 0)], walls: [], doors: [], cables: [K(0, 0, 0)], pipes: [] };
-    const old = Ship.fromJSON(v4);
-    expect(old.floor.size).toBe(1);
-    expect(old.brokenCables.size).toBe(0);
-
-    // A version 5 vent becomes an outlet
+    expect(() => Ship.fromJSON(v4)).toThrow();
     const v5 = { format: 'raumschiff-dreieck', version: 5, floor: [K(1, 0, 0), K(1, 0, 1), K(1, 0, 2), K(1, 0, 3)], walls: [], doors: [], cables: [], pipes: [], vents: [K(1, 0, 0)] };
-    const conv = Ship.fromJSON(v5);
-    expect(conv.machineAt(K(1, 0, 0))?.type).toBe('o2auslass');
+    expect(() => Ship.fromJSON(v5)).toThrow();
   });
 });
